@@ -29,7 +29,8 @@ import {
   Tag,
   Gem,
   Circle,
-  FolderOpen
+  FolderOpen,
+  Plus
 } from 'lucide-react';
 import { db } from '../../../db/db';
 import type {
@@ -233,32 +234,59 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
           <div className="space-y-6">
             {fasesAgrupadas.map((fase, idxFase) => {
               const pctPesoFase = Math.round(fase.pesoTotal * 100);
+              let tareasTotalFase = 0;
+              let tareasHechasFase = 0;
+              fase.paquetes.forEach((h) => {
+                const hKey = String(h.codigo_legado || h.id).toUpperCase();
+                const listaT = tareasPorHito.get(hKey) || [];
+                tareasTotalFase += listaT.length;
+                tareasHechasFase += listaT.filter((t) =>
+                  String(t.Estado_Tarea || t.estado_tarea || '').includes('Completad')
+                ).length;
+              });
+              const pctAvanceFase =
+                tareasTotalFase > 0 ? Math.round((tareasHechasFase / tareasTotalFase) * 100) : 0;
 
               return (
                 <div
                   key={fase.nombre}
-                  className="wbs-fase-seccion space-y-4 p-4 md:p-5 rounded-2xl bg-[#0D1526]/90 border border-slate-800/80"
+                  className="wbs-fase-seccion portal-surface space-y-4 p-4 md:p-5 rounded-xl bg-[#0D1526]/90 border border-slate-800/80"
                 >
-                  {/* Banner Header de Fase */}
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-800">
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <span className="inline-flex items-center justify-center min-w-[2.2rem] px-2 h-7 rounded-lg bg-[#040711]/80 text-sky-300 font-mono font-bold text-[11px] border border-sky-500/40 tracking-tight shrink-0">
+                  {/* Banner Header de Fase con progreso delgado y botón + visible */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
+                    <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
+                      <span className="inline-flex items-center justify-center min-w-[2.2rem] px-2 h-7 rounded-md bg-violet-500/15 text-violet-300 font-mono tabular-nums font-bold text-[11px] border border-violet-500/30 tracking-tight shrink-0">
                         F{idxFase + 1}
                       </span>
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="font-bold text-slate-100 text-sm md:text-base leading-tight break-words">
                             {fase.nombre}
                           </h3>
-                          <span className="text-xs text-slate-400 font-mono font-medium">
-                            ({fase.paquetes.length} WP • {fase.marcadores.length} hitos)
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/60 border border-slate-800/60 text-[11px] text-slate-300 font-mono tabular-nums">
+                            {fase.paquetes.length} WP • {fase.marcadores.length} hitos
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/60 border border-slate-800/60 text-[11px] text-sky-300 font-mono tabular-nums">
+                            {tareasHechasFase}/{tareasTotalFase} tareas
+                          </span>
+                        </div>
+                        {/* Barra de progreso delgada de la Fase */}
+                        <div className="flex items-center gap-2 max-w-xs">
+                          <div className="flex-1 bg-slate-800/70 h-1.5 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-[width] duration-300 ease-out ${pctAvanceFase >= 80 ? 'bg-emerald-400' : 'bg-sky-500'}`}
+                              style={{ width: `${pctAvanceFase}%` }}
+                            />
+                          </div>
+                          <span className="text-[11px] font-mono tabular-nums font-bold text-sky-400 shrink-0">
+                            {pctAvanceFase}%
                           </span>
                         </div>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                      <span className="h-9 px-2.5 text-xs bg-[#040711]/70 text-sky-300 font-mono tabular-nums font-bold rounded-xl border border-slate-800 flex items-center gap-1.5">
+                      <span className="h-8 px-2.5 text-xs bg-[#040711]/60 text-sky-300 font-mono tabular-nums font-bold rounded-lg border border-slate-800/80 flex items-center gap-1.5">
                         <span>
                           Peso: <b>{pctPesoFase}%</b>
                         </span>
@@ -266,17 +294,21 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                       <button
                         type="button"
                         onClick={() => onAbrirModalCrearHitoFase(fase.nombre)}
-                        className="h-9 px-3 rounded-xl border border-slate-800 bg-[#0D1526] hover:border-sky-500/40 hover:bg-sky-500/10 text-sky-300 text-xs font-semibold flex items-center gap-1.5 transition-[transform,colors] duration-150 active:scale-95 cursor-pointer"
+                        className="h-8 px-3 rounded-lg border border-sky-500/35 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 text-xs font-semibold flex items-center gap-1.5 transition-[transform,colors] duration-150 active:scale-95 cursor-pointer"
+                        title={`Añadir Hito o Paquete de Trabajo en ${fase.nombre}`}
                       >
+                        <Plus className="w-3.5 h-3.5 text-sky-300" strokeWidth={2} />
                         <Flag className="w-3.5 h-3.5 text-sky-300" strokeWidth={1.75} />
                         <span>Entregable</span>
                       </button>
                     </div>
                   </div>
 
+                  {/* Contenedor jerárquico con línea guía vertical: Fase → Hitos/WP */}
+                  <div className="ml-2 sm:ml-3 pl-3 sm:pl-3.5 border-l border-slate-800/80 space-y-3.5">
                   {/* 1. Paquetes de Trabajo (WP) */}
                   {fase.paquetes.length > 0 && (
-                    <div className="space-y-4">
+                    <div className="space-y-3.5">
                       {fase.paquetes.map((h) => {
                         const hitoIdKey = h.codigo_legado || h.id;
                         const estaColapsado = hitosExpandidos[h.id] === false;
@@ -316,50 +348,51 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                           <div
                             key={h.id}
                             id={`wbs-nodo-${hitoIdKey}`}
-                            className={`portal-surface bg-[#0D1526] rounded-2xl border border-slate-800/80 transition-colors ${esElementoResaltado
+                            className={`portal-surface bg-[#0D1526]/90 rounded-xl border border-slate-800/80 transition-colors ${esElementoResaltado
                                 ? 'ring-2 ring-sky-400 shadow-[0_0_25px_rgba(56,189,248,0.5)] transition-[box-shadow,border-color] duration-300'
                                 : ''
                               }`}
                           >
                             {/* Header Paquete WP */}
-                            <div className="p-4 md:p-5 flex flex-col md:flex-row md:items-center justify-between border-b border-slate-800/80 gap-3.5 bg-slate-950/40 rounded-t-2xl">
-                              <div className="flex items-start gap-3 min-w-0 flex-1">
+                            <div className="p-3.5 md:p-4 flex flex-col md:flex-row md:items-center justify-between border-b border-slate-800/80 gap-3.5 bg-[#040711]/45 rounded-t-xl">
+                              <div className="flex items-start gap-2.5 min-w-0 flex-1">
                                 <button
                                   type="button"
                                   onClick={() => toggleHito(h.id)}
-                                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer mt-0.5"
+                                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 cursor-pointer mt-0.5"
                                   title="Expandir o contraer paquete"
                                 >
                                   {estaColapsado ? (
-                                    <ChevronRight className="w-4 h-4" />
+                                    <ChevronRight className="w-4 h-4" strokeWidth={1.75} />
                                   ) : (
-                                    <ChevronDown className="w-4 h-4" />
+                                    <ChevronDown className="w-4 h-4" strokeWidth={1.75} />
                                   )}
                                 </button>
 
                                 <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                                    <span className="font-mono tabular-nums text-[10px] font-extrabold bg-slate-800 text-slate-200 px-2 py-0.5 rounded tracking-wide border border-slate-700">
+                                  <div className="flex items-center gap-1.5 mb-1.5 flex-wrap">
+                                    {/* Código WP en pill violeta canónica */}
+                                    <span className="font-mono tabular-nums text-[10px] font-bold bg-violet-500/15 text-violet-300 px-2 py-0.5 rounded tracking-wide border border-violet-500/30">
                                       {hitoIdKey}
                                     </span>
-                                    <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border bg-sky-950/70 text-sky-300 border-sky-800/60 flex items-center gap-1">
+                                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md border bg-sky-500/10 text-sky-300 border-sky-500/30 flex items-center gap-1">
                                       <Package className="w-3 h-3" strokeWidth={1.75} />
                                       <span>Paquete WP</span>
                                     </span>
-                                    <span className="text-xs px-2.5 py-0.5 rounded-full font-bold border bg-slate-800 text-slate-300 border-slate-700">
+                                    <span className="text-[11px] px-2 py-0.5 rounded-md font-semibold border bg-slate-900/60 text-slate-300 border-slate-800/60">
                                       {h.estado ? String(h.estado).replace(/^\d+_/, '').replace(/_/g, ' ') : 'Pendiente'}
                                     </span>
                                     {esCrit && (
-                                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-300 border border-rose-500/30 flex items-center gap-1">
+                                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-300 border border-rose-500/30 flex items-center gap-1">
                                         <Flame className="w-3 h-3 text-rose-400" strokeWidth={1.75} />
                                         <span>Ruta Crítica</span>
                                       </span>
                                     )}
-                                    <span className="text-xs text-slate-400 font-mono tabular-nums inline-flex items-center gap-1">
-                                      <Calendar className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.75} />
-                                      <span>Límite: <b>{h.fecha_limite || h.Fecha_Limite_Plan || h.fecha_limite_plan || '-'}</b></span>
+                                    <span className="text-[11px] text-slate-300 font-mono tabular-nums inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/60 border border-slate-800/60">
+                                      <Calendar className="w-3 h-3 text-slate-400" strokeWidth={1.75} />
+                                      <span>{h.fecha_limite || h.Fecha_Limite_Plan || h.fecha_limite_plan || '-'}</span>
                                     </span>
-                                    <span className="text-xs bg-sky-950/50 text-sky-300 font-mono tabular-nums font-bold px-2 py-0.5 rounded border border-sky-500/30">
+                                    <span className="text-[11px] bg-slate-900/60 text-sky-300 font-mono tabular-nums font-bold px-2 py-0.5 rounded-md border border-slate-800/60">
                                       Peso: {(() => {
                                         const rawP = Number(h.peso_pct ?? h.peso_ponderado_pct ?? h.Peso_Ponderado_Pct ?? 0) || 0;
                                         return Math.round(rawP > 1 ? rawP : rawP * 100);
@@ -367,15 +400,15 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                     </span>
                                   </div>
 
-                                  <h3 className="font-bold text-slate-100 text-base leading-snug break-words">
+                                  <h3 className="font-bold text-slate-100 text-sm sm:text-base leading-snug break-words">
                                     {nomElem}
                                   </h3>
 
                                   {/* Barra de Progreso */}
                                   <div className="flex items-center gap-2 mt-2 w-full max-w-xs">
-                                    <div className="flex-1 bg-slate-800 h-2 rounded-full overflow-hidden">
+                                    <div className="flex-1 bg-slate-800/70 h-1.5 rounded-full overflow-hidden">
                                       <div
-                                        className="bg-sky-500 h-full rounded-full transition-[width] duration-300 ease-out"
+                                        className={`h-full rounded-full transition-[width] duration-300 ease-out ${pctHito >= 80 ? 'bg-emerald-400' : 'bg-sky-500'}`}
                                         style={{ width: `${pctHito}%` }}
                                       />
                                     </div>
@@ -388,42 +421,42 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
 
                               {/* Panel de Control Financiero & Botones */}
                               <div className="flex items-center gap-2 shrink-0 self-end md:self-center flex-wrap">
-                                <div className="px-3 py-1.5 rounded-xl border border-slate-800 bg-slate-900 text-right min-w-[190px]">
+                                <div className="px-3 py-2 rounded-xl border border-slate-800/80 bg-[#040711]/60 text-right min-w-[190px]">
                                   <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums">
                                     <span className="text-slate-400 font-bold uppercase">Est vs Real:</span>
                                     <span className="font-bold text-slate-300">
-                                      PEN {presEstimadoHito.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} |{' '}
+                                      S/ {presEstimadoHito.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} |{' '}
                                       <b
                                         className={
                                           realEjecutadoHito > presEstimadoHito && presEstimadoHito > 0
-                                            ? 'text-rose-400 font-black'
+                                            ? 'text-rose-400 font-bold'
                                             : 'text-emerald-400 font-bold'
                                         }
                                       >
-                                        PEN {realEjecutadoHito.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        S/ {realEjecutadoHito.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                       </b>
                                     </span>
                                   </div>
-                                  <div className="flex items-center justify-between gap-1.5 text-[9.5px] font-mono tabular-nums mt-0.5">
+                                  <div className="flex items-center justify-between gap-1.5 text-[9.5px] font-mono tabular-nums mt-1">
                                     <span
                                       className={
                                         varianzaHito >= 0
                                           ? 'text-emerald-400 font-bold'
-                                          : 'text-rose-400 font-extrabold'
+                                          : 'text-rose-400 font-bold'
                                       }
                                     >
                                       {presEstimadoHito > 0
                                         ? varianzaHito >= 0
-                                          ? `Ahorro +PEN ${varianzaHito.toFixed(2)}`
-                                          : `Desvío -PEN ${Math.abs(varianzaHito).toFixed(2)}`
+                                          ? `Ahorro +S/ ${varianzaHito.toFixed(2)}`
+                                          : `Desvío -S/ ${Math.abs(varianzaHito).toFixed(2)}`
                                         : 'Sin Techo'}
                                     </span>
                                     <span
                                       className={`px-1.5 py-0.5 rounded-md border text-[9px] font-bold ${pctConsumidoHito > 100
-                                          ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                                          ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
                                           : pctConsumidoHito >= 80
-                                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                                            : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
                                         }`}
                                     >
                                       {pctConsumidoHito}%
@@ -432,13 +465,14 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                 </div>
 
                                 {/* Botones de Acción */}
-                                <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-slate-900 border border-slate-800">
+                                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#040711]/60 border border-slate-800/80">
                                   <button
                                     type="button"
                                     onClick={onCrearTareaHito}
-                                    className="h-8 px-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-[11px] font-bold flex items-center gap-1.5 shadow-[0_0_10px_rgba(56,189,248,0.25)] transition-[transform,colors] duration-150 active:scale-95 cursor-pointer"
+                                    className="h-8 px-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-[11px] font-bold flex items-center gap-1 transition-[transform,colors] duration-150 active:scale-95 cursor-pointer"
                                     title="Crear tarea en este paquete"
                                   >
+                                    <Plus className="w-3.5 h-3.5 text-slate-950" strokeWidth={2.2} />
                                     <CheckSquare className="w-3 h-3 text-slate-950" strokeWidth={2} />
                                     <span>Tarea</span>
                                   </button>
@@ -446,7 +480,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => onDesglosarConIA(h)}
-                                    className="h-8 px-2.5 rounded-lg bg-sky-950/40 hover:bg-sky-900/60 text-sky-300 border border-sky-500/30 text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer active:scale-95 shadow-[0_0_10px_rgba(56,189,248,0.15)]"
+                                    className="h-8 px-2.5 rounded-lg bg-sky-950/40 hover:bg-sky-900/60 text-sky-300 border border-sky-500/30 text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer active:scale-95"
                                     title="Desglosar tareas con IA"
                                   >
                                     <Bot className="w-3 h-3 text-sky-400" strokeWidth={1.75} />
@@ -456,10 +490,10 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => onRegistrarGastoHito(hitoIdKey)}
-                                    className="px-2 py-1 rounded-lg bg-emerald-950/40 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer active:scale-95"
+                                    className="h-8 px-2.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer active:scale-95"
                                     title="Registrar gasto en este paquete"
                                   >
-                                    <DollarSign className="w-3 h-3" />
+                                    <DollarSign className="w-3 h-3" strokeWidth={1.75} />
                                     <span>Gasto</span>
                                   </button>
 
@@ -478,10 +512,11 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                         }
                                       });
                                     }}
-                                    className="p-1 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                                    className="h-8 w-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
                                     title="Eliminar paquete de trabajo (con opción a deshacer)"
+                                    aria-label="Eliminar paquete de trabajo"
                                   >
-                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                                   </button>
                                 </div>
                               </div>
@@ -492,8 +527,8 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                               <div className="p-4 md:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
                                 {/* COLUMNA IZQUIERDA: TAREAS (58%) */}
                                 <div className="lg:col-span-7 space-y-3">
-                                  <div className="flex justify-between items-center px-1 pb-1 border-b border-slate-800">
-                                    <span className="text-xs font-extrabold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                                  <div className="flex justify-between items-center px-1 pb-1.5 border-b border-slate-800/80">
+                                    <span className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
                                       <Layers className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
                                       <span>Tareas del Paquete ({tareasHito.length})</span>
                                     </span>
@@ -503,11 +538,11 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                   </div>
 
                                   {tareasHito.length === 0 ? (
-                                    <p className="text-xs text-slate-500 italic py-3 text-center bg-slate-900/40 rounded-xl border border-slate-800">
+                                    <p className="text-xs text-slate-500 italic py-3 text-center bg-[#040711]/50 rounded-xl border border-dashed border-slate-800/80">
                                       Sin tareas asignadas a este paquete de trabajo.
                                     </p>
                                   ) : (
-                                    <div className="space-y-2">
+                                    <div className="ml-2 sm:ml-3 pl-3 sm:pl-3.5 border-l border-slate-800/80 space-y-2.5">
                                       {tareasHito.map((t) => {
                                         const tareaIdKey = t.codigo_legado || t.ID_Tarea || t.id;
                                         const esTareaResaltada =
@@ -530,15 +565,32 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                           estLower.includes('imped') ||
                                           estLower.includes('vencid') ||
                                           estLower.includes('cancel');
-
-                                        // Franja lateral semántica (3.5px)
-                                        const franjaClase = esDone
-                                          ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]'
+                                        const estadoChipLabel = esDone
+                                          ? 'Completada'
                                           : esProg
-                                            ? 'bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.5)]'
+                                            ? 'En Proceso'
                                             : esBloqOVenc
-                                              ? 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.5)]'
-                                              : 'bg-slate-600';
+                                              ? 'Bloqueada'
+                                              : 'Pendiente';
+
+                                        // Prioridad Eisenhower -> barra lateral absoluta w-1 (ADN TarjetaProyecto/Kanban)
+                                        const prio = String(
+                                          t.Prioridad_Eisenhower || t.prioridad_eisenhower || ''
+                                        ).toUpperCase();
+                                        const esAltaPrio =
+                                          prio.includes('P1') || prio.includes('01') || prio.includes('ALTA') || prio.includes('URGENTE');
+                                        const esMediaPrio = prio.includes('P2') || prio.includes('02') || prio.includes('MEDIA');
+                                        const esBajaPrio = prio.includes('P3') || prio.includes('03') || prio.includes('BAJA');
+
+                                        const franjaClase = esDone
+                                          ? 'bg-emerald-400'
+                                          : esAltaPrio || esBloqOVenc
+                                            ? 'bg-rose-500'
+                                            : esMediaPrio
+                                              ? 'bg-amber-500'
+                                              : esBajaPrio || esProg
+                                                ? 'bg-sky-500'
+                                                : 'bg-slate-500';
 
                                         // Pasos/Subtareas vinculadas
                                         const pasosTarea =
@@ -566,29 +618,24 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                           );
                                         }, 0);
 
-                                        // Prioridad Eisenhower
-                                        const prio = String(
-                                          t.Prioridad_Eisenhower || t.prioridad_eisenhower || ''
-                                        ).toUpperCase();
-                                        const esAltaPrio =
-                                          prio.includes('P1') || prio.includes('ALTA') || prio.includes('URGENTE');
+                                        const fechaTareaProg = t.fecha_programada || t.Fecha_Programada || '';
 
                                         return (
                                           <div
                                             key={t.id}
                                             id={`wbs-tarea-${tareaIdKey}`}
-                                            className={`group relative rounded-xl border border-slate-800/80 bg-[#0B1120]/90 p-3.5 transition-colors hover:border-sky-500/40 hover:bg-[#0D1526] ${esTareaResaltada
+                                            className={`group relative rounded-xl border border-slate-800/80 bg-[#040711]/55 p-3 pl-4 transition-colors hover:border-sky-500/40 hover:bg-[#0D1526]/90 ${esTareaResaltada
                                                 ? 'ring-2 ring-sky-400 shadow-[0_0_25px_rgba(56,189,248,0.5)] transition-[box-shadow,border-color] duration-300'
                                                 : ''
                                               }`}
                                           >
-                                            {/* Franja Lateral Izquierda Semántica (3.5px) */}
+                                            {/* Barra Lateral Absoluta de Prioridad (w-1 ADN TarjetaProyecto) */}
                                             <div
-                                              className={`absolute left-0 top-0 bottom-0 w-[3.5px] rounded-l-xl ${franjaClase}`}
+                                              className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-xl ${franjaClase} pointer-events-none`}
                                             />
 
                                             {/* Cuerpo Principal de la Tarea */}
-                                            <div className="flex items-start justify-between gap-2.5 pl-1">
+                                            <div className="flex items-start justify-between gap-2.5">
                                               <div className="flex items-start gap-2.5 min-w-0 flex-1">
                                                 {/* Checkbox táctil */}
                                                 <button
@@ -603,7 +650,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                   }}
                                                   className={`w-4 h-4 mt-0.5 rounded border flex items-center justify-center shrink-0 cursor-pointer transition ${esDone
                                                       ? 'bg-emerald-600 border-emerald-500 text-white shadow-xs'
-                                                      : 'border-slate-700 hover:border-slate-500 bg-slate-800/90'
+                                                      : 'border-slate-700 hover:border-slate-500 bg-slate-900'
                                                     }`}
                                                   title={
                                                     esDone ? 'Marcar como pendiente' : 'Marcar como completada'
@@ -612,28 +659,61 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                   {esDone && <Check className="w-3 h-3" strokeWidth={2.5} />}
                                                 </button>
 
-                                                <div className="min-w-0 flex-1">
-                                                  {/* Micro-pills de metadatos */}
-                                                  <div className="flex items-center gap-1.5 flex-wrap mb-1 leading-none">
-                                                    <span className="font-mono text-[9.5px] font-bold text-slate-300 bg-slate-800/90 px-1.5 py-0.5 rounded border border-slate-700/70">
+                                                <div className="min-w-0 flex-1 space-y-1.5">
+                                                  {/* Cabecera de Tarea: Código violeta + Estado + Prioridad */}
+                                                  <div className="flex items-center gap-1.5 flex-wrap leading-none">
+                                                    <span className="font-mono tabular-nums text-[10px] font-bold bg-violet-500/15 text-violet-300 px-1.5 py-0.5 rounded border border-violet-500/30">
                                                       {tareaIdKey}
+                                                    </span>
+
+                                                    <span
+                                                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${esDone
+                                                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                                                          : esProg
+                                                            ? 'bg-sky-500/10 text-sky-300 border-sky-500/30'
+                                                            : esBloqOVenc
+                                                              ? 'bg-rose-500/10 text-rose-300 border-rose-500/30'
+                                                              : 'bg-slate-900/60 text-slate-300 border-slate-800/60'
+                                                        }`}
+                                                    >
+                                                      {estadoChipLabel}
                                                     </span>
 
                                                     {/* Badge de Prioridad */}
                                                     {esAltaPrio ? (
-                                                      <span className="flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/30">
+                                                      <span className="flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/30">
                                                         <Flame className="w-2.5 h-2.5 text-rose-400" strokeWidth={1.75} />
                                                         <span>Alta</span>
                                                       </span>
                                                     ) : (
-                                                      <span className="text-[9px] font-medium px-1.5 py-0.5 rounded bg-slate-800/60 text-slate-400 border border-slate-700/50">
-                                                        Media
+                                                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-900/60 text-slate-400 border border-slate-800/60">
+                                                        {esBajaPrio ? 'Baja' : 'Media'}
+                                                      </span>
+                                                    )}
+                                                  </div>
+
+                                                  {/* Título de la Tarea */}
+                                                  <h4
+                                                    onClick={() => onEditarTarea(t.id)}
+                                                    className={`text-xs font-bold leading-snug cursor-pointer transition-colors group-hover:text-sky-300 break-words whitespace-normal ${esDone ? 'line-through text-slate-500' : 'text-slate-100'
+                                                      }`}
+                                                    title={t.nombre_tarea_actividad || t.Nombre_Tarea_Actividad}
+                                                  >
+                                                    {t.nombre_tarea_actividad || t.Nombre_Tarea_Actividad}
+                                                  </h4>
+
+                                                  {/* Chips Oscuros Definidos: Fecha, Horas, Desfase y Costo S/ */}
+                                                  <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                                                    {fechaTareaProg && (
+                                                      <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-slate-300 tabular-nums bg-slate-900/60 px-2 py-0.5 rounded-md border border-slate-800/60">
+                                                        <Calendar className="w-3 h-3 text-slate-400" strokeWidth={1.75} />
+                                                        <span>{String(fechaTareaProg).split('T')[0]}</span>
                                                       </span>
                                                     )}
 
                                                     {/* Horas estimadas */}
-                                                    <span className="flex items-center gap-1 font-mono text-[10px] text-slate-400 tabular-nums bg-slate-900/60 px-1.5 py-0.5 rounded border border-slate-800">
-                                                      <Clock className="w-2.5 h-2.5 text-slate-500" strokeWidth={1.75} />
+                                                    <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-slate-300 tabular-nums bg-slate-900/60 px-2 py-0.5 rounded-md border border-slate-800/60">
+                                                      <Clock className="w-3 h-3 text-sky-400" strokeWidth={1.75} />
                                                       <span>{t.horas_estimadas || t.Horas_Estimadas || 1}h</span>
                                                     </span>
 
@@ -646,19 +726,19 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                       const clasif = clasificarDesfase(dias);
                                                       if (clasif.tipo === 'SIN_DATO') return null;
 
-                                                      let badgeClass = 'bg-sky-950/40 text-sky-300 border-sky-800/50';
+                                                      let badgeClass = 'bg-sky-500/10 text-sky-300 border-sky-500/30';
                                                       if (clasif.tipo === 'MORA') {
-                                                        badgeClass = 'bg-rose-950/50 text-rose-300 border-rose-800/50';
+                                                        badgeClass = 'bg-rose-500/10 text-rose-300 border-rose-500/30';
                                                       } else if (clasif.tipo === 'ADELANTO') {
-                                                        badgeClass = 'bg-emerald-950/50 text-emerald-300 border-emerald-800/50';
+                                                        badgeClass = 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30';
                                                       }
 
                                                       return (
                                                         <span
-                                                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono tabular-nums font-bold border ${badgeClass}`}
+                                                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-bold border ${badgeClass}`}
                                                           title={`Programado: ${fProg} | Completado: ${fComp}`}
                                                         >
-                                                          <Clock className="w-2.5 h-2.5" strokeWidth={1.75} />
+                                                          <Clock className="w-3 h-3" strokeWidth={1.75} />
                                                           <span>{clasif.etiqueta}</span>
                                                         </span>
                                                       );
@@ -667,9 +747,9 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                     {/* Badge y Mini-cápsula de Gastos Asociados */}
                                                     {totalGastosTarea > 0 && (
                                                       <div className="relative group/gastos inline-block">
-                                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/40 text-emerald-400 border border-emerald-800/40 text-[9.5px] font-mono tabular-nums font-semibold cursor-help">
-                                                          <DollarSign className="w-2.5 h-2.5 text-emerald-400" strokeWidth={1.75} />
-                                                          <span>PEN {totalGastosTarea.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 text-[10.5px] font-mono tabular-nums font-semibold cursor-help">
+                                                          <DollarSign className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
+                                                          <span>S/ {totalGastosTarea.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                                         </span>
 
                                                         {/* Popover con conceptos y montos */}
@@ -677,7 +757,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                           <div className="text-[9.5px] font-bold text-slate-400 uppercase tracking-wider pb-1 border-b border-slate-800 flex items-center justify-between">
                                                             <span>Gastos ({gastosDeEstaTarea.length})</span>
                                                             <span className="font-mono text-emerald-400">
-                                                              PEN {totalGastosTarea.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                              S/ {totalGastosTarea.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                             </span>
                                                           </div>
                                                           <div className="max-h-28 overflow-y-auto space-y-1 text-[10px]">
@@ -693,7 +773,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                                     'Gasto'}
                                                                 </span>
                                                                 <span className="font-mono tabular-nums font-bold text-emerald-400 shrink-0">
-                                                                  PEN{' '}
+                                                                  S/{' '}
                                                                   {(
                                                                     Number(gt.monto_pen ?? gt.Monto_PEN ?? gt.monto ?? 0) || 0
                                                                   ).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -705,23 +785,13 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                       </div>
                                                     )}
                                                   </div>
-
-                                                  {/* Título de la Tarea */}
-                                                  <h4
-                                                    onClick={() => onEditarTarea(t.id)}
-                                                    className={`text-xs font-semibold leading-snug cursor-pointer transition-colors group-hover:text-sky-300 break-words whitespace-normal ${esDone ? 'line-through text-slate-500' : 'text-slate-200'
-                                                      }`}
-                                                    title={t.nombre_tarea_actividad || t.Nombre_Tarea_Actividad}
-                                                  >
-                                                    {t.nombre_tarea_actividad || t.Nombre_Tarea_Actividad}
-                                                  </h4>
                                                 </div>
                                               </div>
                                             </div>
 
                                             {/* Micro-Checklist de Pasos/Subtareas */}
                                             {totalPasos > 0 && (
-                                              <div className="mt-2.5 pt-2 border-t border-slate-800/70 pl-1">
+                                              <div className="mt-2.5 pt-2 border-t border-slate-800/80">
                                                 <div className="flex items-center justify-between gap-2">
                                                   <button
                                                     type="button"
@@ -753,7 +823,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
 
                                                 {/* Lista de pasos con checkboxes interactivos */}
                                                 {pasosAbiertos && (
-                                                  <div className="mt-2 space-y-1 pl-3.5 border-l-2 border-slate-800/80 animate-in fade-in duration-150">
+                                                  <div className="mt-2 space-y-1 pl-3.5 border-l border-slate-800/80 animate-in fade-in duration-150">
                                                     {pasosTarea.map((paso: SubtareaPaso) => (
                                                       <div
                                                         key={paso.id}
@@ -803,19 +873,19 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                 </div>
 
                                 {/* COLUMNA DERECHA: GASTOS (42%) */}
-                                <div className="lg:col-span-5 space-y-3 border-t lg:border-t-0 lg:border-l lg:pl-5 border-slate-800">
-                                  <div className="flex justify-between items-center px-1 pb-1 border-b border-slate-800">
-                                    <span className="text-xs font-extrabold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                                      <Receipt className="w-3.5 h-3.5 text-emerald-400" />
+                                <div className="lg:col-span-5 space-y-3 border-t lg:border-t-0 lg:border-l lg:pl-5 border-slate-800/80">
+                                  <div className="flex justify-between items-center px-1 pb-1.5 border-b border-slate-800/80">
+                                    <span className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                                      <Receipt className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
                                       <span>Gastos Imputados ({gastosHito.length})</span>
                                     </span>
-                                    <span className="text-xs font-mono tabular-nums font-black text-emerald-400">
-                                      PEN {totalGastoHito.toLocaleString('es-PE')}
+                                    <span className="text-xs font-mono tabular-nums font-bold text-emerald-400">
+                                      S/ {totalGastoHito.toLocaleString('es-PE')}
                                     </span>
                                   </div>
 
                                   {gastosHito.length === 0 ? (
-                                    <p className="text-xs text-slate-500 italic py-3 text-center bg-slate-900/40 rounded-xl border border-slate-800">
+                                    <p className="text-xs text-slate-500 italic py-3 text-center bg-[#040711]/50 rounded-xl border border-dashed border-slate-800/80">
                                       Sin gastos imputados a este paquete.
                                     </p>
                                   ) : (
@@ -829,30 +899,30 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                         const categoria = g.Categoria_Gasto || g.categoria || g.tipo || '';
                                         const vinculo = g.tarea_nombre || g.tarea_id || g.Tarea_Asociada || null;
 
-                                        let franjaGastoClass = 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.4)]';
+                                        let franjaGastoClass = 'bg-amber-500';
                                         if (esDesvio) {
-                                          franjaGastoClass = 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.4)]';
+                                          franjaGastoClass = 'bg-rose-500';
                                         } else if (esPagado) {
-                                          franjaGastoClass = 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.4)]';
+                                          franjaGastoClass = 'bg-emerald-400';
                                         }
 
                                         return (
                                           <div
                                             key={g.id}
-                                            className="group relative overflow-hidden rounded-xl border border-slate-800/80 bg-[#0B1120]/90 p-2.5 transition-colors hover:border-sky-500/30 hover:bg-[#0D1526]"
+                                            className="group relative overflow-hidden rounded-xl border border-slate-800/80 bg-[#040711]/55 p-2.5 pl-4 transition-colors hover:border-sky-500/30 hover:bg-[#0D1526]/90"
                                           >
                                             {/* Franja Lateral Semántica */}
-                                            <div className={`absolute left-0 top-0 bottom-0 w-[3.5px] rounded-l-xl ${franjaGastoClass}`} />
+                                            <div className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-xl ${franjaGastoClass} pointer-events-none`} />
 
-                                            <div className="pl-2 flex items-center justify-between gap-3">
-                                              {/* Columna 1, 2 y 3: Concepto, Categoría, Vínculo y Fecha */}
+                                            <div className="flex items-center justify-between gap-3">
+                                              {/* Concepto, Categoría, Vínculo y Fecha */}
                                               <div className="min-w-0 flex-1">
                                                 <div className="flex items-center gap-1.5 flex-wrap">
                                                   <span className="text-xs font-semibold text-slate-200 break-words group-hover:text-sky-300 transition-colors">
                                                     {g.Descripcion_Gasto || g.concepto || g.descripcion || 'Gasto'}
                                                   </span>
                                                   {categoria && (
-                                                    <span className="inline-flex items-center gap-0.5 text-[9px] font-medium px-1.5 py-0.5 text-sky-300 bg-sky-950/40 border border-sky-800/40 rounded">
+                                                    <span className="inline-flex items-center gap-0.5 text-[9.5px] font-medium px-1.5 py-0.5 text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded">
                                                       <Tag className="w-2.5 h-2.5" strokeWidth={1.75} />
                                                       <span>{categoria}</span>
                                                     </span>
@@ -860,22 +930,22 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                 </div>
 
                                                 <div className="flex items-center gap-2 mt-1 flex-wrap">
-                                                  <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-400 tabular-nums">
+                                                  <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-slate-400 tabular-nums">
                                                     <Calendar className="w-2.5 h-2.5 text-slate-500" strokeWidth={1.75} />
                                                     <span>{g.Fecha_Gasto || g.fecha || '-'}</span>
                                                   </span>
                                                   {vinculo && (
-                                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-300 border border-slate-700/60 truncate max-w-[130px]">
+                                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-900/60 text-slate-300 border border-slate-800/60 truncate max-w-[130px]">
                                                       {vinculo}
                                                     </span>
                                                   )}
                                                 </div>
                                               </div>
 
-                                              {/* Columna 4: Monto y Estado */}
+                                              {/* Monto y Estado */}
                                               <div className="text-right shrink-0">
                                                 <div className="font-mono tabular-nums text-xs md:text-sm font-bold text-slate-100">
-                                                  PEN {mGasto.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                  S/ {mGasto.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                 </div>
                                                 <span
                                                   className={`inline-block text-[9px] px-1.5 py-0.5 rounded font-mono font-bold uppercase tracking-wider ${esDesvio
@@ -896,10 +966,10 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                   )}
 
                                   {gastosHito.length > 0 && (
-                                    <div className="pt-2 px-1 flex justify-between items-center text-xs font-mono tabular-nums font-bold text-slate-400 border-t border-slate-800">
+                                    <div className="pt-2 px-1 flex justify-between items-center text-xs font-mono tabular-nums font-bold text-slate-400 border-t border-slate-800/80">
                                       <span>Total Paquete:</span>
                                       <span className="text-emerald-400">
-                                        PEN {totalGastoHito.toLocaleString('es-PE')}
+                                        S/ {totalGastoHito.toLocaleString('es-PE')}
                                       </span>
                                     </div>
                                   )}
@@ -914,9 +984,9 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
 
                   {/* 2. Checkpoints de Control Transversales (Hitos Marcadores) */}
                   {fase.marcadores.length > 0 && (
-                    <div className="space-y-2.5 pt-2 border-t border-dashed border-slate-800">
+                    <div className="space-y-2.5 pt-2 border-t border-dashed border-slate-800/80">
                       <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5 px-1">
-                        <Gem className="w-3.5 h-3.5 text-purple-400" />
+                        <Gem className="w-3.5 h-3.5 text-violet-400" strokeWidth={1.75} />
                         <span>Checkpoints de Control Transversales ({fase.marcadores.length})</span>
                       </div>
 
@@ -933,7 +1003,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                             <div
                               key={h.id}
                               id={`wbs-nodo-${marcadorIdKey}`}
-                              className={`portal-surface bg-[#0D1526] p-3.5 rounded-xl border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs transition-colors ${esMarcadorResaltado
+                              className={`portal-surface bg-[#0D1526]/90 p-3.5 rounded-xl border border-slate-800/80 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs transition-colors ${esMarcadorResaltado
                                   ? 'ring-2 ring-sky-400 shadow-[0_0_25px_rgba(56,189,248,0.5)] transition-[box-shadow,border-color] duration-300'
                                   : ''
                                 }`}
@@ -941,16 +1011,16 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                               <div className="flex items-center gap-3 min-w-0 flex-1">
                                 <div
                                   className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border ${esComp
-                                      ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'
-                                      : 'bg-purple-500/20 border-purple-500/40 text-purple-400'
+                                      ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-400'
+                                      : 'bg-violet-500/15 border-violet-500/35 text-violet-300'
                                     }`}
                                 >
-                                  <Gem className="w-4 h-4" />
+                                  <Gem className="w-3.5 h-3.5" strokeWidth={1.75} />
                                 </div>
 
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-2 flex-wrap mb-0.5">
-                                    <span className="font-mono text-[10px] font-bold bg-slate-800 px-1.5 py-0.5 rounded text-slate-300">
+                                    <span className="font-mono tabular-nums text-[10px] font-bold bg-violet-500/15 text-violet-300 px-1.5 py-0.5 rounded border border-violet-500/30">
                                       {h.codigo_legado}
                                     </span>
                                     <h4
@@ -964,8 +1034,8 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                         Number(h.presupuesto_asignado || h.Presupuesto_Asignado || 0) || 0;
                                       if (presupuestoMarcador <= 0) return null;
                                       return (
-                                        <span className="text-[10px] font-mono tabular-nums text-sky-300 bg-sky-950/40 border border-sky-500/30 px-1.5 py-0.5 rounded">
-                                          PEN {presupuestoMarcador.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        <span className="text-[10px] font-mono tabular-nums text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-1.5 py-0.5 rounded">
+                                          S/ {presupuestoMarcador.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                         </span>
                                       );
                                     })()}
@@ -977,25 +1047,26 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                               </div>
 
                               <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
-                                <span className="text-[10.5px] font-mono tabular-nums text-slate-400 mr-2">
-                                  Límite: {h.fecha_limite || h.Fecha_Limite_Plan || h.fecha_limite_plan || '-'}
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/60 border border-slate-800/60 text-[10.5px] font-mono tabular-nums text-slate-300">
+                                  <Calendar className="w-3 h-3 text-slate-400" strokeWidth={1.75} />
+                                  <span>{h.fecha_limite || h.Fecha_Limite_Plan || h.fecha_limite_plan || '-'}</span>
                                 </span>
                                 <button
                                   type="button"
                                   onClick={() => toggleCompletarMarcador(h)}
-                                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer active:scale-95 flex items-center gap-1.5 ${esComp
-                                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                                      : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                                  className={`h-8 px-2.5 rounded-lg text-xs font-semibold border transition cursor-pointer active:scale-95 flex items-center gap-1.5 ${esComp
+                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                                      : 'bg-[#040711]/60 text-slate-300 border-slate-800/80 hover:border-sky-500/40 hover:text-white'
                                     }`}
                                 >
                                   {esComp ? (
                                     <>
-                                      <Check className="w-3.5 h-3.5" />
+                                      <Check className="w-3.5 h-3.5" strokeWidth={2} />
                                       <span>Verificado</span>
                                     </>
                                   ) : (
                                     <>
-                                      <Circle className="w-3.5 h-3.5" />
+                                      <Circle className="w-3.5 h-3.5" strokeWidth={1.75} />
                                       <span>Validar Cierre DoD</span>
                                     </>
                                   )}
@@ -1007,6 +1078,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                       </div>
                     </div>
                   )}
+                  </div>
                 </div>
               );
             })}

@@ -1,11 +1,10 @@
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   FolderKanban,
   FileDown,
   Layers,
   Search,
   SearchX,
-  ChevronDown,
   FolderPlus,
   Clock,
   Sparkles,
@@ -19,10 +18,23 @@ import {
   AlertTriangle,
   Siren,
   HeartPulse,
-  Activity
+  Activity,
+  SlidersHorizontal,
+  RotateCcw,
+  Plus,
+  Play,
+  Pause,
+  Archive,
+  Calendar,
+  DollarSign,
+  CheckCircle2,
+  XOctagon,
+  ArrowUpDown,
+  Check
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
+import type { ProyectoRecord, TareaRecord } from '../../types';
 import {
   normalizeProyecto,
   type CanonicalProyecto
@@ -32,9 +44,14 @@ import { eliminarProyecto } from '../../services/proyectosService';
 import { ModalExportarPdf } from '../Modals/ModalExportarPdf';
 import { ModalNuevoProyecto } from '../Modals/ModalNuevoProyecto';
 import { ModalTareaFlow } from '../Modals/ModalTareaFlow';
-import { FiltrosPortafolio } from '../PMO/FiltrosPortafolio';
 import { TarjetaProyecto } from '../PMO/TarjetaProyecto';
 import CountUp from '../CountUp';
+
+function leerCampoTextoExtra(obj: unknown, key: string): string {
+  if (!obj || typeof obj !== 'object') return '';
+  const val = (obj as Record<string, unknown>)[key];
+  return typeof val === 'string' ? val : '';
+}
 
 interface ViewPortafolioProps {
   onSeleccionarProyecto: (proyectoId: string) => void;
@@ -45,7 +62,8 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
 
   // Estados de Filtros
   const [filtroTipo, setFiltroTipo] = useState<string>('');
-  const [carteraAbierta, setCarteraAbierta] = useState<boolean>(false);
+  const [filtrosPopoverAbierto, setFiltrosPopoverAbierto] = useState<boolean>(false);
+  const filtrosPopoverRef = useRef<HTMLDivElement>(null);
   const [filtroEstado, setFiltroEstado] = useState<string>('');
   const [filtroSalud, setFiltroSalud] = useState<string>('');
   const [filtroOrden, setFiltroOrden] = useState<string>('avance_desc');
@@ -60,13 +78,42 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
       setFiltroEstado('');
       setFiltroSalud('');
       setFiltroOrden('avance_desc');
-      setCarteraAbierta(false);
+      setFiltrosPopoverAbierto(false);
     };
     window.addEventListener('pmo:clear-filters', handleClearFilters);
     return () => {
       window.removeEventListener('pmo:clear-filters', handleClearFilters);
     };
   }, []);
+
+  // Cierre LIFO por Escape o clic fuera para el Popover Unificado de Filtros (REQ-UX-PORTAFOLIO-01)
+  useEffect(() => {
+    if (!filtrosPopoverAbierto) return;
+
+    const handleMouseDown = (e: MouseEvent) => {
+      if (
+        filtrosPopoverRef.current &&
+        !filtrosPopoverRef.current.contains(e.target as Node)
+      ) {
+        setFiltrosPopoverAbierto(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setFiltrosPopoverAbierto(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [filtrosPopoverAbierto]);
 
   // Estados de modales canónicos
   const [modalPdfAbierto, setModalPdfAbierto] = useState(false);
@@ -83,17 +130,21 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
   const rawTareasLive = useLiveQuery(() => db.tareas.toArray(), []) ?? [];
 
   const rawProyectos = useMemo(
-    () => rawProyectosLive.filter((p: any) => !estaOculto(p.id) && !estaOculto(p.codigo_legado)),
+    () =>
+      rawProyectosLive.filter(
+        (p: ProyectoRecord) => !estaOculto(p.id) && !estaOculto(p.codigo_legado)
+      ),
     [rawProyectosLive, estaOculto]
   );
   const rawTareas = useMemo(
     () =>
-      rawTareasLive.filter((t: any) => {
+      rawTareasLive.filter((t: TareaRecord) => {
         if (estaOculto(t.id) || estaOculto(t.codigo_legado)) return false;
+        const idProyLeg = leerCampoTextoExtra(t, 'ID_Proyecto');
         const pid = String(
           t.proyecto_codigo ||
-            t.id_proyecto ||
-            (t.ID_Proyecto && String(t.ID_Proyecto).startsWith('PRO-') ? t.ID_Proyecto : '')
+            leerCampoTextoExtra(t, 'id_proyecto') ||
+            (idProyLeg.startsWith('PRO-') ? idProyLeg : '')
         ).trim();
         const proyUuid = String(t.proyecto_id || '').trim();
         if (pid && estaOculto(pid)) return false;
@@ -109,9 +160,14 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
 
   // Indexación O(1) de tareas por proyecto
   const tareasPorProyecto = useMemo(() => {
-    const map = new Map<string, any[]>();
-    rawTareas.forEach((t: any) => {
-      const pid = String(t.proyecto_codigo || t.id_proyecto || (t.ID_Proyecto && String(t.ID_Proyecto).startsWith('PRO-') ? t.ID_Proyecto : '')).trim();
+    const map = new Map<string, TareaRecord[]>();
+    rawTareas.forEach((t: TareaRecord) => {
+      const idProyLeg = leerCampoTextoExtra(t, 'ID_Proyecto');
+      const pid = String(
+        t.proyecto_codigo ||
+          leerCampoTextoExtra(t, 'id_proyecto') ||
+          (idProyLeg.startsWith('PRO-') ? idProyLeg : '')
+      ).trim();
       if (pid) {
         if (!map.has(pid)) map.set(pid, []);
         map.get(pid)!.push(t);
@@ -130,8 +186,8 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
     const mapa = new Map<string, { total: number; completadas: number }>();
     tareasPorProyecto.forEach((tareas, key) => {
       const total = tareas.length;
-      const completadas = tareas.filter((t: any) =>
-        String(t.Estado_Tarea || t.estado_tarea || '').includes('Completad')
+      const completadas = tareas.filter((t: TareaRecord) =>
+        String(leerCampoTextoExtra(t, 'Estado_Tarea') || t.estado_tarea || '').includes('Completad')
       ).length;
       mapa.set(key, { total, completadas });
     });
@@ -230,7 +286,11 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
         const nom = String(p.nombre || '').toLowerCase();
         const cod = String(p.codigo_legado || '').toLowerCase();
         const okr = String(p.north_star_okr || '').toLowerCase();
-        const lid = String((p as any).lider || (p as any).lider_proyecto || '').toLowerCase();
+        const lid = String(
+          leerCampoTextoExtra(p, 'lider') ||
+            leerCampoTextoExtra(p, 'lider_proyecto') ||
+            leerCampoTextoExtra(p.raw, 'lider_proyecto')
+        ).toLowerCase();
         if (!nom.includes(q) && !cod.includes(q) && !okr.includes(q) && !lid.includes(q)) return false;
       }
       return true;
@@ -264,6 +324,12 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
   }, [proyectos, filtroTipo, filtroEstado, filtroSalud, filtroOrden, busqueda]);
 
   const hayFiltrosActivos = busqueda !== '' || filtroTipo !== '' || filtroEstado !== '' || filtroSalud !== '' || filtroOrden !== 'avance_desc';
+  const filtrosSecundariosActivosCount = [
+    Boolean(filtroTipo),
+    Boolean(filtroEstado),
+    Boolean(filtroSalud),
+    filtroOrden !== 'avance_desc'
+  ].filter(Boolean).length;
 
   const limpiarFiltros = () => {
     setBusqueda('');
@@ -307,70 +373,381 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
   return (
     <div
       id="vista-portafolio-wrapper"
-      className="flex-1 flex flex-col h-full w-full overflow-y-auto overscroll-contain p-3 md:p-6 lg:p-8 pb-28 md:pb-8 bg-[#040711] text-slate-100 transition-colors duration-200 custom-scrollbar space-y-4 md:space-y-6"
+      className="flex-1 flex flex-col h-full w-full overflow-hidden bg-[#040711] text-slate-100 transition-colors duration-200"
     >
-      {/* CABECERA PRINCIPAL DEL PORTAFOLIO */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-800/80">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-xl bg-[#0B132B] border border-slate-800/80 flex items-center justify-center text-sky-400 shrink-0">
-            <FolderKanban className="w-5 h-5" strokeWidth={1.75} />
+      {/* TOOLBAR EJECUTIVA UNIFICADA DEL PORTAFOLIO (PARIDAD VIEWCALENDARIO / VIEWKANBAN - REQ-UX-PORTAFOLIO-01) */}
+      <header className="shrink-0 overflow-visible relative z-30 bg-[#040711] border-b border-white/[0.06]">
+        <div
+          role="toolbar"
+          aria-label="Barra de herramientas del portafolio"
+          className="min-h-[44px] sm:h-12 px-3 sm:px-5 py-1.5 sm:py-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 overflow-visible relative"
+        >
+          {/* Zona Izquierda: Título + Contador Reactivo */}
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
+            <FolderKanban className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <h2 className="text-sm font-semibold tracking-tight text-slate-100 truncate">
+              Portafolio
+            </h2>
+            <span
+              className={`font-mono tabular-nums text-[10px] font-medium px-1.5 py-0.5 rounded leading-none shrink-0 ${
+                hayFiltrosActivos
+                  ? 'bg-amber-500/10 text-amber-300 border border-amber-400/25'
+                  : 'bg-white/[0.05] text-slate-400'
+              }`}
+              title={
+                hayFiltrosActivos
+                  ? `Mostrando ${proyectosFiltrados.length} de ${totalProyectos} iniciativas`
+                  : `${totalProyectos} iniciativas registradas`
+              }
+            >
+              {hayFiltrosActivos ? `${proyectosFiltrados.length}/${totalProyectos}` : totalProyectos}
+            </span>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-lg md:text-xl font-black text-slate-100 tracking-tight">
-                Portafolio Ejecutivo
-              </h2>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-950/60 text-sky-300 border border-sky-800/80">
-                360° Management
-              </span>
+
+          {/* Zona Derecha: Buscador Ghost | Vista | Filtros Unificados | Reset | PDF | + Nuevo Proyecto */}
+          <div className="flex items-center gap-1.5 flex-1 sm:flex-initial justify-end min-w-0">
+            {/* 1. Buscador Compacto Ghost (h-7) */}
+            <div className="relative flex-1 sm:flex-initial sm:w-44 lg:w-56 min-w-[120px] flex items-center bg-white/[0.03] border border-white/[0.07] focus-within:border-sky-500/40 rounded-lg h-7 transition-colors">
+              <Search
+                className="w-3.5 h-3.5 text-slate-500 absolute left-2 pointer-events-none shrink-0"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={busqueda}
+                onChange={(e) => setBusqueda(e.target.value)}
+                placeholder="Buscar proyecto, ID, OKR..."
+                className="w-full h-full bg-transparent text-slate-200 placeholder-slate-500 text-xs pl-7 pr-6 outline-none"
+              />
+              {busqueda && (
+                <button
+                  type="button"
+                  onClick={() => setBusqueda('')}
+                  className="h-5 w-5 rounded flex items-center justify-center absolute right-1 text-slate-500 hover:text-slate-200 hover:bg-white/[0.06] transition cursor-pointer"
+                  aria-label="Limpiar búsqueda"
+                  title="Limpiar búsqueda"
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              )}
             </div>
-            <p className="hidden sm:block text-xs text-slate-400">
-              Control estratégico, avance ponderado, ruta crítica y salud financiera
-            </p>
+
+            <span
+              role="separator"
+              aria-orientation="vertical"
+              className="hidden sm:block w-px h-4 bg-white/[0.08] mx-0.5 shrink-0"
+            />
+
+            {/* 2. Selector de Vista Compacto Estilo Linear (Tarjetas / Tabla) */}
+            <div
+              role="group"
+              aria-label="Modo de vista del portafolio"
+              className="h-7 inline-flex items-center p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.06] gap-0.5 shrink-0"
+            >
+              <button
+                type="button"
+                onClick={() => setVistaModo('grid')}
+                aria-pressed={vistaModo === 'grid'}
+                title="Vista Tarjetas"
+                className={`h-6 px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                  vistaModo === 'grid'
+                    ? 'bg-white/[0.09] text-slate-100 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span className="hidden lg:inline">Tarjetas</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setVistaModo('table')}
+                aria-pressed={vistaModo === 'table'}
+                title="Vista Tabla Ejecutiva"
+                className={`h-6 px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                  vistaModo === 'table'
+                    ? 'bg-white/[0.09] text-slate-100 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                }`}
+              >
+                <TableIcon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span className="hidden lg:inline">Tabla</span>
+              </button>
+            </div>
+
+            {/* 3. Popover Unificado de Filtros (Cartera, Estado, Salud y Ordenamiento) */}
+            <div ref={filtrosPopoverRef} className="relative shrink-0">
+              <button
+                type="button"
+                id="btn-filtros-portafolio"
+                onClick={() => setFiltrosPopoverAbierto((prev) => !prev)}
+                aria-expanded={filtrosPopoverAbierto}
+                aria-label="Filtros y ordenamiento del portafolio"
+                title="Filtros (Cartera, Estado, Salud y Orden)"
+                className={`h-7 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                  filtrosSecundariosActivosCount > 0 ? 'px-2' : 'w-7'
+                } ${
+                  filtrosPopoverAbierto || filtrosSecundariosActivosCount > 0
+                    ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                    : 'text-slate-400 hover:text-slate-200 bg-transparent hover:bg-white/[0.06] border-transparent'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                {filtrosSecundariosActivosCount > 0 && (
+                  <>
+                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" aria-hidden="true" />
+                    <span className="font-mono tabular-nums text-[10px] font-medium leading-none">
+                      {filtrosSecundariosActivosCount}
+                    </span>
+                  </>
+                )}
+              </button>
+
+              {filtrosPopoverAbierto && (
+                <div
+                  id="popover-filtros-unificados-portafolio"
+                  role="dialog"
+                  aria-label="Filtros del portafolio"
+                  className="absolute right-0 top-full mt-1.5 z-[9990] w-[356px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
+                >
+                  {/* Cabecera Popover */}
+                  <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="text-xs font-semibold text-slate-100">Filtros y Orden</span>
+                      <span className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-white/[0.05] text-slate-400 leading-none">
+                        {proyectosFiltrados.length}/{totalProyectos}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {hayFiltrosActivos && (
+                        <button
+                          type="button"
+                          onClick={limpiarFiltros}
+                          className="h-6 px-2 rounded-md text-[11px] font-medium text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 inline-flex items-center gap-1 transition cursor-pointer"
+                          title="Limpiar todos los filtros (Atajo: X)"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Limpiar</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setFiltrosPopoverAbierto(false)}
+                        className="h-6 w-6 rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+                        aria-label="Cerrar filtros"
+                        title="Cerrar (Esc)"
+                      >
+                        <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 max-h-[68vh] overflow-y-auto custom-scrollbar pr-0.5">
+                    {/* 1. Cartera / Categoría */}
+                    <div className="space-y-1.5">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <FolderKanban className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                        <span>Cartera</span>
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {[
+                          { key: '', label: 'Todos', count: totalProyectos, icon: <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: 'Personal', label: 'Personal', count: countsPorTipo.Personal || 0, icon: <User className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: 'Profesional', label: 'Profesional', count: countsPorTipo.Profesional || 0, icon: <Briefcase className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: 'Inversiones', label: 'Inversiones', count: countsPorTipo.Inversiones || 0, icon: <TrendingUp className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: 'Social', label: 'Social', count: countsPorTipo.Social || 0, icon: <Users className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /> }
+                        ].map((item) => (
+                          <button
+                            key={item.key || 'all'}
+                            type="button"
+                            onClick={() => setFiltroTipo(item.key)}
+                            className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer border ${
+                              filtroTipo === item.key
+                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                : 'bg-white/[0.02] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] border-white/[0.06]'
+                            }`}
+                          >
+                            {item.icon}
+                            <span>{item.label}</span>
+                            <span className="font-mono tabular-nums text-[10px] opacity-75">
+                              {item.count}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 2. Estado */}
+                    <div className="space-y-1.5">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
+                        <span>Estado</span>
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {[
+                          { key: '', label: 'Todos', icon: <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: '03_En_Ejecucion', label: 'En Curso', icon: <Play className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: '02_Planificado', label: 'Planif.', icon: <Calendar className="w-3.5 h-3.5 text-blue-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: '01_Backlog', label: 'Backlog', icon: <Archive className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: '04_En_Pausa', label: 'Pausa', icon: <Pause className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: '06_Cerrado', label: 'Cerrado', icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> }
+                        ].map((est) => (
+                          <button
+                            key={est.key || 'all-st'}
+                            type="button"
+                            onClick={() => setFiltroEstado(est.key)}
+                            className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer border ${
+                              filtroEstado === est.key
+                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                : 'bg-white/[0.02] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] border-white/[0.06]'
+                            }`}
+                          >
+                            {est.icon}
+                            <span>{est.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 3. Salud del Portafolio */}
+                    <div className="space-y-1.5">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <Activity className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} aria-hidden="true" />
+                        <span>Salud</span>
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {[
+                          { key: '', label: 'Todas', icon: <Activity className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: 'En Rango', label: 'Saludable', icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: 'En Riesgo', label: 'En Riesgo', icon: <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: 'Bloqueado', label: 'Crítico', icon: <XOctagon className="w-3.5 h-3.5 text-rose-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> }
+                        ].map((s) => (
+                          <button
+                            key={s.key || 'all-h'}
+                            type="button"
+                            onClick={() => setFiltroSalud(s.key)}
+                            className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer border ${
+                              filtroSalud === s.key
+                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                : 'bg-white/[0.02] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] border-white/[0.06]'
+                            }`}
+                          >
+                            {s.icon}
+                            <span>{s.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 4. Ordenamiento */}
+                    <div className="space-y-1.5 pt-2.5 border-t border-white/[0.06]">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <ArrowUpDown className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                        <span>Ordenar por</span>
+                      </span>
+                      <div className="grid grid-cols-2 gap-1">
+                        {[
+                          { key: 'avance_desc', label: 'Mayor Avance', icon: <TrendingUp className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: 'avance_asc', label: 'Menor Avance', icon: <TrendingUp className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: 'fecha_asc', label: 'Fecha Fin', icon: <Calendar className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: 'presupuesto_desc', label: 'Presupuesto', icon: <DollarSign className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: 'gasto_desc', label: 'Gasto AC', icon: <DollarSign className="w-3.5 h-3.5 text-rose-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                          { key: 'nombre_asc', label: 'Nombre (A-Z)', icon: <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> }
+                        ].map((ord) => (
+                          <button
+                            key={ord.key}
+                            type="button"
+                            onClick={() => setFiltroOrden(ord.key)}
+                            className={`h-7 px-2 rounded-lg text-[11px] font-medium flex items-center justify-between gap-1.5 transition cursor-pointer border ${
+                              filtroOrden === ord.key
+                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                : 'bg-white/[0.02] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] border-white/[0.06]'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              {ord.icon}
+                              <span className="truncate">{ord.label}</span>
+                            </span>
+                            {filtroOrden === ord.key && (
+                              <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 4. Reset Rápido cuando hay filtros activos */}
+            {hayFiltrosActivos && (
+              <button
+                type="button"
+                onClick={limpiarFiltros}
+                className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-300 bg-transparent hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+                title="Restablecer filtros (Atajo: X)"
+                aria-label="Restablecer todos los filtros"
+              >
+                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            )}
+
+            {/* 5. Exportar PDF (Control Ghost Discreto) */}
+            <button
+              type="button"
+              onClick={() => setModalPdfAbierto(true)}
+              className="h-7 px-2 rounded-lg text-slate-400 hover:text-slate-100 bg-transparent hover:bg-white/[0.06] text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+              title="Compilar y Descargar Ficha Ejecutiva en PDF"
+              aria-label="Exportar PDF"
+            >
+              <FileDown className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="hidden xl:inline">PDF</span>
+            </button>
+
+            <span
+              role="separator"
+              aria-orientation="vertical"
+              className="w-px h-4 bg-white/[0.08] mx-0.5 shrink-0"
+            />
+
+            {/* 6. Acción Primaria Única (+ Nuevo Proyecto en Cobalt) */}
+            <button
+              type="button"
+              onClick={() => {
+                setProyectoAEditarId(null);
+                setModalProyectoAbierto(true);
+              }}
+              className="h-7 px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer active:scale-95 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+              title="Crear Nuevo Proyecto Estratégico"
+              aria-label="Nuevo Proyecto"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="hidden sm:inline">Nuevo</span>
+              <span className="hidden lg:inline">Proyecto</span>
+            </button>
           </div>
         </div>
+      </header>
 
-        {/* ACCIONES RÁPIDAS GLOBALES DEL PORTAFOLIO */}
-        <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-          <button
-            type="button"
-            onClick={() => setModalPdfAbierto(true)}
-            className="h-10 px-3.5 rounded-xl border border-slate-700/80 bg-[#0D1526] hover:bg-slate-800/90 text-slate-200 hover:text-white text-xs font-semibold flex items-center gap-2 transition-[transform,colors,box-shadow] duration-150 active:scale-95 cursor-pointer shadow-[0_0_15px_rgba(15,23,42,0.6)] hover:shadow-[0_0_20px_rgba(56,189,248,0.18)] hover:border-sky-500/40 select-none group"
-            title="Compilar y Descargar Ficha Ejecutiva en PDF"
-          >
-            <FileDown className="w-4 h-4 text-sky-400 transition-transform duration-200 group-hover:-translate-y-0.5" strokeWidth={1.75} />
-            <span>Exportar PDF</span>
-          </button>
+      {/* CUERPO SCROLLABLE DEL PORTAFOLIO (KPIs, Distribución, Tarjetas / Tabla) */}
+      <div className="flex-1 overflow-y-auto overscroll-contain p-3 md:p-5 lg:p-6 pb-24 md:pb-8 custom-scrollbar space-y-4 md:space-y-5">
 
-          <button
-            type="button"
-            onClick={() => {
-              setProyectoAEditarId(null);
-              setModalProyectoAbierto(true);
-            }}
-            className="h-10 px-4 rounded-xl bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 hover:from-sky-500 hover:to-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-2 border border-sky-300/40 shadow-[0_0_20px_rgba(56,189,248,0.28)] hover:shadow-[0_0_28px_rgba(56,189,248,0.45)] transition-[transform,box-shadow] duration-150 active:scale-95 cursor-pointer select-none group"
-            title="Crear Nuevo Proyecto Estratégico"
-          >
-            <FolderPlus className="w-4 h-4 text-slate-950 transition-transform duration-200 group-hover:scale-110" strokeWidth={2} />
-            <span className="tracking-tight">Nuevo Proyecto</span>
-          </button>
-        </div>
-      </div>
-
-      {/* SECCIÓN 1: KPI CARDS EJECUTIVAS CON COUNTUP Y CUADRÍCULA 2X2 MÓVIL (REQ-UI-29) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4 p-2 sm:p-0">
+      {/* SECCIÓN 1: KPI CARDS EJECUTIVAS CON COUNTUP Y CUADRÍCULA 2X2 MÓVIL (REQ-UX-PORTAFOLIO-02) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* KPI 1: TOTAL PROYECTOS & FASES */}
-        <div className="portal-surface bg-[#0D1526]/90 p-2.5 sm:p-4 rounded-xl border border-slate-800/80 flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-200">
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider truncate leading-none">
+        <div className="bg-slate-900/60 p-3 sm:p-4 rounded-xl border border-white/[0.08] hover:border-sky-400/25 flex flex-col justify-between relative overflow-hidden group transition-colors duration-200">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-medium text-slate-400 tracking-wide truncate leading-none">
               Iniciativas
             </span>
-            <span className="sm:w-7 sm:h-7 sm:rounded-xl sm:bg-sky-950/60 text-sky-400 flex items-center justify-center shrink-0">
-              <Layers className="w-4 h-4" strokeWidth={1.75} />
+            <span className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-sky-500/10 border border-sky-400/20 text-sky-400 flex items-center justify-center shrink-0">
+              <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />
             </span>
           </div>
-          <div className="mt-1 sm:my-2 flex items-baseline gap-1.5 sm:gap-2">
-            <div className="text-lg sm:text-3xl font-bold text-slate-100 font-mono tabular-nums tracking-tight leading-none" id="kpi-total-proyectos">
+          <div className="mt-2 sm:my-2.5 flex items-baseline gap-2">
+            <div className="text-xl sm:text-3xl font-bold text-slate-100 font-mono tabular-nums tracking-tight leading-none" id="kpi-total-proyectos">
               <CountUp
                 to={totalProyectos}
                 duration={1.2}
@@ -382,27 +759,27 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
               {proyEjecucion + proyPlan} act.
             </span>
           </div>
-          <div className="hidden sm:flex items-center gap-1.5 flex-wrap pt-2 border-t border-slate-800/80 text-[10px] font-semibold text-slate-400 font-mono tabular-nums">
-            <span className="text-emerald-400 font-bold" id="kpi-proy-ejecucion">{proyEjecucion} ejec.</span>
-            <span>•</span>
-            <span className="text-sky-400 font-bold" id="kpi-proy-plan">{proyPlan} plan.</span>
-            <span>•</span>
-            <span className="text-slate-400 font-bold" id="kpi-proy-cerrados">{proyCerrados} cerrados</span>
+          <div className="hidden sm:flex items-center gap-1.5 flex-wrap pt-2.5 border-t border-white/[0.06] text-[10px] font-medium text-slate-400 font-mono tabular-nums">
+            <span className="text-emerald-300 font-semibold" id="kpi-proy-ejecucion">{proyEjecucion} ejec.</span>
+            <span className="text-slate-600">•</span>
+            <span className="text-sky-300 font-semibold" id="kpi-proy-plan">{proyPlan} plan.</span>
+            <span className="text-slate-600">•</span>
+            <span className="text-slate-400 font-semibold" id="kpi-proy-cerrados">{proyCerrados} cerrados</span>
           </div>
         </div>
 
         {/* KPI 2: AVANCE GLOBAL PONDERADO */}
-        <div className="portal-surface bg-[#0D1526]/90 p-2.5 sm:p-4 rounded-xl border border-slate-800/80 flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-200">
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider truncate leading-none">
+        <div className="bg-slate-900/60 p-3 sm:p-4 rounded-xl border border-white/[0.08] hover:border-sky-400/25 flex flex-col justify-between relative overflow-hidden group transition-colors duration-200">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-medium text-slate-400 tracking-wide truncate leading-none">
               Avance Global
             </span>
-            <span className="sm:w-7 sm:h-7 sm:rounded-xl sm:bg-emerald-950/60 text-emerald-400 flex items-center justify-center shrink-0">
-              <Sparkles className="w-4 h-4" strokeWidth={1.75} />
+            <span className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-emerald-500/10 border border-emerald-400/20 text-emerald-400 flex items-center justify-center shrink-0">
+              <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
             </span>
           </div>
-          <div className="mt-1 sm:my-2 flex items-baseline justify-between gap-1">
-            <div className="text-lg sm:text-3xl font-bold text-sky-400 font-mono tabular-nums tracking-tight leading-none" id="kpi-avance-promedio">
+          <div className="mt-2 sm:my-2.5 flex items-baseline justify-between gap-1">
+            <div className="text-xl sm:text-3xl font-bold text-sky-300 font-mono tabular-nums tracking-tight leading-none" id="kpi-avance-promedio">
               <CountUp
                 to={promReal}
                 duration={1.2}
@@ -412,19 +789,19 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
               />
             </div>
             <span className="hidden sm:inline text-[11px] font-medium text-slate-400 font-mono tabular-nums" id="kpi-avance-meta">
-              Meta: {promMeta}%
+              Meta {promMeta}%
             </span>
           </div>
-          <div className="hidden sm:block space-y-1 pt-2 border-t border-slate-800/80">
-            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden relative shadow-inner">
+          <div className="hidden sm:block space-y-1 pt-2.5 border-t border-white/[0.06]">
+            <div className="w-full bg-white/[0.07] h-1.5 rounded-full overflow-hidden relative">
               <div
                 id="kpi-avance-meta-bar"
-                className="bg-sky-950/60 border border-sky-800/40 h-full rounded-full absolute left-0 top-0 transition-[width] duration-500 ease-out"
+                className="bg-sky-400/20 h-full rounded-full absolute left-0 top-0 transition-[width] duration-500 ease-out"
                 style={{ width: `${promMeta}%` }}
               />
               <div
                 id="kpi-avance-real-bar"
-                className="bg-sky-500 h-full rounded-full absolute left-0 top-0 transition-[width] duration-500 ease-out"
+                className="bg-sky-400 h-full rounded-full absolute left-0 top-0 transition-[width] duration-500 ease-out"
                 style={{ width: `${promReal}%` }}
               />
             </div>
@@ -432,17 +809,17 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
         </div>
 
         {/* KPI 3: CONSUMO PRESUPUESTARIO (BURN RATE) */}
-        <div className="portal-surface bg-[#0D1526]/90 p-2.5 sm:p-4 rounded-xl border border-slate-800/80 flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-200">
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider truncate leading-none">
+        <div className="bg-slate-900/60 p-3 sm:p-4 rounded-xl border border-white/[0.08] hover:border-sky-400/25 flex flex-col justify-between relative overflow-hidden group transition-colors duration-200">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-medium text-slate-400 tracking-wide truncate leading-none">
               Presupuesto
             </span>
-            <span className="sm:w-7 sm:h-7 sm:rounded-xl sm:bg-amber-950/60 text-amber-400 flex items-center justify-center shrink-0">
-              <Clock className="w-4 h-4" strokeWidth={1.75} />
+            <span className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-amber-500/10 border border-amber-400/20 text-amber-300 flex items-center justify-center shrink-0">
+              <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
             </span>
           </div>
-          <div className="mt-1 sm:my-2 min-w-0">
-            <div className="text-sm sm:text-2xl font-bold text-slate-100 font-mono tabular-nums tracking-tight truncate leading-none" id="kpi-gasto-total">
+          <div className="mt-2 sm:my-2.5 min-w-0">
+            <div className="text-base sm:text-2xl font-bold text-slate-100 font-mono tabular-nums tracking-tight truncate leading-none" id="kpi-gasto-total">
               <CountUp
                 to={sumaAC}
                 duration={1.2}
@@ -453,99 +830,99 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                 className="font-mono font-bold tabular-nums"
               />
             </div>
-            <div className="hidden sm:flex text-[11px] text-slate-400 items-center gap-1 font-mono tabular-nums mt-0.5">
+            <div className="hidden sm:flex text-[11px] text-slate-400 items-center gap-1.5 font-mono tabular-nums mt-1">
               <span>de</span>
-              <b className="text-slate-300" id="kpi-presupuesto-total">
+              <b className="text-slate-300 font-medium" id="kpi-presupuesto-total">
                 PEN {sumaBAC.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </b>
               <span
                 id="kpi-presupuesto-pct"
-                className={`text-[10px] font-bold px-1.5 py-0.5 rounded border font-mono tabular-nums ${
+                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md border font-mono tabular-nums ${
                   pctBurn > 100
-                    ? 'bg-rose-950/60 text-rose-300 border-rose-800/60'
+                    ? 'bg-rose-500/10 text-rose-300 border-rose-400/25'
                     : pctBurn > 85
-                    ? 'bg-amber-950/60 text-amber-300 border-amber-800/60'
-                    : 'bg-emerald-950/60 text-emerald-300 border-emerald-800/60'
+                    ? 'bg-amber-500/10 text-amber-200 border-amber-400/25'
+                    : 'bg-emerald-500/10 text-emerald-300 border-emerald-400/20'
                 }`}
               >
                 {pctBurn}%
               </span>
             </div>
           </div>
-          <div className="hidden sm:flex justify-between items-center pt-2 border-t border-slate-800/80 text-[10px] font-mono tabular-nums text-slate-400">
-            <span>Saldo restante:</span>
-            <b className="text-emerald-400" id="kpi-saldo-restante">
+          <div className="hidden sm:flex justify-between items-center pt-2.5 border-t border-white/[0.06] text-[10px] font-mono tabular-nums text-slate-400">
+            <span>Saldo restante</span>
+            <b className="text-emerald-300 font-semibold" id="kpi-saldo-restante">
               PEN {saldoRestante.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </b>
           </div>
         </div>
 
         {/* KPI 4: SALUD & RIESGOS DEL PORTAFOLIO */}
-        <div className="portal-surface bg-[#0D1526]/90 p-2.5 sm:p-4 rounded-xl border border-slate-800/80 flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-200">
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider truncate leading-none">
+        <div className="bg-slate-900/60 p-3 sm:p-4 rounded-xl border border-white/[0.08] hover:border-sky-400/25 flex flex-col justify-between relative overflow-hidden group transition-colors duration-200">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-medium text-slate-400 tracking-wide truncate leading-none">
               Salud
             </span>
-            <div id="kpi-health-icon" className="w-6 h-6 sm:w-7 sm:h-7 rounded-xl flex items-center justify-center text-xs font-bold relative shrink-0">
+            <div id="kpi-health-icon" className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center text-xs font-bold relative shrink-0">
               {countBloqueado > 0 ? (
-                <div className="relative flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-xl bg-rose-950/60 border border-rose-500/40 shadow-[0_0_15px_rgba(244,63,94,0.35)]">
-                  <span className="animate-ping absolute inline-flex h-3.5 w-3.5 rounded-full bg-rose-500 opacity-60" />
-                  <Siren className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-rose-400 animate-pulse relative z-10" strokeWidth={1.75} />
+                <div className="relative flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-rose-500/10 border border-rose-400/30">
+                  <span className="animate-ping absolute inline-flex h-3 w-3 rounded-full bg-rose-400 opacity-50" />
+                  <Siren className="w-3.5 h-3.5 text-rose-400 relative z-10" strokeWidth={1.75} />
                 </div>
               ) : countRiesgo > 0 ? (
-                <div className="relative flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-xl bg-amber-950/60 border border-amber-500/40 shadow-[0_0_12px_rgba(245,158,11,0.25)]">
-                  <HeartPulse className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400 animate-pulse relative z-10" strokeWidth={1.75} />
+                <div className="relative flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-amber-500/10 border border-amber-400/25">
+                  <HeartPulse className="w-3.5 h-3.5 text-amber-300 relative z-10" strokeWidth={1.75} />
                 </div>
               ) : (
-                <div className="relative flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-xl bg-emerald-950/60 border border-emerald-500/40 shadow-[0_0_12px_rgba(52,211,153,0.2)]">
-                  <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400 relative z-10" strokeWidth={1.75} />
+                <div className="relative flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-emerald-500/10 border border-emerald-400/20">
+                  <Activity className="w-3.5 h-3.5 text-emerald-400 relative z-10" strokeWidth={1.75} />
                 </div>
               )}
             </div>
           </div>
-          <div className="mt-1 sm:my-2">
-            <div className="text-base sm:text-2xl font-bold text-slate-100 tracking-tight flex items-center gap-1.5 font-mono tabular-nums leading-none" id="kpi-alertas-criticas">
+          <div className="mt-2 sm:my-2.5">
+            <div className="text-lg sm:text-2xl font-bold text-slate-100 tracking-tight flex items-center gap-1.5 font-mono tabular-nums leading-none" id="kpi-alertas-criticas">
               {countBloqueado + countRiesgo === 0 ? (
-                <span className="text-emerald-400 inline-flex items-baseline gap-1">
+                <span className="text-emerald-300 inline-flex items-baseline gap-1">
                   <CountUp
                     to={0}
                     duration={1.2}
                     trigger="load"
                     className="font-mono font-bold tabular-nums"
                   />
-                  <span className="text-xs sm:text-base font-bold">riesgo</span>
+                  <span className="text-xs sm:text-sm font-medium text-emerald-300/80">riesgo</span>
                 </span>
               ) : (
-                <span className="text-rose-400 inline-flex items-baseline gap-1">
+                <span className="text-rose-300 inline-flex items-baseline gap-1">
                   <CountUp
                     to={countBloqueado + countRiesgo}
                     duration={1.2}
                     trigger="load"
                     className="font-mono font-bold tabular-nums"
                   />
-                  <span className="text-xs sm:text-base font-bold">alerta</span>
+                  <span className="text-xs sm:text-sm font-medium text-rose-300/80">alerta</span>
                 </span>
               )}
             </div>
-            <p className="hidden sm:block text-[11px] text-slate-400 mt-0.5" id="kpi-alertas-desc">
+            <p className="hidden sm:block text-[11px] text-slate-400 mt-1 truncate" id="kpi-alertas-desc">
               {countBloqueado + countRiesgo === 0
                 ? 'Portafolio operando en rango normal'
                 : `${countBloqueado} bloqueado(s) • ${countRiesgo} en riesgo`}
             </p>
           </div>
-          <div className="hidden sm:flex items-center gap-2 pt-2 border-t border-slate-800/80 text-[10px] font-bold font-mono tabular-nums">
-            <span className="text-emerald-400 flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block mr-1" />
+          <div className="hidden sm:flex items-center gap-2 pt-2.5 border-t border-white/[0.06] text-[10px] font-semibold font-mono tabular-nums">
+            <span className="text-emerald-300 flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
               <span>{countRango}</span>
             </span>
-            <span>•</span>
-            <span className="text-amber-400 flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-amber-400 inline-block mr-1" />
+            <span className="text-slate-600">•</span>
+            <span className="text-amber-300 flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-amber-300 inline-block" />
               <span>{countRiesgo}</span>
             </span>
-            <span>•</span>
-            <span className="text-rose-400 flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-rose-400 inline-block mr-1" />
+            <span className="text-slate-600">•</span>
+            <span className="text-rose-300 flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-rose-400 inline-block" />
               <span>{countBloqueado}</span>
             </span>
           </div>
@@ -553,21 +930,23 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
       </div>
 
       {/* SECCIÓN 2: BARRA DE DISTRIBUCIÓN GERENCIAL Y SEMÁFORO INTERACTIVO */}
-      <div className="bg-[#0D1526]/90 p-4 rounded-xl border border-slate-800/80 space-y-3">
+      <div className="bg-slate-900/60 p-3.5 sm:p-4 rounded-xl border border-white/[0.08] space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-          <span className="font-bold text-slate-200 flex items-center gap-1.5">
-            <Layers className="w-4 h-4 text-sky-400" strokeWidth={1.75} />
+          <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+            <Layers className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
             <span>Distribución de Estados del Portafolio</span>
           </span>
 
           {/* Semáforo de Salud Interactivo */}
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[11px] text-slate-400 font-semibold mr-1">Filtrar salud:</span>
+            <span className="text-[11px] text-slate-500 font-medium mr-0.5">Salud:</span>
             <button
               type="button"
               onClick={() => setFiltroSalud(filtroSalud === 'En Rango' ? '' : 'En Rango')}
-              className={`h-9 px-3 rounded-lg text-xs font-semibold bg-emerald-950/50 text-emerald-300 border border-emerald-800/60 transition-[transform,colors] duration-150 flex items-center gap-1.5 cursor-pointer active:scale-95 ${
-                filtroSalud === 'En Rango' ? 'ring-2 ring-emerald-500 font-bold bg-emerald-950/80 shadow-[0_0_12px_rgba(52,211,153,0.25)]' : 'hover:border-emerald-500/50'
+              className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors duration-150 flex items-center gap-1.5 cursor-pointer active:scale-95 ${
+                filtroSalud === 'En Rango'
+                  ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45 shadow-sm'
+                  : 'bg-emerald-500/10 text-emerald-300/90 border-emerald-400/20 hover:border-emerald-400/35 hover:bg-emerald-500/15'
               }`}
             >
               <Activity className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
@@ -576,31 +955,33 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
             <button
               type="button"
               onClick={() => setFiltroSalud(filtroSalud === 'En Riesgo' ? '' : 'En Riesgo')}
-              className={`h-9 px-3 rounded-lg text-xs font-semibold bg-amber-950/50 text-amber-300 border border-amber-800/60 transition-[transform,colors] duration-150 flex items-center gap-1.5 cursor-pointer active:scale-95 ${
-                filtroSalud === 'En Riesgo' ? 'ring-2 ring-amber-500 font-bold bg-amber-950/80 shadow-[0_0_12px_rgba(245,158,11,0.25)]' : 'hover:border-amber-500/50'
+              className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors duration-150 flex items-center gap-1.5 cursor-pointer active:scale-95 ${
+                filtroSalud === 'En Riesgo'
+                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/45 shadow-sm'
+                  : 'bg-amber-500/10 text-amber-300/90 border-amber-400/20 hover:border-amber-400/35 hover:bg-amber-500/15'
               }`}
             >
-              <HeartPulse className="w-3.5 h-3.5 text-amber-400 shrink-0" strokeWidth={1.75} />
+              <HeartPulse className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={1.75} />
               <span className="font-mono tabular-nums">En Riesgo ({countRiesgo})</span>
             </button>
             <button
               type="button"
               onClick={() => setFiltroSalud(filtroSalud === 'Bloqueado' ? '' : 'Bloqueado')}
-              className={`h-9 px-3 rounded-lg text-xs font-semibold flex items-center gap-2 cursor-pointer transition-[transform,colors] duration-150 active:scale-95 ${
+              className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border flex items-center gap-1.5 cursor-pointer transition-colors duration-150 active:scale-95 ${
                 filtroSalud === 'Bloqueado'
-                  ? 'bg-rose-900/70 text-white border border-rose-500 shadow-[0_0_16px_rgba(244,63,94,0.4)] font-bold'
+                  ? 'bg-rose-500/25 text-rose-100 border-rose-400/55 shadow-sm'
                   : countBloqueado > 0
-                  ? 'bg-rose-950/60 text-rose-300 border border-rose-800/80 hover:border-rose-500/60 shadow-[0_0_12px_rgba(244,63,94,0.2)]'
-                  : 'bg-rose-950/30 text-rose-400/80 border border-rose-900/50 hover:border-rose-700/60'
+                  ? 'bg-rose-500/10 text-rose-300 border-rose-400/25 hover:border-rose-400/40 hover:bg-rose-500/15'
+                  : 'bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-rose-300 hover:border-rose-400/25'
               }`}
             >
               {countBloqueado > 0 ? (
-                <span className="relative flex h-2.5 w-2.5 shrink-0">
+                <span className="relative flex h-2 w-2 shrink-0">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-400" />
                 </span>
               ) : (
-                <span className="w-2 h-2 rounded-full bg-rose-500/60 inline-block shrink-0" />
+                <span className="w-2 h-2 rounded-full bg-rose-400/50 inline-block shrink-0" />
               )}
               <span className="font-mono tabular-nums">Bloqueados ({countBloqueado})</span>
             </button>
@@ -608,12 +989,12 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
         </div>
 
         {/* Barra segmentada dinámica de estados */}
-        <div className="w-full bg-slate-800 h-3 rounded-full overflow-hidden flex shadow-inner relative" id="bar-distribucion-estados">
+        <div className="w-full bg-white/[0.06] h-2 rounded-full overflow-hidden flex relative" id="bar-distribucion-estados">
           {totalProyectos > 0 ? (
             <>
               {proyEjecucion > 0 && (
                 <div
-                  className="bg-sky-500 h-full transition-[width] duration-300 ease-out cursor-pointer hover:opacity-85"
+                  className="bg-sky-400 h-full transition-[width] duration-300 ease-out cursor-pointer hover:opacity-85"
                   style={{ width: `${(proyEjecucion / totalProyectos) * 100}%` }}
                   title={`En Ejecución: ${proyEjecucion}`}
                   onClick={() => setFiltroEstado(filtroEstado === '03_En_Ejecucion' ? '' : '03_En_Ejecucion')}
@@ -621,7 +1002,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
               )}
               {proyPlan > 0 && (
                 <div
-                  className="bg-blue-500 h-full transition-[width] duration-300 ease-out cursor-pointer hover:opacity-85"
+                  className="bg-blue-400 h-full transition-[width] duration-300 ease-out cursor-pointer hover:opacity-85"
                   style={{ width: `${(proyPlan / totalProyectos) * 100}%` }}
                   title={`Planificado: ${proyPlan}`}
                   onClick={() => setFiltroEstado(filtroEstado === '02_Planificado' ? '' : '02_Planificado')}
@@ -637,7 +1018,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
               )}
               {proyPausa > 0 && (
                 <div
-                  className="bg-amber-500 h-full transition-[width] duration-300 ease-out cursor-pointer hover:opacity-85"
+                  className="bg-amber-300 h-full transition-[width] duration-300 ease-out cursor-pointer hover:opacity-85"
                   style={{ width: `${(proyPausa / totalProyectos) * 100}%` }}
                   title={`En Pausa: ${proyPausa}`}
                   onClick={() => setFiltroEstado(filtroEstado === '04_En_Pausa' ? '' : '04_En_Pausa')}
@@ -645,7 +1026,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
               )}
               {proyCerrados > 0 && (
                 <div
-                  className="bg-emerald-500 h-full transition-[width] duration-300 ease-out cursor-pointer hover:opacity-85"
+                  className="bg-emerald-400 h-full transition-[width] duration-300 ease-out cursor-pointer hover:opacity-85"
                   style={{ width: `${(proyCerrados / totalProyectos) * 100}%` }}
                   title={`Cerrado: ${proyCerrados}`}
                   onClick={() => setFiltroEstado(filtroEstado === '06_Cerrado' ? '' : '06_Cerrado')}
@@ -653,279 +1034,82 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
               )}
             </>
           ) : (
-            <div className="w-full h-full bg-slate-800" />
+            <div className="w-full h-full bg-white/[0.06]" />
           )}
         </div>
 
         {/* Leyenda de la barra segmentada */}
-        <div className="flex items-center gap-3 flex-wrap text-[11px] text-slate-400 font-medium pt-1">
-          <button type="button" onClick={() => setFiltroEstado(filtroEstado === '03_En_Ejecucion' ? '' : '03_En_Ejecucion')} className="flex items-center gap-1.5 hover:text-sky-400 cursor-pointer">
-            <span className="w-2.5 h-2.5 rounded-full bg-sky-500" />
-            <span>En Ejecución (<b>{proyEjecucion}</b>)</span>
+        <div className="flex items-center gap-3 flex-wrap text-[11px] text-slate-400 font-medium pt-0.5">
+          <button type="button" onClick={() => setFiltroEstado(filtroEstado === '03_En_Ejecucion' ? '' : '03_En_Ejecucion')} className="flex items-center gap-1.5 hover:text-sky-300 transition-colors cursor-pointer">
+            <span className="w-2 h-2 rounded-full bg-sky-400" />
+            <span>En Ejecución (<b className="font-mono tabular-nums text-slate-200">{proyEjecucion}</b>)</span>
           </button>
-          <button type="button" onClick={() => setFiltroEstado(filtroEstado === '02_Planificado' ? '' : '02_Planificado')} className="flex items-center gap-1.5 hover:text-blue-400 cursor-pointer">
-            <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
-            <span>Planificado (<b>{proyPlan}</b>)</span>
+          <button type="button" onClick={() => setFiltroEstado(filtroEstado === '02_Planificado' ? '' : '02_Planificado')} className="flex items-center gap-1.5 hover:text-blue-300 transition-colors cursor-pointer">
+            <span className="w-2 h-2 rounded-full bg-blue-400" />
+            <span>Planificado (<b className="font-mono tabular-nums text-slate-200">{proyPlan}</b>)</span>
           </button>
-          <button type="button" onClick={() => setFiltroEstado(filtroEstado === '01_Backlog' ? '' : '01_Backlog')} className="flex items-center gap-1.5 hover:text-slate-300 cursor-pointer">
-            <span className="w-2.5 h-2.5 rounded-full bg-slate-500" />
-            <span>Backlog (<b>{proyBacklog}</b>)</span>
+          <button type="button" onClick={() => setFiltroEstado(filtroEstado === '01_Backlog' ? '' : '01_Backlog')} className="flex items-center gap-1.5 hover:text-slate-200 transition-colors cursor-pointer">
+            <span className="w-2 h-2 rounded-full bg-slate-500" />
+            <span>Backlog (<b className="font-mono tabular-nums text-slate-200">{proyBacklog}</b>)</span>
           </button>
-          <button type="button" onClick={() => setFiltroEstado(filtroEstado === '04_En_Pausa' ? '' : '04_En_Pausa')} className="flex items-center gap-1.5 hover:text-amber-400 cursor-pointer">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-            <span>En Pausa (<b>{proyPausa}</b>)</span>
+          <button type="button" onClick={() => setFiltroEstado(filtroEstado === '04_En_Pausa' ? '' : '04_En_Pausa')} className="flex items-center gap-1.5 hover:text-amber-300 transition-colors cursor-pointer">
+            <span className="w-2 h-2 rounded-full bg-amber-300" />
+            <span>En Pausa (<b className="font-mono tabular-nums text-slate-200">{proyPausa}</b>)</span>
           </button>
-          <button type="button" onClick={() => setFiltroEstado(filtroEstado === '06_Cerrado' ? '' : '06_Cerrado')} className="flex items-center gap-1.5 hover:text-emerald-400 cursor-pointer">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-            <span>Cerrado (<b>{proyCerrados}</b>)</span>
+          <button type="button" onClick={() => setFiltroEstado(filtroEstado === '06_Cerrado' ? '' : '06_Cerrado')} className="flex items-center gap-1.5 hover:text-emerald-300 transition-colors cursor-pointer">
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+            <span>Cerrado (<b className="font-mono tabular-nums text-slate-200">{proyCerrados}</b>)</span>
           </button>
         </div>
       </div>
 
-      {/* SECCIÓN 3: BARRA DE FILTROS CRUZADOS, BUSCADOR Y TOGGLE DE VISTA (GRID / TABLE) */}
-      <div className="bg-[#0D1526]/90 p-3.5 my-2 space-y-3 rounded-xl border border-slate-800/80">
-        {/* FILTRO DE CARTERA INTERACTIVO (Tira táctil horizontal en móvil + Toggle Click en Desktop) */}
-        <div className="flex items-center gap-2">
-          <div className="relative inline-flex items-center w-full sm:w-auto">
-            <button
-              type="button"
-              onClick={() => setCarteraAbierta((prev) => !prev)}
-              aria-expanded={carteraAbierta}
-              className="hidden sm:flex h-9 px-3 rounded-xl text-xs font-semibold transition-colors items-center gap-2 cursor-pointer bg-[#040711]/70 border border-slate-800/80 text-slate-200 hover:border-sky-500/40 hover:text-white"
-            >
-              <FolderKanban className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={1.75} />
-              <span>Cartera: <b className="text-sky-400 font-bold">{filtroTipo || 'Todos'}</b></span>
-              <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${carteraAbierta ? 'rotate-180' : ''}`} strokeWidth={1.75} />
-            </button>
-
-            {/* Tira horizontal táctil en móvil (< sm) y desplegada por clic en desktop */}
-            <div
-              id="flyout-cartera-strip"
-              className={`flyout-cartera-menu flex overflow-x-auto no-scrollbar gap-1.5 pb-1 w-full sm:w-auto sm:pb-1.5 sm:p-1.5 sm:rounded-xl sm:bg-[#0D1526]/95 sm:backdrop-blur-md sm:border sm:border-slate-800/80 sm:shadow-[0_10px_25px_-5px_rgba(2,6,23,0.85)] sm:absolute sm:left-full sm:top-0 sm:ml-2 z-30 transition-[opacity,transform] duration-200 whitespace-nowrap ${
-                carteraAbierta
-                  ? 'sm:opacity-100 sm:translate-x-0 sm:pointer-events-auto'
-                  : 'sm:opacity-0 sm:translate-x-[-8px] sm:pointer-events-none'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => { setFiltroTipo(''); setCarteraAbierta(false); }}
-                className={`h-9 px-3 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 ${
-                  filtroTipo === ''
-                    ? 'bg-sky-500 text-slate-950 border border-sky-400'
-                    : 'bg-[#040711]/70 border border-slate-800/80 text-slate-300 hover:border-sky-500/40 hover:text-white'
-                }`}
-              >
-                <span>Todos</span>
-                <span className={`text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.5 rounded-full border ${
-                  filtroTipo === ''
-                    ? 'bg-slate-950/20 text-slate-950 border-slate-950/25'
-                    : 'bg-slate-800 text-slate-400 border-slate-700/60'
-                }`}>
-                  {totalProyectos}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => { setFiltroTipo('Personal'); setCarteraAbierta(false); }}
-                className={`h-9 px-3 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 ${
-                  filtroTipo === 'Personal'
-                    ? 'bg-sky-500 text-slate-950 border border-sky-400'
-                    : 'bg-[#040711]/70 border border-slate-800/80 text-slate-300 hover:border-sky-500/40 hover:text-white'
-                }`}
-              >
-                <User className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Personal</span>
-                <span className={`text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.5 rounded-full ${
-                  filtroTipo === 'Personal' ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-400'
-                }`}>
-                  {countsPorTipo.Personal || 0}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => { setFiltroTipo('Profesional'); setCarteraAbierta(false); }}
-                className={`h-9 px-3 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 ${
-                  filtroTipo === 'Profesional'
-                    ? 'bg-sky-500 text-slate-950 border border-sky-400'
-                    : 'bg-[#040711]/70 border border-slate-800/80 text-slate-300 hover:border-sky-500/40 hover:text-white'
-                }`}
-              >
-                <Briefcase className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Profesional</span>
-                <span className={`text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.5 rounded-full ${
-                  filtroTipo === 'Profesional' ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-400'
-                }`}>
-                  {countsPorTipo.Profesional || 0}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => { setFiltroTipo('Inversiones'); setCarteraAbierta(false); }}
-                className={`h-9 px-3 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 ${
-                  filtroTipo === 'Inversiones'
-                    ? 'bg-sky-500 text-slate-950 border border-sky-400'
-                    : 'bg-[#040711]/70 border border-slate-800/80 text-slate-300 hover:border-sky-500/40 hover:text-white'
-                }`}
-              >
-                <TrendingUp className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Inversiones</span>
-                <span className={`text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.5 rounded-full ${
-                  filtroTipo === 'Inversiones' ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-400'
-                }`}>
-                  {countsPorTipo.Inversiones || 0}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => { setFiltroTipo('Social'); setCarteraAbierta(false); }}
-                className={`h-9 px-3 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 ${
-                  filtroTipo === 'Social'
-                    ? 'bg-sky-500 text-slate-950 border border-sky-400'
-                    : 'bg-[#040711]/70 border border-slate-800/80 text-slate-300 hover:border-sky-500/40 hover:text-white'
-                }`}
-              >
-                <Users className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Social</span>
-                <span className={`text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.5 rounded-full ${
-                  filtroTipo === 'Social' ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-400'
-                }`}>
-                  {countsPorTipo.Social || 0}
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* BARRA SECUNDARIA: BUSCADOR, ESTADO, SALUD, ORDEN Y CONMUTADOR VISTA */}
-        <div className="flex items-center justify-between gap-3 flex-wrap pt-2.5 border-t border-slate-800/80">
-          <div className="flex items-center gap-2 flex-wrap flex-1">
-            {/* Buscador Rápido */}
-            <div className="relative min-w-[200px] flex-1 max-w-xs">
-              <span className="absolute inset-y-0 left-0 flex items-center pl-2.5 pointer-events-none text-slate-400">
-                <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.75} />
-              </span>
-              <input
-                type="text"
-                value={busqueda}
-                onChange={(e) => setBusqueda(e.target.value)}
-                placeholder="Buscar proyecto, ID, OKR o líder..."
-                className="w-full h-9 bg-[#040711]/70 text-slate-200 placeholder-slate-500 text-xs rounded-xl border border-slate-800/80 focus:border-sky-500/50 pl-8 pr-7 outline-none transition-colors"
-              />
-              {busqueda && (
-                <button
-                  type="button"
-                  onClick={() => setBusqueda('')}
-                  className="absolute inset-y-0 right-0 flex items-center pr-2 text-slate-400 hover:text-slate-200 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </button>
-              )}
-            </div>
-
-            {/* Controles de Filtrado Desacoplados (Patrones A, B y C ReactBits) */}
-            <FiltrosPortafolio
-              filtroEstado={filtroEstado}
-              setFiltroEstado={setFiltroEstado}
-              filtroSalud={filtroSalud}
-              setFiltroSalud={setFiltroSalud}
-              filtroOrden={filtroOrden}
-              setFiltroOrden={setFiltroOrden}
-            />
-
-            {hayFiltrosActivos && (
-              <button
-                type="button"
-                onClick={limpiarFiltros}
-                className="h-9 px-3 rounded-xl text-xs font-semibold bg-rose-950/40 text-rose-400 hover:bg-rose-900/60 border border-rose-800/60 transition-colors flex items-center gap-1 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Limpiar</span>
-              </button>
-            )}
-          </div>
-
-          {/* Selector de Vista (Cuadrícula / Tabla) */}
-          <div className="h-9 flex items-center gap-1 p-0.5 bg-[#040711]/70 rounded-xl border border-slate-800/80 shrink-0">
-            <button
-              type="button"
-              onClick={() => setVistaModo('grid')}
-              className={`h-full px-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                vistaModo === 'grid'
-                  ? 'bg-sky-500 text-slate-950'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>Tarjetas</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setVistaModo('table')}
-              className={`h-full px-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                vistaModo === 'table'
-                  ? 'bg-sky-500 text-slate-950'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <TableIcon className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>Tabla</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* SECCIÓN 4A: VISTA CUADRÍCULA DE TARJETAS ENRIQUECIDAS */}
+      {/* SECCIÓN 3A: VISTA CUADRÍCULA DE TARJETAS ENRIQUECIDAS */}
       {vistaModo === 'grid' ? (
         proyectosFiltrados.length === 0 ? (
           proyectos.length === 0 ? (
-            /* Bento Empty State Onboarding: Portafolio en blanco */
-            <div className="flex flex-col items-center justify-center p-12 text-center bg-[#0D1526]/90 rounded-xl border border-slate-800/80 min-h-[420px] [contain:layout]">
-              <div className="w-12 h-12 rounded-2xl bg-[#0B132B] border border-slate-800/80 flex items-center justify-center text-sky-400 mb-3.5">
-                <FolderKanban className="w-6 h-6" strokeWidth={1.75} />
+            /* Estado Vacío Editorial: Portafolio sin proyectos (REQ-UX-PORTAFOLIO-04) */
+            <div className="py-8 flex items-center justify-center [contain:layout]">
+              <div className="portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-10 px-6 text-center max-w-md mx-auto w-full">
+                <FolderKanban className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
+                <h3 className="font-semibold text-sm text-slate-100 mb-1">
+                  Comienza tu Portafolio Ejecutivo
+                </h3>
+                <p className="text-xs text-slate-400 mb-5 leading-relaxed">
+                  Aún no tienes iniciativas registradas. Crea tu primer proyecto estratégico para gestionar hitos WBS, tareas operativas y salud financiera.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProyectoAEditarId(null);
+                    setModalProyectoAbierto(true);
+                  }}
+                  className="h-8 px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-semibold transition-colors active:scale-95 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <FolderPlus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>+ Nuevo Proyecto</span>
+                </button>
               </div>
-              <h3 className="font-bold text-base text-slate-100 mb-1">
-                Comienza tu Portafolio Ejecutivo
-              </h3>
-              <p className="text-xs text-slate-400 max-w-sm mb-5 leading-relaxed">
-                Aún no tienes iniciativas registradas. Inicia creando tu primer proyecto estratégico para gestionar hitos WBS, tareas operativas y salud financiera.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setProyectoAEditarId(null);
-                  setModalProyectoAbierto(true);
-                }}
-                className="h-10 px-5 rounded-xl bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 hover:from-sky-500 hover:to-cyan-400 text-slate-950 text-xs font-bold shadow-[0_0_20px_rgba(56,189,248,0.3)] hover:shadow-[0_0_28px_rgba(56,189,248,0.5)] border border-sky-300/40 transition-[transform,box-shadow] duration-150 active:scale-95 flex items-center gap-2 cursor-pointer group"
-              >
-                <FolderPlus className="w-4 h-4 text-slate-950 transition-transform duration-200 group-hover:scale-110" strokeWidth={2} />
-                <span>Crear Primer Proyecto</span>
-              </button>
             </div>
           ) : (
-            /* Bento Empty State Filtro: Búsqueda sin coincidencias */
-            <div className="flex flex-col items-center justify-center p-12 text-center bg-[#0D1526]/90 rounded-xl border border-slate-800/80 min-h-[420px] [contain:layout]">
-              <div className="w-14 h-14 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-center text-slate-400 mb-3.5 shadow-inner">
-                <SearchX className="w-7 h-7" strokeWidth={1.75} />
+            /* Estado Vacío Editorial: Filtros sin coincidencias (REQ-UX-PORTAFOLIO-04) */
+            <div className="py-8 flex items-center justify-center [contain:layout]">
+              <div className="portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-10 px-6 text-center max-w-md mx-auto w-full">
+                <SearchX className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
+                <h3 className="font-semibold text-sm text-slate-100 mb-1">
+                  Sin coincidencias en el Portafolio
+                </h3>
+                <p className="text-xs text-slate-400 mb-5 leading-relaxed">
+                  Ninguna iniciativa coincide con los filtros aplicados en este momento.
+                </p>
+                <button
+                  type="button"
+                  onClick={limpiarFiltros}
+                  className="h-8 px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-semibold transition-colors active:scale-95 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Limpiar filtros</span>
+                </button>
               </div>
-              <h3 className="font-bold text-base text-slate-100 mb-1">
-                Sin Coincidencias en el Portafolio
-              </h3>
-              <p className="text-xs text-slate-400 max-w-sm mb-5 leading-relaxed">
-                Ninguna iniciativa coincide con los filtros aplicados en este momento.
-              </p>
-              <button
-                type="button"
-                onClick={limpiarFiltros}
-                className="h-9 px-4 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 text-sky-300 border border-slate-700/60 text-xs font-semibold transition-colors cursor-pointer inline-flex items-center justify-center"
-              >
-                Restablecer Filtros
-              </button>
             </div>
           )
         ) : (
@@ -950,9 +1134,9 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
         )
       ) : (
         /* SECCIÓN 4B: VISTA TABLA EJECUTIVA (9 COLUMNAS CANÓNICAS CON VARIANZA) */
-        <div id="table-proyectos-wrapper" className="overflow-x-auto rounded-xl bg-[#0D1526]/90 border border-slate-800/80 custom-scrollbar min-h-[520px] contain-layout [contain:layout]">
+        <div id="table-proyectos-wrapper" className="overflow-x-auto rounded-xl bg-slate-900/55 border border-white/[0.09] custom-scrollbar min-h-[520px] [contain:layout]">
           <table className="w-full min-w-[960px] text-left border-collapse text-xs">
-            <thead className="bg-slate-950/80 border-b border-slate-800/80 text-[11px] uppercase tracking-wider text-slate-400 font-bold">
+            <thead className="bg-white/[0.03] border-b border-white/[0.08] text-[11px] font-semibold text-slate-300">
               <tr>
                 <th className="py-3 px-4">Proyecto</th>
                 <th className="py-3 px-3 text-center whitespace-nowrap">Salud</th>
@@ -965,7 +1149,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                 <th className="py-3 px-4 text-right whitespace-nowrap">Acciones</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/80 font-medium">
+            <tbody className="font-medium">
               {proyectosFiltrados.map((p) => {
                 const resumen = resumenTareasPorProyecto.get(p.codigo_legado) ||
                                 resumenTareasPorProyecto.get(p.id) ||
@@ -986,15 +1170,15 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                   <tr
                     key={p.id ? 'proy_row_' + p.id : 'proy_cod_row_' + p.codigo_legado}
                     onClick={() => onSeleccionarProyecto(p.codigo_legado || p.id)}
-                    className="hover:bg-slate-800/40 transition-colors cursor-pointer"
+                    className="hover:bg-white/[0.03] border-b border-white/[0.05] last:border-b-0 transition-colors cursor-pointer"
                   >
-                    <td className="py-3.5 px-4">
-                      <div className="flex items-center gap-3">
-                        <span className="font-mono tabular-nums font-bold text-[10px] bg-slate-900 text-slate-300 px-2 py-1 rounded-md border border-slate-800 shrink-0">
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-mono tabular-nums font-semibold text-[11px] bg-white/[0.045] text-slate-300 px-2 py-0.5 rounded-md border border-white/[0.07] shrink-0">
                           {p.codigo_legado}
                         </span>
-                        <div className="min-w-0 max-w-[240px]">
-                          <div className="font-bold text-slate-100 truncate">{p.nombre}</div>
+                        <div className="min-w-0 max-w-[260px]">
+                          <div className="font-semibold text-slate-100 truncate">{p.nombre}</div>
                           <span className="text-[10px] text-slate-400">{p.tipo_iniciativa || 'General'}</span>
                         </div>
                       </div>
@@ -1008,33 +1192,33 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                         <span
                           className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
                             isCrit
-                              ? 'bg-rose-500'
+                              ? 'bg-rose-400'
                               : isRiesgo
-                              ? 'bg-amber-400'
+                              ? 'bg-amber-300'
                               : 'bg-emerald-400'
                           }`}
                         />
                       </div>
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap">
-                      <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-slate-900 border border-slate-800 text-slate-400">
+                      <span className="text-[11px] px-2 py-0.5 rounded-md font-medium bg-white/[0.045] border border-white/[0.07] text-slate-300">
                         {p.estado ? p.estado.replace(/^\d+_/, '').replace(/_/g, ' ') : 'Activo'}
                       </span>
                     </td>
                     <td className="py-3 px-3 text-right whitespace-nowrap">
                       <div className="inline-flex flex-col items-end space-y-1">
-                        <div className="text-[10px] font-mono tabular-nums text-slate-200">
+                        <div className="text-[11px] font-mono tabular-nums text-slate-200">
                           {p.avance_pct || 0}%
                         </div>
-                        <div className="w-24 bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                        <div className="w-24 bg-white/[0.07] h-1.5 rounded-full overflow-hidden">
                           <div
-                            className="bg-sky-500 h-full rounded-full"
+                            className="bg-sky-400 h-full rounded-full"
                             style={{ width: `${p.avance_pct || 0}%` }}
                           />
                         </div>
                       </div>
                     </td>
-                    <td className="py-3 px-3 text-right whitespace-nowrap font-mono tabular-nums text-[11px] text-slate-400">
+                    <td className="py-3 px-3 text-right whitespace-nowrap font-mono tabular-nums text-[11px] text-slate-300">
                       {tComp}/{tTotal}
                     </td>
                     <td className="py-3 px-3 text-right whitespace-nowrap font-mono tabular-nums text-[11px] text-slate-400">
@@ -1050,7 +1234,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                     </td>
                     <td className="py-3 px-3 text-right whitespace-nowrap font-mono tabular-nums text-[11px] font-semibold">
                       {bac > 0 ? (
-                        <span className={varianza >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                        <span className={varianza >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
                           {varianza >= 0 ? '+' : '-'}PEN{' '}
                           {Math.abs(varianza).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
@@ -1062,7 +1246,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                       <button
                         type="button"
                         onClick={(e) => { e.stopPropagation(); onSeleccionarProyecto(p.id); }}
-                        className="h-9 px-3 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                        className="h-7 px-2.5 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 rounded-lg text-xs font-medium transition-colors cursor-pointer"
                       >
                         Ver 360°
                       </button>
@@ -1074,6 +1258,22 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
           </table>
         </div>
       )}
+      </div>
+
+      {/* FAB Flotante Cobalt en Móvil (Paridad Calendario / Kanban - REQ-UX-PORTAFOLIO-04) */}
+      <button
+        type="button"
+        id="fab-nuevo-proyecto-movil"
+        onClick={() => {
+          setProyectoAEditarId(null);
+          setModalProyectoAbierto(true);
+        }}
+        className="fixed bottom-20 right-4 z-30 w-11 h-11 rounded-full bg-sky-500/90 hover:bg-sky-400 text-white shadow-lg shadow-sky-500/25 flex items-center justify-center md:hidden transition active:scale-95 cursor-pointer"
+        aria-label="Nuevo Proyecto"
+        title="Crear Nuevo Proyecto"
+      >
+        <Plus className="w-5 h-5" strokeWidth={2} aria-hidden="true" />
+      </button>
 
       {/* Modales Canónicos del Portafolio */}
       <ModalExportarPdf

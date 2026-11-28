@@ -19,7 +19,6 @@ import {
   RotateCcw,
   PlayCircle,
   PauseCircle,
-  AlertTriangle,
   Cpu,
   Building2,
   Briefcase,
@@ -698,20 +697,20 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
   return (
     <div
       id="vista-detalle-proyecto-wrapper"
-      className="flex-1 flex flex-col h-full w-full overflow-y-auto p-4 md:p-8 bg-[#040711] transition-colors duration-200 custom-scrollbar space-y-6"
+      className="flex-1 flex flex-col h-full w-full overflow-y-auto overscroll-contain p-4 md:p-8 pb-24 md:pb-8 bg-[#040711] transition-colors duration-200 custom-scrollbar space-y-6"
     >
       {/* BARRA DE NAVEGACIÓN SUPERIOR Y ACCIONES RÁPIDAS */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 min-w-0">
         <button
           type="button"
           onClick={onVolverAlPortafolio}
-          className="h-9 px-3 rounded-xl border border-slate-800/80 bg-[#0D1526] text-slate-300 hover:border-sky-500/40 hover:text-white text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+          className="h-9 px-3 rounded-xl border border-slate-800/80 bg-[#0D1526] text-slate-300 hover:border-sky-500/40 hover:text-white text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer shrink-0"
         >
-          <ArrowLeft className="w-4 h-4" strokeWidth={1.75} />
+          <ArrowLeft className="w-4 h-4 shrink-0" strokeWidth={1.75} />
           <span>Volver al Portafolio</span>
         </button>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap min-w-0">
           <button
             type="button"
             onClick={() => setModalPdfAbierto(true)}
@@ -757,10 +756,10 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
         </div>
       </div>
 
-      {/* HERO CARD DEL PROYECTO & OKR / DOD */}
-      <div className="portal-surface bg-[#0D1526] rounded-2xl p-6 border border-slate-800/60 relative">
+      {/* HERO CARD DEL PROYECTO & OKR / DOD (ADN .portal-surface - REQ-UX-PORTAFOLIO-03) */}
+      <div className="portal-surface bg-[#0D1526]/90 rounded-2xl p-5 sm:p-6 border border-slate-800/80 relative">
         {/* Encabezado Principal del Proyecto */}
-        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-start gap-4 border-b border-slate-800/60 pb-5 mb-5 relative z-10">
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-start gap-4 border-b border-slate-800/80 pb-5 mb-5 relative z-10">
           <div className="flex-1 min-w-0 space-y-2.5">
             {(() => {
               const estadoEjecMeta = obtenerEstadoEjecucionMeta(
@@ -770,62 +769,60 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
 
               return (
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="h-8 px-2.5 inline-flex items-center font-mono tabular-nums text-xs font-bold bg-[#040711]/70 text-slate-100 rounded-lg tracking-wide border border-slate-800">
+                  {/* Código del proyecto en pill violeta canónica */}
+                  <span className="h-7 px-2.5 inline-flex items-center font-mono tabular-nums text-xs font-bold bg-violet-500/15 text-violet-300 rounded-md tracking-wide border border-violet-500/30">
                     {proyectoActivo.codigo_legado || proyectoActivo.id}
                   </span>
 
                   <IconoCategoriaIniciativa
                     categoria={proyectoActivo.tipo_iniciativa}
-                    className="!w-8 !h-8 !rounded-lg !border !border-slate-800 !bg-[#0D1526]"
+                    className="!w-7 !h-7 !rounded-lg !border !border-slate-800/80 !bg-[#040711]/60"
                   />
 
                   <span
                     title={estadoEjecMeta.etiqueta}
                     aria-label={`Estado: ${estadoEjecMeta.etiqueta}`}
-                    className="w-8 h-8 rounded-lg border border-slate-800 bg-[#0D1526] flex items-center justify-center shrink-0 cursor-help"
+                    className="h-7 px-2.5 rounded-lg border border-slate-800/80 bg-[#040711]/60 inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-300 shrink-0"
                   >
-                    <IconoEstadoEjec className={`w-4 h-4 ${estadoEjecMeta.iconClass}`} strokeWidth={1.75} />
+                    <IconoEstadoEjec className={`w-3.5 h-3.5 ${estadoEjecMeta.iconClass}`} strokeWidth={1.75} />
+                    <span>{estadoEjecMeta.etiqueta}</span>
                   </span>
 
                   <span
                     title={estadoSalud.etiqueta}
                     aria-label={`Salud: ${estadoSalud.etiqueta}`}
-                    className="relative w-8 h-8 rounded-lg border border-slate-800 bg-[#0D1526] flex items-center justify-center shrink-0 cursor-help"
+                    className={`h-7 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-[11px] font-semibold shrink-0 cursor-help ${estadoSalud.badgeClass}`}
                   >
-                    {estadoSalud.esCrit || estadoSalud.esRiesgo ? (
-                      <AlertTriangle className={`w-4 h-4 ${estadoSalud.iconClass}`} strokeWidth={1.75} />
-                    ) : (
-                      <ShieldCheck className={`w-4 h-4 ${estadoSalud.iconClass}`} strokeWidth={1.75} />
-                    )}
-                    <span className="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5">
+                    <span className="relative flex h-2 w-2 shrink-0">
                       <span
                         className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${estadoSalud.dotSolidClass}`}
                       />
                       <span
-                        className={`relative inline-flex rounded-full h-2.5 w-2.5 ${estadoSalud.dotSolidClass}`}
+                        className={`relative inline-flex rounded-full h-2 w-2 ${estadoSalud.dotSolidClass}`}
                       />
                     </span>
+                    <span>{estadoSalud.etiqueta}</span>
                   </span>
                 </div>
               );
             })()}
-            <h1 className="text-xl md:text-2xl lg:text-3xl font-black text-slate-100 leading-tight tracking-tight">
+            <h1 className="text-xl md:text-2xl lg:text-3xl font-bold text-slate-100 leading-tight tracking-tight">
               {getPropStr(proyectoActivo, 'nombre_proyecto') || getPropStr(proyectoActivo, 'nombre') || proyectoActivo.codigo_legado}
             </h1>
           </div>
 
-          {/* Barra de Progreso Temporal */}
-          <div className="w-full lg:w-80 bg-slate-900/80 rounded-xl p-3.5 border border-slate-800 space-y-2 shrink-0">
+          {/* Barra de Progreso Temporal (Sub-caja profunda .portal-surface) */}
+          <div className="w-full lg:w-80 bg-[#040711]/60 rounded-xl p-3.5 border border-slate-800/80 space-y-2 shrink-0">
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold text-slate-300 flex items-center gap-1.5">
-                <Clock className="w-4 h-4 text-slate-400" strokeWidth={1.75} />
+                <Clock className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
                 <span>Cronograma Temporal</span>
               </span>
-              <span className="font-mono tabular-nums text-[11px] font-bold text-slate-400">
+              <span className="font-mono tabular-nums text-[11px] font-bold text-slate-300">
                 {diasTranscurridos} / {totalDias} días
               </span>
             </div>
-            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+            <div className="w-full bg-slate-800/70 h-2 rounded-full overflow-hidden">
               <div
                 className="h-full bg-sky-500 rounded-full transition-[width] duration-500 ease-out"
                 style={{ width: `${Math.min(100, pctTiempo)}%` }}
@@ -840,19 +837,19 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
         </div>
 
         {/* North Star OKR & Criterios DoD */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs mb-6 relative z-10">
-          <div className="p-3.5 bg-slate-900/60 rounded-xl border border-slate-800 space-y-1">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs mb-5 relative z-10">
+          <div className="p-3.5 bg-[#040711]/60 rounded-xl border border-slate-800/80 space-y-1">
             <span className="font-bold text-sky-300 uppercase text-[10px] tracking-wider flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-amber-500" strokeWidth={1.75} />
+              <Sparkles className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
               <span>North Star OKR</span>
             </span>
             <p className="text-slate-300 leading-relaxed font-medium">
               {proyectoActivo.north_star_okr || 'Objetivo de impacto no definido.'}
             </p>
           </div>
-          <div className="p-3.5 bg-slate-900/60 rounded-xl border border-slate-800 space-y-1">
+          <div className="p-3.5 bg-[#040711]/60 rounded-xl border border-slate-800/80 space-y-1">
             <span className="font-bold text-sky-300 uppercase text-[10px] tracking-wider flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-500" strokeWidth={1.75} />
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
               <span>Criterios de Aceptación (DoD)</span>
             </span>
             <p className="text-slate-300 leading-relaxed font-medium">
@@ -861,66 +858,68 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
           </div>
         </div>
 
-        {/* BENTO GRID DE KPIS FINANCIEROS Y OPERATIVOS 360° */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 pt-2 border-t border-slate-800">
+        {/* BENTO GRID DE KPIS FINANCIEROS Y OPERATIVOS 360° (Sub-cajas profundas ADN TarjetaProyecto) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-4 border-t border-slate-800/80">
           {/* KPI 1: Salud Operativa */}
-          <div className="bg-slate-900/60 p-3.5 rounded-xl border border-slate-800 flex flex-col justify-between">
-            <div className="flex items-center justify-between text-[11px] font-bold text-slate-400">
+          <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 flex flex-col justify-between font-mono tabular-nums">
+            <div className="flex items-center justify-between text-[10.5px] font-sans font-bold text-slate-400">
               <span className="uppercase tracking-wider">Salud Operativa</span>
               <span className={`w-2.5 h-2.5 rounded-full inline-block ${estadoSalud.dotClass}`} />
             </div>
             <div className="my-2">
-              <div className="text-base font-black text-slate-100 leading-tight">
+              <div className="text-base font-bold font-sans text-slate-100 leading-tight">
                 {estadoSalud.etiqueta}
               </div>
               <div className="text-[11px] text-slate-400 mt-0.5">
                 {cpmCalculo.rutaCritica.length} hitos críticos
               </div>
             </div>
-            <div className="text-[10px] text-slate-500 flex items-center gap-1">
+            <div className="text-[10px] font-sans text-slate-500 flex items-center gap-1">
               <span>Semáforo dinámico</span>
             </div>
           </div>
 
           {/* KPI 2: Burn Rate */}
-          <div className="bg-slate-900/60 p-3.5 rounded-xl border border-slate-800 flex flex-col justify-between">
-            <div className="flex items-center justify-between text-[11px] font-bold text-slate-400">
+          <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 flex flex-col justify-between font-mono tabular-nums">
+            <div className="flex items-center justify-between text-[10.5px] font-sans font-bold text-slate-400">
               <span className="uppercase tracking-wider">Burn Rate</span>
-              <span className="font-mono tabular-nums text-xs font-bold text-slate-300">{burnPct}%</span>
+              <span className={`font-mono tabular-nums text-xs font-bold ${burnPct > 100 ? 'text-rose-400' : burnPct > 85 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                {burnPct}%
+              </span>
             </div>
             <div className="my-1.5 space-y-1.5">
               <div className="flex items-baseline justify-between gap-1">
-                <b className="text-sm font-black font-mono tabular-nums text-emerald-400">
+                <b className={`text-sm font-bold ${burnPct > 100 ? 'text-rose-400' : 'text-emerald-400'}`}>
                   PEN {ac.toLocaleString('es-PE', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                 </b>
-                <span className="text-[10px] text-slate-400">de</span>
-                <b className="text-xs font-mono tabular-nums font-bold text-slate-300">
+                <span className="text-[10px] font-sans text-slate-500">de</span>
+                <b className="text-xs font-bold text-slate-300">
                   PEN {bac.toLocaleString('es-PE', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                 </b>
               </div>
-              <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+              <div className="w-full bg-slate-800/70 h-1.5 rounded-full overflow-hidden">
                 <div
-                  className={`h-full ${burnPct > 100 ? 'bg-rose-500' : burnPct > 85 ? 'bg-amber-500' : 'bg-emerald-500'
+                  className={`h-full ${burnPct > 100 ? 'bg-rose-500' : burnPct > 85 ? 'bg-amber-500' : 'bg-emerald-400'
                     } rounded-full transition-[width] duration-500 ease-out`}
                   style={{ width: `${Math.min(burnPct, 100)}%` }}
                 />
               </div>
             </div>
-            <div className="text-[10px] font-medium text-slate-400">
+            <div className="text-[10px] font-sans font-medium text-slate-400">
               {burnPct > 100 ? 'Sobregiro presupuestario' : 'En margen presupuestal'}
             </div>
           </div>
 
           {/* KPI 3: Progreso Físico */}
-          <div className="bg-slate-900/60 p-3.5 rounded-xl border border-slate-800 flex items-center justify-between gap-3">
+          <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 flex items-center justify-between gap-3">
             <div className="space-y-1">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
+              <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 block">
                 Progreso Físico
               </span>
               <div className="text-xs font-bold text-slate-200 font-mono tabular-nums">
                 {tareasCompletadas} / {tareasTotal} Tareas
               </div>
-              <div className="text-[10px] text-slate-400 font-mono tabular-nums">Avance cascada</div>
+              <div className="text-[10px] text-slate-500">Avance cascada</div>
             </div>
             <div className="relative w-12 h-12 shrink-0 flex items-center justify-center">
               <svg className="w-12 h-12 transform -rotate-90" viewBox="0 0 36 36">
@@ -941,58 +940,66 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
                   d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                 />
               </svg>
-              <span className="absolute text-[11px] font-black font-mono tabular-nums text-slate-100">
+              <span className="absolute text-[11px] font-bold font-mono tabular-nums text-slate-100">
                 {pctAvance}%
               </span>
             </div>
           </div>
 
           {/* KPI 4: Saldo / CPI */}
-          <div className="bg-slate-900/60 p-3.5 rounded-xl border border-slate-800 flex flex-col justify-between">
-            <div className="flex items-center justify-between text-[11px] font-bold text-slate-400">
+          <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 flex flex-col justify-between font-mono tabular-nums">
+            <div className="flex items-center justify-between text-[10.5px] font-sans font-bold text-slate-400">
               <span className="uppercase tracking-wider">Saldo / Compromiso</span>
-              <span className="font-mono tabular-nums text-[10px] text-slate-400">CPI</span>
+              <span className="font-mono tabular-nums text-[10px] text-slate-500">CPI</span>
             </div>
             <div className="my-1">
-              <div className="text-sm font-black font-mono tabular-nums text-slate-100">
+              <div className="text-sm font-bold text-slate-100">
                 PEN {saldoRestante.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">Saldo disponible</div>
+              <div className="text-[10px] font-sans text-slate-500 mt-0.5">Saldo disponible</div>
             </div>
-            <div className="flex items-center justify-between text-[10px] pt-1 border-t border-slate-800 font-mono tabular-nums">
-              <span className="text-slate-400">Eficiencia EVM:</span>
-              <b className={`font-mono font-bold ${cpi >= 1 ? 'text-emerald-400' : 'text-rose-400'}`}>{cpi.toFixed(2)}</b>
+            <div className="flex items-center justify-between text-[10px] pt-1.5 border-t border-slate-800/80">
+              <span className="font-sans text-slate-400">Eficiencia EVM:</span>
+              <b className={`font-bold ${cpi >= 1 ? 'text-emerald-400' : 'text-rose-400'}`}>{cpi.toFixed(2)}</b>
             </div>
           </div>
 
           {/* KPI 5: Días Meta / SPI */}
-          <div className="bg-slate-900/60 p-3.5 rounded-xl border border-slate-800 flex flex-col justify-between">
-            <div className="flex items-center justify-between text-[11px] font-bold text-slate-400">
+          <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 flex flex-col justify-between font-mono tabular-nums">
+            <div className="flex items-center justify-between text-[10.5px] font-sans font-bold text-slate-400">
               <span className="uppercase tracking-wider">Días Meta</span>
-              <span className="font-mono tabular-nums text-[10px] text-slate-400">SPI</span>
+              <span className="font-mono tabular-nums text-[10px] text-slate-500">SPI</span>
             </div>
             <div className="my-1">
-              <div className="text-base font-black font-mono tabular-nums text-slate-100 leading-tight">
+              <div className="text-base font-bold text-slate-100 leading-tight">
                 {totalDias > diasTranscurridos ? `${totalDias - diasTranscurridos}d rest.` : 'En meta'}
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">Para la fecha meta</div>
+              <div className="text-[10px] font-sans text-slate-500 mt-0.5">Para la fecha meta</div>
             </div>
-            <div className="flex items-center justify-between text-[10px] pt-1 border-t border-slate-800 font-mono tabular-nums">
-              <span className="text-slate-400">Ritmo Plazo:</span>
-              <b className={`font-mono font-bold ${spi >= 1 ? 'text-sky-400' : 'text-amber-400'}`}>{spi.toFixed(2)}</b>
+            <div className="flex items-center justify-between text-[10px] pt-1.5 border-t border-slate-800/80">
+              <span className="font-sans text-slate-400">Ritmo Plazo:</span>
+              <b className={`font-bold ${spi >= 1 ? 'text-sky-400' : 'text-amber-400'}`}>{spi.toFixed(2)}</b>
             </div>
           </div>
         </div>
       </div>
 
-      {/* SISTEMA DE SUBPESTAÑAS ERGONÓMICAS VISTA 360° */}
+      {/* SISTEMA DE SUBPESTAÑAS SEGMENTADAS DESLIZABLES EN MÓVIL (REQ-UX-PORTAFOLIO-04) */}
       <div
-        className="flex items-center gap-1.5 border-b border-slate-800 pb-1.5 overflow-x-auto scrollbar-none shrink-0"
+        className="flex flex-nowrap items-center gap-1 overflow-x-auto max-w-full w-fit bg-white/[0.03] border border-white/[0.06] p-1 rounded-xl scrollbar-none shrink-0"
         role="tablist"
       >
         {PESTANAS_360.map((tab) => {
           const estaActiva = subTabActiva === tab.id;
           const IconoTab = tab.icono;
+          const badgeContador =
+            tab.id === 'wbs'
+              ? String(hitosProyecto.length)
+              : tab.id === 'evm'
+                ? `CPI ${cpi.toFixed(2)}`
+                : tab.id === 'tradeoff'
+                  ? String(historialTradeOff.length)
+                  : `${diasSinRevision}d`;
 
           return (
             <button
@@ -1001,21 +1008,29 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
               role="tab"
               aria-selected={estaActiva}
               onClick={() => setSubTabActiva(tab.id)}
-              className={`relative h-9 px-3.5 rounded-xl text-xs font-semibold transition-colors flex items-center gap-2 cursor-pointer select-none ${estaActiva
-                  ? 'text-sky-300'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+              className={`relative h-8 px-3 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap shrink-0 ${estaActiva
+                  ? 'text-sky-200'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
                 }`}
             >
               {estaActiva && (
                 <motion.div
                   layoutId="tab-360-indicator"
-                  className="absolute inset-0 rounded-xl bg-sky-500/15 border border-sky-500/40 shadow-[0_0_12px_rgba(56,189,248,0.15)]"
+                  className="absolute inset-0 rounded-lg bg-sky-500/15 border border-sky-500/30 shadow-sm"
                   transition={{ type: 'spring', stiffness: 500, damping: 35 }}
                 />
               )}
-              <span className="relative z-10 flex items-center gap-2">
-                <IconoTab className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+              <span className="relative z-10 flex items-center gap-1.5">
+                <IconoTab className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                 <span>{tab.etiqueta}</span>
+                <span
+                  className={`font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded leading-none ${estaActiva
+                      ? 'bg-sky-500/20 text-sky-200'
+                      : 'bg-white/[0.05] text-slate-400'
+                    }`}
+                >
+                  {badgeContador}
+                </span>
               </span>
             </button>
           );

@@ -55,193 +55,196 @@ export const PanelEVMProyecto: React.FC<PanelEVMProyectoProps> = ({
   vac
 }) => {
   return (
-    <div className="space-y-6">
-      <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl border border-slate-800 flex flex-wrap items-center justify-between gap-4 shadow-xs">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="w-3 h-3 rounded-full bg-emerald-500 shrink-0" />
-            <h2 className="text-base font-black text-slate-100">
-              Gestión de Valor Ganado (EVM) en Tiempo Real
-            </h2>
-            <span className="text-[10px] bg-emerald-950/60 text-emerald-300 font-bold px-2 py-0.5 rounded-full border border-emerald-800">
-              PMBOK 7th Ed.
-            </span>
-          </div>
-          <p className="text-xs text-slate-400">
-            Evaluación continua de costo, cronograma, índice de desempeño y proyecciones a la conclusión.
-          </p>
-        </div>
-      </div>
-
-      {/* Bento Grid de Métricas Principales EVM (6 Tarjetas) */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
-        <div className="portal-surface bg-[#0D1526] p-3.5 rounded-xl border border-slate-800 space-y-1">
-          <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">BAC (Presupuesto)</span>
-          <div className="text-sm font-black font-mono tabular-nums text-slate-100">
-            PEN {bac.toLocaleString('es-PE')}
-          </div>
-          <span className="text-[9.5px] text-slate-400 block">Línea base total</span>
-        </div>
-
-        <div className="portal-surface bg-[#0D1526] p-3.5 rounded-xl border border-slate-800 space-y-1">
-          <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">PV (Planificado)</span>
-          <div className="text-sm font-black font-mono tabular-nums text-sky-400">
-            PEN {pv.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
-          </div>
-          <span className="text-[9.5px] text-slate-400 block">{pctTiempo}% de cronograma</span>
-        </div>
-
-        <div className="portal-surface bg-[#0D1526] p-3.5 rounded-xl border border-slate-800 space-y-1">
-          <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">EV (Valor Ganado)</span>
-          <div className="text-sm font-black font-mono tabular-nums text-emerald-400">
-            PEN {ev.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
-          </div>
-          <span className="text-[9.5px] text-slate-400 block">% Físico × BAC</span>
-        </div>
-
-        <div className="portal-surface bg-[#0D1526] p-3.5 rounded-xl border border-slate-800 space-y-1">
-          <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">AC (Costo Real)</span>
-          <div className="text-sm font-black font-mono tabular-nums text-rose-400">
-            PEN {ac.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
-          </div>
-          <span className="text-[9.5px] text-slate-400 block">Egresos pagados</span>
-        </div>
-
-        <div className="portal-surface bg-[#0D1526] p-3.5 rounded-xl border border-slate-800 space-y-1">
-          <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">CC (Comprometido)</span>
-          <div className="text-sm font-black font-mono tabular-nums text-amber-400">
-            PEN {cc.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
-          </div>
-          <span className="text-[9.5px] text-slate-400 block">Pendiente de pago</span>
-        </div>
-
-        <div className="portal-surface bg-[#0D1526] p-3.5 rounded-xl border border-slate-800 space-y-1">
-          <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">EAC (Proyección)</span>
-          <div className="text-sm font-black font-mono tabular-nums text-purple-400">
-            PEN {eac.toLocaleString('es-PE')}
-          </div>
-          <span className="text-[9.5px] text-slate-400 block">BAC / CPI</span>
-        </div>
-      </div>
-
-      {/* Varianzas e Índices & Desfase Físico (REQ-METRICS-EXECUTION-03) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
-        <div className="portal-surface bg-[#0D1526] p-4 rounded-2xl space-y-2 border border-slate-800">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-300">
-            <span>Variación Costo (CV)</span>
-            <span className="font-mono text-slate-400">EV - AC</span>
-          </div>
-          <div className={`text-lg font-black font-mono tabular-nums ${cv >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-            PEN {cv.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
-          </div>
-          <p className="text-[11px] text-slate-400">
-            {cv >= 0 ? 'En presupuesto favorable.' : 'Sobrecosto detectado.'}
-          </p>
-        </div>
-
-        <div className="portal-surface bg-[#0D1526] p-4 rounded-2xl space-y-2 border border-slate-800">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-300">
-            <span>Variación Plazo (SV)</span>
-            <span className="font-mono text-slate-400">EV - PV</span>
-          </div>
-          <div className={`text-lg font-black font-mono tabular-nums ${sv >= 0 ? 'text-sky-400' : 'text-amber-400'}`}>
-            PEN {sv.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
-          </div>
-          <p className="text-[11px] text-slate-400">
-            {sv >= 0 ? 'Alineado al cronograma.' : 'Desfase de plazos.'}
-          </p>
-        </div>
-
-        <div className="portal-surface bg-[#0D1526] p-4 rounded-2xl space-y-2 border border-slate-800">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-300">
-            <span>Índice Costo (CPI)</span>
-            <span className="font-mono text-slate-400">EV / AC</span>
-          </div>
-          <div className={`text-lg font-black font-mono tabular-nums ${cpi >= 1 ? 'text-emerald-400' : 'text-rose-400'}`}>
-            {cpi.toFixed(2)}
-          </div>
-          <p className="text-[11px] text-slate-400">{cpi >= 1 ? 'Eficiencia en costos.' : 'Baja eficiencia.'}</p>
-        </div>
-
-        <div className="portal-surface bg-[#0D1526] p-4 rounded-2xl space-y-2 border border-slate-800">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-300">
-            <span>Índice Plazo (SPI)</span>
-            <span className="font-mono text-slate-400">EV / PV</span>
-          </div>
-          <div className={`text-lg font-black font-mono tabular-nums ${spi >= 1 ? 'text-sky-400' : 'text-amber-400'}`}>
-            {spi.toFixed(2)}
-          </div>
-          <p className="text-[11px] text-slate-400">{spi >= 1 ? 'Ritmo acelerado.' : 'Retraso de ejecución.'}</p>
-        </div>
-
-        {/* Tarjeta 5: Desfase Físico (Lead/Lag) */}
-        <div className="portal-surface bg-[#0D1526] p-4 rounded-2xl space-y-2 border border-slate-800">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-300">
-            <span>Desfase Físico</span>
-            <span className="font-mono text-slate-400">Lead/Lag</span>
-          </div>
-          <div
-            className={`text-lg font-black font-mono tabular-nums ${
-              desfasePromedioTareas === null
-                ? 'text-slate-500'
-                : desfasePromedioTareas > 0
-                ? 'text-rose-400'
-                : desfasePromedioTareas < 0
-                ? 'text-emerald-400'
-                : 'text-sky-400'
-            }`}
-          >
-            {desfasePromedioTareas === null
-              ? '—'
-              : desfasePromedioTareas > 0
-              ? `+${desfasePromedioTareas}d mora`
-              : desfasePromedioTareas < 0
-              ? `${desfasePromedioTareas}d adelanto`
-              : '0d a tiempo'}
-          </div>
-          <p className="text-[11px] text-slate-400">
-            {conteoTareasConDesfase > 0
-              ? `${conteoTareasConDesfase} tareas auditadas.`
-              : 'Sin tareas completadas.'}
-          </p>
-        </div>
-
-        {/* Tarjeta 6: Esfuerzo Real / Plan */}
-        <div className="portal-surface bg-[#0D1526] p-4 rounded-2xl space-y-2 border border-slate-800">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-300">
-            <span>Esfuerzo Real</span>
-            <span className="font-mono text-slate-400">Real / Plan</span>
-          </div>
-          <div className="text-lg font-black font-mono tabular-nums text-slate-100">
-            {esfuerzoDesviacionProyecto.real.toFixed(1)}h{' '}
-            <span className="text-xs text-slate-400 font-normal">
-              / {esfuerzoDesviacionProyecto.estimado.toFixed(1)}h
-            </span>
-          </div>
-          <p className="text-[11px] text-slate-400 font-mono tabular-nums">
-            {esfuerzoDesviacionProyecto.deltaHoras !== 0 ? (
-              <span className={esfuerzoDesviacionProyecto.deltaHoras > 0 ? 'text-rose-400' : 'text-emerald-400'}>
-                {esfuerzoDesviacionProyecto.deltaHoras > 0 ? '+' : ''}
-                {esfuerzoDesviacionProyecto.deltaHoras.toFixed(1)}h{' '}
-                {esfuerzoDesviacionProyecto.deltaHoras > 0 ? 'sobrecosto' : 'ahorro'}
+    <div className="space-y-5">
+      {/* Contenedor Maestro EVM con ADN .portal-surface + Sub-cajas profundas bg-[#040711]/60 */}
+      <div className="portal-surface bg-[#0D1526]/90 p-5 rounded-2xl border border-slate-800/80 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-800/80">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0" />
+              <h2 className="text-base font-bold text-slate-100">
+                Gestión de Valor Ganado (EVM) en Tiempo Real
+              </h2>
+              <span className="text-[10px] font-mono tabular-nums bg-emerald-500/15 text-emerald-300 font-bold px-2 py-0.5 rounded border border-emerald-500/30">
+                PMBOK 7th Ed.
               </span>
-            ) : (
-              'Alineado al plan.'
-            )}
-          </p>
+            </div>
+            <p className="text-xs text-slate-400">
+              Evaluación continua de costo, cronograma, índice de desempeño y proyecciones a la conclusión.
+            </p>
+          </div>
+        </div>
+
+        {/* Bento Grid de Métricas Principales EVM (6 Sub-cajas profundas) */}
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
+            <span className="text-[10px] font-sans uppercase font-bold text-slate-400 tracking-wider block">BAC (Presupuesto)</span>
+            <div className="text-sm font-bold text-slate-100">
+              PEN {bac.toLocaleString('es-PE')}
+            </div>
+            <span className="text-[10px] font-sans text-slate-500 block">Línea base total</span>
+          </div>
+
+          <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
+            <span className="text-[10px] font-sans uppercase font-bold text-slate-400 tracking-wider block">PV (Planificado)</span>
+            <div className="text-sm font-bold text-sky-400">
+              PEN {pv.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
+            </div>
+            <span className="text-[10px] font-sans text-slate-500 block">{pctTiempo}% de cronograma</span>
+          </div>
+
+          <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
+            <span className="text-[10px] font-sans uppercase font-bold text-slate-400 tracking-wider block">EV (Valor Ganado)</span>
+            <div className="text-sm font-bold text-emerald-400">
+              PEN {ev.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
+            </div>
+            <span className="text-[10px] font-sans text-slate-500 block">% Físico × BAC</span>
+          </div>
+
+          <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
+            <span className="text-[10px] font-sans uppercase font-bold text-slate-400 tracking-wider block">AC (Costo Real)</span>
+            <div className="text-sm font-bold text-rose-400">
+              PEN {ac.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
+            </div>
+            <span className="text-[10px] font-sans text-slate-500 block">Egresos pagados</span>
+          </div>
+
+          <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
+            <span className="text-[10px] font-sans uppercase font-bold text-slate-400 tracking-wider block">CC (Comprometido)</span>
+            <div className="text-sm font-bold text-amber-400">
+              PEN {cc.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
+            </div>
+            <span className="text-[10px] font-sans text-slate-500 block">Pendiente de pago</span>
+          </div>
+
+          <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
+            <span className="text-[10px] font-sans uppercase font-bold text-slate-400 tracking-wider block">EAC (Proyección)</span>
+            <div className="text-sm font-bold text-violet-300">
+              PEN {eac.toLocaleString('es-PE')}
+            </div>
+            <span className="text-[10px] font-sans text-slate-500 block">BAC / CPI</span>
+          </div>
+        </div>
+
+        {/* Varianzas e Índices & Desfase Físico (REQ-METRICS-EXECUTION-03) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 pt-4 border-t border-slate-800/80">
+          <div className="bg-[#040711]/60 p-3 rounded-xl space-y-1.5 border border-slate-800/80 font-mono tabular-nums">
+            <div className="flex items-center justify-between text-[11px] font-sans font-bold text-slate-300">
+              <span>Variación Costo (CV)</span>
+              <span className="font-mono text-[10px] text-slate-500">EV - AC</span>
+            </div>
+            <div className={`text-base font-bold ${cv >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              PEN {cv.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
+            </div>
+            <p className="text-[10.5px] font-sans text-slate-400">
+              {cv >= 0 ? 'En presupuesto favorable.' : 'Sobrecosto detectado.'}
+            </p>
+          </div>
+
+          <div className="bg-[#040711]/60 p-3 rounded-xl space-y-1.5 border border-slate-800/80 font-mono tabular-nums">
+            <div className="flex items-center justify-between text-[11px] font-sans font-bold text-slate-300">
+              <span>Variación Plazo (SV)</span>
+              <span className="font-mono text-[10px] text-slate-500">EV - PV</span>
+            </div>
+            <div className={`text-base font-bold ${sv >= 0 ? 'text-sky-400' : 'text-amber-400'}`}>
+              PEN {sv.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
+            </div>
+            <p className="text-[10.5px] font-sans text-slate-400">
+              {sv >= 0 ? 'Alineado al cronograma.' : 'Desfase de plazos.'}
+            </p>
+          </div>
+
+          <div className="bg-[#040711]/60 p-3 rounded-xl space-y-1.5 border border-slate-800/80 font-mono tabular-nums">
+            <div className="flex items-center justify-between text-[11px] font-sans font-bold text-slate-300">
+              <span>Índice Costo (CPI)</span>
+              <span className="font-mono text-[10px] text-slate-500">EV / AC</span>
+            </div>
+            <div className={`text-base font-bold ${cpi >= 1 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {cpi.toFixed(2)}
+            </div>
+            <p className="text-[10.5px] font-sans text-slate-400">{cpi >= 1 ? 'Eficiencia en costos.' : 'Baja eficiencia.'}</p>
+          </div>
+
+          <div className="bg-[#040711]/60 p-3 rounded-xl space-y-1.5 border border-slate-800/80 font-mono tabular-nums">
+            <div className="flex items-center justify-between text-[11px] font-sans font-bold text-slate-300">
+              <span>Índice Plazo (SPI)</span>
+              <span className="font-mono text-[10px] text-slate-500">EV / PV</span>
+            </div>
+            <div className={`text-base font-bold ${spi >= 1 ? 'text-sky-400' : 'text-amber-400'}`}>
+              {spi.toFixed(2)}
+            </div>
+            <p className="text-[10.5px] font-sans text-slate-400">{spi >= 1 ? 'Ritmo acelerado.' : 'Retraso de ejecución.'}</p>
+          </div>
+
+          {/* Tarjeta 5: Desfase Físico (Lead/Lag) */}
+          <div className="bg-[#040711]/60 p-3 rounded-xl space-y-1.5 border border-slate-800/80 font-mono tabular-nums">
+            <div className="flex items-center justify-between text-[11px] font-sans font-bold text-slate-300">
+              <span>Desfase Físico</span>
+              <span className="font-mono text-[10px] text-slate-500">Lead/Lag</span>
+            </div>
+            <div
+              className={`text-base font-bold ${
+                desfasePromedioTareas === null
+                  ? 'text-slate-500'
+                  : desfasePromedioTareas > 0
+                  ? 'text-rose-400'
+                  : desfasePromedioTareas < 0
+                  ? 'text-emerald-400'
+                  : 'text-sky-400'
+              }`}
+            >
+              {desfasePromedioTareas === null
+                ? '—'
+                : desfasePromedioTareas > 0
+                ? `+${desfasePromedioTareas}d mora`
+                : desfasePromedioTareas < 0
+                ? `${desfasePromedioTareas}d adelanto`
+                : '0d a tiempo'}
+            </div>
+            <p className="text-[10.5px] font-sans text-slate-400">
+              {conteoTareasConDesfase > 0
+                ? `${conteoTareasConDesfase} tareas auditadas.`
+                : 'Sin tareas completadas.'}
+            </p>
+          </div>
+
+          {/* Tarjeta 6: Esfuerzo Real / Plan */}
+          <div className="bg-[#040711]/60 p-3 rounded-xl space-y-1.5 border border-slate-800/80 font-mono tabular-nums">
+            <div className="flex items-center justify-between text-[11px] font-sans font-bold text-slate-300">
+              <span>Esfuerzo Real</span>
+              <span className="font-mono text-[10px] text-slate-500">Real / Plan</span>
+            </div>
+            <div className="text-base font-bold text-slate-100">
+              {esfuerzoDesviacionProyecto.real.toFixed(1)}h{' '}
+              <span className="text-xs text-slate-400 font-normal">
+                / {esfuerzoDesviacionProyecto.estimado.toFixed(1)}h
+              </span>
+            </div>
+            <p className="text-[10.5px] text-slate-400">
+              {esfuerzoDesviacionProyecto.deltaHoras !== 0 ? (
+                <span className={esfuerzoDesviacionProyecto.deltaHoras > 0 ? 'text-rose-400' : 'text-emerald-400'}>
+                  {esfuerzoDesviacionProyecto.deltaHoras > 0 ? '+' : ''}
+                  {esfuerzoDesviacionProyecto.deltaHoras.toFixed(1)}h{' '}
+                  {esfuerzoDesviacionProyecto.deltaHoras > 0 ? 'sobrecosto' : 'ahorro'}
+                </span>
+              ) : (
+                'Alineado al plan.'
+              )}
+            </p>
+          </div>
         </div>
       </div>
 
       {/* Curva S Vectorial y Diagnóstico Ejecutivo */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Gráfico Curva S Vectorial SVG */}
-        <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl space-y-3 lg:col-span-2 border border-slate-800">
-          <div className="flex items-center justify-between">
+        <div className="portal-surface bg-[#0D1526]/90 p-5 rounded-2xl space-y-3 lg:col-span-2 border border-slate-800/80">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
               <TrendingUp className="w-4 h-4 text-sky-400" strokeWidth={1.75} />
               <span>Curva S: Proyección de Desempeño Acumulado</span>
             </h3>
-            <div className="flex items-center gap-3 text-[10.5px] font-mono">
+            <div className="flex items-center gap-3 text-[10.5px] font-mono tabular-nums">
               <span className="flex items-center gap-1 text-sky-400 font-semibold">
                 <span className="w-2.5 h-1 bg-sky-500 rounded-full inline-block" /> PV (Plan)
               </span>
@@ -255,7 +258,7 @@ export const PanelEVMProyecto: React.FC<PanelEVMProyectoProps> = ({
           </div>
 
           {/* Canvas SVG Reactivo Curva S */}
-          <div className="w-full h-56 bg-slate-950/70 rounded-xl p-3 border border-slate-800 relative flex items-center justify-center">
+          <div className="w-full h-56 bg-[#040711]/60 rounded-xl p-3 border border-slate-800/80 relative flex items-center justify-center">
             <svg className="w-full h-full overflow-visible" viewBox="0 0 500 180" preserveAspectRatio="none">
               {/* Ejes y líneas guía */}
               <line x1="40" y1="20" x2="40" y2="150" stroke="#334155" strokeWidth="1" strokeDasharray="2,2" />
@@ -321,20 +324,20 @@ export const PanelEVMProyecto: React.FC<PanelEVMProyectoProps> = ({
         </div>
 
         {/* Diagnóstico PMO */}
-        <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl space-y-3 border border-slate-800 flex flex-col justify-between">
+        <div className="portal-surface bg-[#0D1526]/90 p-5 rounded-2xl space-y-3 border border-slate-800/80 flex flex-col justify-between">
           <div className="space-y-3">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-indigo-400" />
+              <Sparkles className="w-4 h-4 text-violet-300" strokeWidth={1.75} />
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-100">
                 Dictamen Ejecutivo PMO
               </h3>
             </div>
-            <div className="text-xs text-slate-300 leading-relaxed font-sans bg-slate-900/80 p-3.5 rounded-xl border border-slate-800">
+            <div className="text-xs text-slate-300 leading-relaxed font-sans bg-[#040711]/60 p-3.5 rounded-xl border border-slate-800/80">
               {dictamenPmo}
             </div>
           </div>
 
-          <div className="space-y-2 pt-3 border-t border-slate-800 text-[11px] font-mono tabular-nums">
+          <div className="space-y-2 pt-3 border-t border-slate-800/80 text-[11px] font-mono tabular-nums">
             <div className="flex justify-between items-center text-slate-400">
               <span>Varianza a la Conclusión (VAC):</span>
               <b className={vac >= 0 ? 'text-emerald-400' : 'text-rose-400'}>

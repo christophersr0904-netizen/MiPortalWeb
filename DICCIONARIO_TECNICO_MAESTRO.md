@@ -11831,3 +11831,122 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewKanban-*.js` en **105.04 kB** gzip 24.14 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-PORTAFOLIO-01: Refinamiento Quirúrgico de Toolbar y Controles de Filtro en Vista Portafolio (Paridad Editorial Calendario/Kanban con Preservación 100% de Funciones)] (Fase 8.50)
+
+#### 1. Toolbar Ejecutiva Unificada en 1 Línea (`src/components/Views/ViewPortafolio.tsx`)
+- **Chasis de Cabecera Fija:** `<header className="shrink-0 overflow-visible relative z-30 bg-[#040711] border-b border-white/[0.06]">` con `role="toolbar"`, `min-h-[44px] sm:h-12`, iconos Lucide uniformes (`w-3.5 h-3.5`, `strokeWidth={1.75}`), separadores verticales `w-px h-4 bg-white/[0.07]` y contadores estrictos `font-mono tabular-nums`.
+- **Zona Izquierda:** Identidad minimalista (`FolderKanban` + `"Portafolio"` + contador reactivo `total` o `filtrados/total`), eliminando la cabecera apilada previa y la doble fila de filtros en el cuerpo.
+- **Zona Derecha:**
+  - **Buscador Compacto Ghost (`#input-buscar-portafolio`):** `h-7 w-full sm:w-44 lg:w-52 bg-white/[0.03] border-white/[0.07] focus-within:border-sky-500/40` con botón limpio `X`.
+  - **Switch de Vista (`Tarjetas` / `Tabla`):** Carril segmentado estilo Linear (`bg-white/[0.03] border border-white/[0.06] rounded-lg p-0.5`, `aria-pressed`).
+  - **Popover Unificado de Filtros (`#popover-filtros-unificados-portafolio`):** Disparado desde botón Ghost `SlidersHorizontal` con punto Cobalt (`w-1.5 h-1.5 rounded-full bg-sky-400`) y contador tabular únicamente cuando hay filtros secundarios activos. Superficie `bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl p-3.5` con cierre LIFO (`Escape` + click fuera) y secciones completas para **Cartera** (con contadores por cartera), **Estado**, **Salud**, **Ordenar por** y acción `"Limpiar"`.
+  - **Reset Rápido, Exportar PDF y CTA Cobalt Único:** Botón Ghost `RotateCcw` condicional (preservando además el atajo global `'pmo:clear-filters'` / tecla `X`), botón Ghost **`PDF`** (`FileDown`) y botón primario Cobalt único **`+ Nuevo Proyecto`** (`h-7 px-2.5 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border-sky-500/30`).
+
+#### 2. Endurecimiento de Tipos y Preservación 100% de Funciones
+- **Eliminación de `any`:** Se erradicaron las 6 coerciones `any` preexistentes en `ViewPortafolio.tsx` mediante tipado explícito `ProyectoRecord` / `TareaRecord`, `Map<string, TareaRecord[]>` y helper puro `leerCampoTextoExtra(obj: unknown, key: string): string` para lectura retrocompatible de campos legacy (`ID_Proyecto`, `id_proyecto`, `Estado_Tarea`, `lider`, `lider_proyecto`).
+- **Preservación Integral:** Se mantuvieron intactos las tarjetas KPI, la barra de distribución + semáforo de salud, la grilla de `TarjetaProyecto`, la tabla ejecutiva de 9 columnas, los estados vacíos y todos los modales (`ModalNuevoProyecto`, `ModalEditarProyecto`, `ModalConfirmacion`, `ModalTareaFlow`, `ModalExportarPdf`).
+
+#### 3. Certificación QA y Desempeño
+- **Cero Coerciones `any`:** Verificado vía búsqueda estática en `src/components/Views/ViewPortafolio.tsx` (0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewPortafolio-*.js` en **68.80 kB** gzip 18.24 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-PORTAFOLIO-02: Refinamiento Editorial de TarjetaProyecto, KPIs Resumen y Tabla Ejecutiva en ViewPortafolio (Preservación 100% de Funciones y Métricas)] (Fase 8.51)
+
+#### 1. Tarjetas de Proyecto con Volumen y Micro-Chips (`src/components/PMO/TarjetaProyecto.tsx`)
+- **Superficie Elevada y Borde Lateral Mineral:** `bg-[#151F32]/95 hover:bg-[#1A263D] border border-white/[0.09] hover:border-sky-400/30 border-l-[3.5px] rounded-xl p-4 space-y-3 shadow-sm hover:shadow-md transition-all`. Borde izquierdo dinámico por salud/estado (`border-l-rose-400/85` crítico, `border-l-amber-300/80` riesgo, `border-l-slate-500/75` cerrado/pausa, `border-l-emerald-400/80` óptimo en ejecución, `border-l-sky-400/85` activo planificado).
+- **Jerarquía en 3 Niveles:**
+  - **Nivel 1 (Meta Superior):** Código `font-mono tabular-nums`, `IconoCategoriaIniciativa` y `BadgeNotasVinculadas` a la izquierda; semáforo de salud + botones secundarios (**Editar**, **Eliminar**) con hover puro en escritorio y accesibles en táctil (`opacity-80 md:opacity-0 md:pointer-events-none md:group-hover:opacity-100 md:group-hover:pointer-events-auto md:focus-within:opacity-100 md:focus-within:pointer-events-auto`) a la derecha.
+  - **Nivel 2 (Protagonista + Progreso):** Título `text-sm font-semibold text-slate-100 leading-snug line-clamp-2`, North Star OKR opcional y barra doble de avance (`h-1.5 bg-white/[0.07]`) con porcentaje y meta en `font-mono tabular-nums`.
+  - **Nivel 3 (Micro-Chips Armónicos y Bloque Financiero):** Micro-chips de Tareas (`sky-500/10`), Plazo (con detección de fecha vencida en `rose-500/10`) y Estado, más tira financiera mineral (`BAC`, `Real`, barra `burn`, `Consumo`, `Varianza`, `Saldo`) con tintes semánticos (`emerald-500/10`, `amber-500/10`, `rose-500/10`) y pie de navegación claro (`Ver Detalle 360°` Cobalt + `+ Tarea`).
+
+#### 2. KPIs Resumen, Grilla con Aire y Tabla Ejecutiva (`src/components/Views/ViewPortafolio.tsx`)
+- **Tarjetas KPI y Barra de Distribución:** Superficies `bg-slate-900/60 border border-white/[0.08] rounded-xl`, iconos minerales sobrios, cifras `CountUp` en `font-mono tabular-nums` y preservación íntegra de todos los IDs DOM y filtros interactivos de salud/estado.
+- **Grilla de Proyectos (`#grid-proyectos-cards`):** Separación uniforme `gap-4` y estados vacíos editoriales (`border-dashed border-white/[0.09]`).
+- **Tabla Ejecutiva (9 columnas):** Contenedor `bg-slate-900/55 border border-white/[0.09] rounded-xl`, cabecera `bg-white/[0.03] border-b border-white/[0.08] text-[11px] font-semibold text-slate-300`, filas `hover:bg-white/[0.03] border-b border-white/[0.05]`, columnas numéricas `font-mono tabular-nums` y botón Cobalt `Ver 360°`.
+
+#### 3. Certificación QA y Desempeño
+- **Cero Coerciones `any`:** Verificado vía búsqueda estática en `TarjetaProyecto.tsx` y `ViewPortafolio.tsx` (0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewPortafolio-*.js` en **70.61 kB** gzip 18.29 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-PORTAFOLIO-02-REVERT: Restauración Íntegra de TarjetaProyecto.tsx a su Diseño Original y Extracción de ADN Visual] (Fase 8.52)
+
+#### 1. Restauración Ejecutada
+- **`src/components/PMO/TarjetaProyecto.tsx`:** Restaurado íntegramente byte-a-byte a `HEAD` (`9e0f0ef`) mediante `git checkout HEAD -- src/components/PMO/TarjetaProyecto.tsx` (`0` diferencias respecto al diseño original).
+- **`src/components/Views/ViewPortafolio.tsx`:** Restaurado el espaciado original de `#grid-proyectos-cards` (`gap-3 md:gap-5`), manteniendo intacta la Toolbar Ejecutiva y el Popover Unificado de Filtros de `[REQ-UX-PORTAFOLIO-01]`.
+
+#### 2. ADN Visual Canónico de `TarjetaProyecto.tsx` (Estándar de Referencia)
+- **Superficie y Chasis:** `.portal-surface` (`src/index.css`: `background-color: #0D1526`, `border: 1px solid rgba(30, 41, 59, 0.45)`, `box-shadow: var(--elevation-1)`, hover `--elevation-hover` + `border-color: rgba(56, 189, 248, 0.35)`) combinado con `bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 sm:p-4 pl-4 sm:pl-4.5`.
+- **Acento de Estado/Salud:** Barra lateral absoluta `w-1 rounded-l-xl` (`bg-rose-500` / `bg-amber-500` / `bg-emerald-400`) + beacon pulsante (`animate-ping`) en cabecera superior derecha.
+- **Jerarquía Tipográfica:** Código violeta (`text-[11px] font-mono tabular-nums font-bold bg-violet-500/15 text-violet-300 border-violet-500/30`), título protagonista sin recorte (`text-sm sm:text-base font-bold text-slate-100 leading-snug break-words`) y North Star OKR en cursiva completa (`text-[11px] text-slate-400 italic`).
+- **Métricas y Progreso:** Doble barra `h-2 bg-slate-800/70` (`Avance Real` vs `Meta: 60%`), fila de metadatos compacta (`Tareas`, `Fecha`, `Estado` en `rounded-full ml-auto`) y caja financiera profunda `bg-[#040711]/60 p-2.5 rounded-xl border border-slate-800/80` (`BAC`, `Real`, barra `h-1.5`, `Consumo`, `Varianza`, `Saldo`).
+- **Botones y Acciones:** Pie fijo con todos los controles siempre visibles y táctiles (`h-10` CTA sólido `bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold` para `Ver Detalle 360°` + 3 botones cuadrados `min-w-[40px] min-h-[40px] bg-[#040711]/50 border-slate-800/80` para Añadir Tarea, Editar y Eliminar).
+
+#### 3. Certificación QA y Desempeño
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewPortafolio-*.js` en **68.77 kB** gzip 17.96 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-KANBAN-05: Unificación Visual de TarjetaTareaKanban.tsx con el ADN de TarjetaProyecto (.portal-surface, Barra Lateral Nítida, Pill Violeta y Chips Oscuros)] (Fase 8.53)
+
+#### 1. Adopción del ADN Visual de `TarjetaProyecto.tsx` (`src/components/PMO/TarjetaTareaKanban.tsx`)
+- **Chasis `.portal-surface`:** Contenedor raíz actualizado a `portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 pl-4 space-y-2.5 transition-colors duration-200 relative group`, heredando la sombra Cobalt multicapa `--elevation-1` / `--elevation-hover` de `src/index.css` y preservando `isDragged` (`opacity-40 scale-[0.98] border-sky-400/40 cursor-grabbing`), `atenuar`, `isPredecesora`, `isSucesora`, `data-*` y todos los handlers de Drag & Drop.
+- **Barra Lateral Absoluta de Prioridad (`w-1`):** Reemplazo de `border-l-[3.5px]` por barra absoluta `absolute left-0 top-0 bottom-0 w-1 rounded-l-xl pointer-events-none` con tonos saturados por prioridad (`bg-rose-500` P1, `bg-amber-500` P2, `bg-sky-500` P3, `bg-slate-500` P4/default).
+- **Cabecera Meta y Título Protagonista:** Pill violeta de código (`text-[10px] font-mono tabular-nums font-bold bg-violet-500/15 text-violet-300 px-1.5 py-0.5 rounded border border-violet-500/30`), ruta WBS `text-[11px] text-slate-400 truncate`, título `text-[13.5px] font-bold text-slate-100 leading-snug hover:text-sky-300 break-words` y preservación 100% del hover puro en escritorio + accesibilidad táctil móvil en Archivar/Eliminar.
+- **Pie de Metadatos y Botonera Táctica:** Chips oscuros `bg-slate-900/60 border border-slate-800/60 text-[11px] font-mono tabular-nums text-slate-300` bajo divisor `border-t border-slate-800/80` con acentos semánticos nítidos (vencida `rose-500/10`, hoy/Google Calendar `sky-500/10`, horas `Clock` `sky-400`, subtareas `CheckSquare` `sky-400`/`emerald-400`, dependencias `Req` `amber-500/10`, costo `S/` `emerald-500/10`) y botonera táctica `bg-[#040711]/50 border-slate-800/80`.
+
+#### 2. Certificación QA y Desempeño
+- **Cero Coerciones `any`:** Verificado vía búsqueda estática en `src/components/PMO/TarjetaTareaKanban.tsx` (0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewKanban-*.js` en **105.08 kB** gzip 24.16 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-PORTAFOLIO-03: Refinamiento Visual y Ergonómico de Vista Detalle 360° y Árbol WBS (Proyecto → Fases → Hitos/WP → Tareas) bajo Estándar .portal-surface] (Fase 8.54)
+
+#### 1. Cabecera Ejecutiva, Tabs Segmentados y Sub-Cajas EVM (`ViewDetalle360.tsx` + `PanelEVMProyecto.tsx`)
+- **Cabecera 360° (`src/components/Views/ViewDetalle360.tsx`):** Código del proyecto en pill violeta canónica (`bg-violet-500/15 text-violet-300 border-violet-500/30 font-mono tabular-nums font-bold`), título firme (`font-bold text-slate-100`), badge de estado con icono y beacon pulsante de salud, más bloque de Cronograma Temporal, North Star OKR, Criterios DoD y los 5 KPIs Hero unificados en sub-cajas profundas `bg-[#040711]/60 border border-slate-800/80 rounded-xl`.
+- **Tabs Segmentados (`role="tablist"`):** Carril `bg-white/[0.03] border border-white/[0.06] p-1 rounded-xl`, pestaña activa en Cobalt (`bg-sky-500/15 text-sky-200 border-sky-500/30 shadow-sm`), iconos `w-3.5 h-3.5 strokeWidth={1.75}` y contadores `font-mono tabular-nums` por pestaña (`hitos`, `CPI`, decisiones Trade-Off, días sin revisión).
+- **Panel EVM (`src/components/Views/Detalle360/PanelEVMProyecto.tsx`):** Consolidación de las 6 métricas EVM principales (`BAC`, `PV`, `EV`, `AC`, `CC`, `EAC`) y las 6 tarjetas de varianzas/índices (`CV`, `SV`, `CPI`, `SPI`, Desfase Físico, Esfuerzo Real) en sub-cajas profundas `bg-[#040711]/60 border border-slate-800/80 rounded-xl p-3 font-mono tabular-nums` dentro de chasis `.portal-surface bg-[#0D1526]/90`, junto con la Curva S vectorial SVG y el Dictamen Ejecutivo PMO intactos.
+
+#### 2. Árbol WBS con Líneas Guía Jerárquicas y Chips Oscuros (`src/components/Views/Detalle360/PanelWBSProyecto.tsx`)
+- **Contenedores de Fase (`.portal-surface`):** `bg-[#0D1526]/90 border border-slate-800/80 rounded-xl`, código `F1..Fn` en pill violeta, conteo `tabular-nums` de WP/hitos/tareas, **barra de progreso delgada de fase** calculada en tiempo real y botón visible `+ Entregable`.
+- **Líneas Guía Jerárquicas:** Conexión vertical `ml-2 sm:ml-3 pl-3 sm:pl-3.5 border-l border-slate-800/80` tanto de **Fase → Paquetes WP / Marcadores DoD** como de **Paquete WP → Tareas hijas**.
+- **Filas de Hito/WP y Tareas Hijas:** Códigos `WP-XXX` / `HIT-XXX` / `TAR-XXX` en pill violeta canónica, caja financiera de paquete en `bg-[#040711]/60 border-slate-800/80`, botón `+ Tarea` visible junto a `IA`, `Gasto` y `Eliminar`, y tareas hijas con barra lateral absoluta de prioridad (`w-1 rounded-l-xl`), badge de estado claro, chips oscuros (`bg-slate-900/60 border-slate-800/60`) para fecha, horas, desfase y costo `S/` (preservando popover de gastos, subtareas interactivas y `<GrafoWBS />`).
+
+#### 3. Certificación QA y Desempeño
+- **Cero Coerciones `any`:** Verificado vía búsqueda estática en `ViewDetalle360.tsx`, `PanelEVMProyecto.tsx` y `PanelWBSProyecto.tsx` (0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewDetalle360-*.js` en **179.90 kB** gzip 42.23 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-PORTAFOLIO-04: Paridad Móvil Táctil (FAB Cobalt, Aire Inferior sobre BottomNavMobile, Tabs Deslizables en 360°) y Estados Vacíos Editoriales en Portafolio] (Fase 8.55)
+
+#### 1. Estados Vacíos Editoriales y FAB Móvil (`src/components/Views/ViewPortafolio.tsx`)
+- **Estados Vacíos Sobrios:** Tanto el estado de "0 proyectos creados" como el de "0 resultados con los filtros activos" se unificaron bajo el chasis `portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-10 px-6 text-center max-w-md mx-auto`, icono discreto `w-6 h-6 text-slate-500 mx-auto mb-2.5` y botón de acción directa Cobalt (`+ Nuevo Proyecto` / `Limpiar filtros`).
+- **FAB Flotante Cobalt (`#fab-nuevo-proyecto-movil`):** `fixed bottom-20 right-4 z-30 w-11 h-11 rounded-full bg-sky-500/90 hover:bg-sky-400 text-white shadow-lg shadow-sky-500/25 flex items-center justify-center md:hidden` conectado al flujo de creación de proyecto (`ModalNuevoProyecto`), con `pb-24 md:pb-8` en el contenedor scrollable principal para despejar `BottomNavMobile` y el FAB.
+
+#### 2. Paridad Móvil Táctil en Detalle 360° (`src/components/Views/ViewDetalle360.tsx`)
+- **Carril de Tabs Deslizable (`role="tablist"`):** `flex flex-nowrap items-center gap-1 overflow-x-auto max-w-full w-fit bg-white/[0.03] border border-white/[0.06] p-1 rounded-xl scrollbar-none shrink-0` con `shrink-0 whitespace-nowrap` en cada pestaña para deslizamiento horizontal limpio en 360–412px.
+- **Cabecera Adaptable y Aire Inferior:** Botones de acción en `flex-wrap min-w-0` sin desborde horizontal y `pb-24 md:pb-8 overscroll-contain` en `#vista-detalle-proyecto-wrapper` para despejar `BottomNavMobile`.
+
+#### 3. Certificación QA y Desempeño
+- **Cero Coerciones `any`:** Verificado vía búsqueda estática en `ViewPortafolio.tsx` y `ViewDetalle360.tsx` (0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewPortafolio-*.js` en **69.27 kB** gzip 18.03 kB; `ViewDetalle360-*.js` en **179.97 kB** gzip 42.28 kB; `main-*.js` en **447.73 kB** < 500 kB).
