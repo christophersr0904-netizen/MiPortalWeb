@@ -14,6 +14,8 @@ import {
   devolverTareaABacklogLocal,
   aplicarUndoEntryLocal,
   propagarCambioAGoogleCalendar,
+  proyectarFinanzaEnCalendario,
+  reprogramarFinanzaLocal,
   type CalendarEventItem,
   type CalendarUndoEntry
 } from '../useCalendarEngine';
@@ -24,7 +26,7 @@ import {
 } from '../../services/calendarSyncService';
 import { db } from '../../db/db';
 import { syncManager } from '../../services/syncManager';
-import type { TareaRecord } from '../../types';
+import type { GastoRecord, IngresoRecord, TareaRecord } from '../../types';
 
 function crearEventoTimed(
   id: string,
@@ -506,5 +508,186 @@ describe('REQ-FEAT-CAL-01: Motor Unificado useCalendarEngine', () => {
       '2026-11-25'
     );
     expect(sinLog).toEqual({ visible: false, completadoEnFecha: false });
+  });
+
+  it('proyecta Gasto/Ingreso en su bloque horario de 30 min (o allDay si no tiene hora_inicio) y reprograma en 3 vías (REQ-FIX-SYNC-3WAY-01)', async () => {
+    expect(proyectarFinanzaEnCalendario({ hora_inicio: '15:30' })).toEqual({
+      allDay: false,
+      horaInicio: '15:30',
+      horaFin: '16:00',
+      duracionMinutos: 30
+    });
+    expect(proyectarFinanzaEnCalendario({ hora_inicio: '' })).toEqual({
+      allDay: true,
+      horaInicio: undefined,
+      horaFin: undefined,
+      duracionMinutos: undefined
+    });
+
+    const gastoBase: GastoRecord = {
+      id: 'gas-3way-1',
+      user_id: 'u1',
+      codigo_legado: 'GAS-101',
+      tipo_origen: 'Personal',
+      categoria_gasto: 'Servicios',
+      fecha_gasto: '2026-11-25',
+      hora_inicio: '09:00',
+      descripcion_gasto: 'Pago Internet',
+      moneda_original: 'PEN',
+      monto_original: 120,
+      tipo_cambio: 1,
+      monto_pen: 120,
+      modalidad: 'CONTADO',
+      metodo_pago: 'Transferencia',
+      estado_pago: 'PENDIENTE',
+      agendado_calendar: 'Sí',
+      id_evento_calendar: 'gcal-gas-101',
+      updated_at: '2026-11-25T08:00:00Z',
+      sync_status: 'synced'
+    };
+
+    const ingresoBase: IngresoRecord = {
+      id: 'ing-3way-1',
+      user_id: 'u1',
+      codigo_legado: 'ING-201',
+      tipo_origen: 'Honorario',
+      categoria_ingreso: 'Consultoría',
+      fecha_ingreso: '2026-11-25',
+      hora_inicio: '10:00',
+      descripcion_ingreso: 'Cobro sprint',
+      moneda_original: 'PEN',
+      monto_original: 1500,
+      tipo_cambio: 1,
+      monto_pen: 1500,
+      metodo_cobro: 'Transferencia',
+      cuenta_destino: 'BCP',
+      estado_cobro: 'PENDIENTE',
+      agendado_calendar: 'Sí',
+      id_evento_calendar: 'gcal-ing-201',
+      updated_at: '2026-11-25T08:00:00Z',
+      sync_status: 'synced'
+    };
+
+    const gastoGetSpy = vi.spyOn(db.gastos, 'get').mockResolvedValue(gastoBase);
+    const gastoUpdateSpy = vi.spyOn(db.gastos, 'update').mockResolvedValue(1);
+    const ingresoGetSpy = vi.spyOn(db.ingresos, 'get').mockResolvedValue(ingresoBase);
+    const ingresoUpdateSpy = vi.spyOn(db.ingresos, 'update').mockResolvedValue(1);
+    const syncSpy = vi.spyOn(syncManager, 'sincronizarTodo').mockResolvedValue(undefined);
+    const tokenSpy = vi
+      .spyOn(calendarSyncService, 'obtenerTokenGoogleCalendar')
+      .mockResolvedValue('mock-access-token');
+    const gastoGcalSpy = vi
+      .spyOn(calendarSyncService, 'sincronizarGastoCalendar')
+      .mockResolvedValue({ success: true, mode: 'API_V3', eventId: 'gcal-gas-101' });
+    const ingresoGcalSpy = vi
+      .spyOn(calendarSyncService, 'sincronizarIngresoCalendar')
+      .mockResolvedValue({ success: true, mode: 'API_V3', eventId: 'gcal-ing-201' });
+
+    const okGasto = await reprogramarFinanzaLocal('gasto', 'gas-3way-1', '2026-11-27', '16:15');
+    expect(okGasto).toBe(true);
+    expect(gastoUpdateSpy).toHaveBeenCalledWith(
+      'gas-3way-1',
+      expect.objectContaining({
+        fecha_gasto: '2026-11-27',
+        hora_inicio: '16:15',
+        sync_status: 'pending'
+      })
+    );
+
+    const okIngreso = await reprogramarFinanzaLocal('ingreso', 'ing-3way-1', '2026-11-28', '11:30');
+    expect(okIngreso).toBe(true);
+    expect(ingresoUpdateSpy).toHaveBeenCalledWith(
+      'ing-3way-1',
+      expect.objectContaining({
+        fecha_ingreso: '2026-11-28',
+        hora_inicio: '11:30',
+        sync_status: 'pending'
+      })
+    );
+
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(gastoGcalSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'gas-3way-1',
+        fecha_gasto: '2026-11-27',
+        hora_inicio: '16:15'
+      }),
+      'UPSERT'
+    );
+    expect(ingresoGcalSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'ing-3way-1',
+        fecha_ingreso: '2026-11-28',
+        hora_inicio: '11:30'
+      }),
+      'UPSERT'
+    );
+    expect(syncSpy).toHaveBeenCalledTimes(2);
+
+    gastoGetSpy.mockRestore();
+    gastoUpdateSpy.mockRestore();
+    ingresoGetSpy.mockRestore();
+    ingresoUpdateSpy.mockRestore();
+    syncSpy.mockRestore();
+    tokenSpy.mockRestore();
+    gastoGcalSpy.mockRestore();
+    ingresoGcalSpy.mockRestore();
+  });
+
+  it('devolverTareaABacklogLocal elimina el evento en Google Calendar cuando la tarea tenía vínculo GCal (REQ-FIX-SYNC-3WAY-01)', async () => {
+    const tareaVinculada: TareaRecord = {
+      id: 'tar-unschedule-1',
+      user_id: 'u1',
+      codigo_legado: 'TAR-301',
+      nombre_tarea_actividad: 'Revisar entregable',
+      estado_tarea: '02_Por_Hacer',
+      fecha_programada: '2026-11-26',
+      hora_inicio: '11:00',
+      horas_estimadas: 1,
+      agendado_calendar: 'Sí',
+      id_evento_calendar: 'gcal-evt-tar-301',
+      updated_at: '2026-11-25T10:00:00Z',
+      sync_status: 'synced'
+    };
+
+    const getSpy = vi.spyOn(db.tareas, 'get').mockResolvedValue(tareaVinculada);
+    const updateSpy = vi.spyOn(db.tareas, 'update').mockResolvedValue(1);
+    const syncSpy = vi.spyOn(syncManager, 'sincronizarTodo').mockResolvedValue(undefined);
+    const delGcalSpy = vi
+      .spyOn(calendarSyncService, 'sincronizarEliminacionCalendar')
+      .mockResolvedValue({ success: true, mode: 'API_V3' });
+
+    const ok = await devolverTareaABacklogLocal('tar-unschedule-1');
+    expect(ok).toBe(true);
+    expect(updateSpy).toHaveBeenCalledWith(
+      'tar-unschedule-1',
+      expect.objectContaining({
+        hora_inicio: '',
+        id_evento_calendar: undefined,
+        sync_status: 'pending'
+      })
+    );
+    expect(delGcalSpy).toHaveBeenCalledWith(tareaVinculada, 'ALL');
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+
+    // Si la tarea NO tiene vínculo GCal, NO debe invocar DELETE en Google Calendar
+    delGcalSpy.mockClear();
+    getSpy.mockResolvedValue({
+      ...tareaVinculada,
+      id: 'tar-unschedule-2',
+      codigo_legado: 'TAR-302',
+      agendado_calendar: 'No',
+      id_evento_calendar: undefined
+    });
+    const okSinVinculo = await devolverTareaABacklogLocal('tar-unschedule-2');
+    expect(okSinVinculo).toBe(true);
+    expect(delGcalSpy).not.toHaveBeenCalled();
+
+    getSpy.mockRestore();
+    updateSpy.mockRestore();
+    syncSpy.mockRestore();
+    delGcalSpy.mockRestore();
   });
 });

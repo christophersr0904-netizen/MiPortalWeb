@@ -63,7 +63,7 @@ export interface ActividadPersonal {
   habitoId?: string; // ID de hábito contenedor si es actividad secundaria
   habito_id?: string; // ID de hábito contenedor en snake_case
   actividadIds?: string[]; // IDs de actividades vinculadas si actúa como hábito agrupador
-  actividadesVinculadas?: any[]; // Objetos de actividades vinculadas resueltas en memoria
+  actividadesVinculadas?: unknown[]; // Objetos de actividades vinculadas resueltas en memoria
   metaVinculada?: MetaPlanRecord; // Meta vinculada resuelta en memoria
   created_at?: string;
   updated_at: string;
@@ -554,6 +554,7 @@ export interface GastoRecord {
   id_origen_vinculado?: string;
   categoria_gasto: string;
   fecha_gasto: string;
+  hora_inicio?: string;
   descripcion_gasto: string;
   moneda_original: 'PEN' | 'USD' | 'EUR';
   monto_original: number;
@@ -605,6 +606,7 @@ export interface IngresoRecord {
   tipo_origen: string;
   categoria_ingreso: string;
   fecha_ingreso: string;
+  hora_inicio?: string;
   descripcion_ingreso: string;
   moneda_original: 'PEN' | 'USD' | 'EUR';
   monto_original: number;
@@ -656,6 +658,7 @@ export interface CuotaRecord {
   moneda: 'PEN' | 'USD';
   fecha_vencimiento: string;
   estado_cuota: 'PAGADO' | 'PENDIENTE' | 'VENCIDO' | string;
+  id_evento_calendar?: string;
   updated_at: string;
   sync_status: SyncStatus;
 }
@@ -678,7 +681,7 @@ export interface ConfiguracionUsuarioRecord {
   id: string; // Clave de configuración
   codigo_legado?: string;
   user_id?: string;
-  valor: any; // Valor tipado o estructura JSON
+  valor: unknown; // Valor tipado o estructura JSON
   updated_at: string;
   sync_status?: SyncStatus;
 }

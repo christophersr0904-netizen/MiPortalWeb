@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { SPRING_SNAPPY } from '../../constants/motionPresets';
 import { eliminarGasto } from '../../services/gastosService';
 import { eliminarIngreso } from '../../services/ingresosService';
+import { syncManager } from '../../services/syncManager';
 import {
   Wallet,
   TrendingUp,
@@ -630,6 +631,7 @@ export const ViewFinanzas: React.FC = () => {
           sync_status: 'pending'
         });
       }
+      void syncManager.sincronizarTodo().catch(() => {});
     } catch {
       // Rollback
       setOptimisticConciliados((prev) => {
@@ -653,6 +655,7 @@ export const ViewFinanzas: React.FC = () => {
         updated_at: new Date().toISOString(),
         sync_status: 'pending'
       });
+      void syncManager.sincronizarTodo().catch(() => {});
     } catch {
       // Rollback
       setOptimisticConciliados((prev) => {

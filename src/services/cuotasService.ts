@@ -12,6 +12,20 @@ import type { CuotaRecord } from '../types';
 import { syncManager } from './syncManager';
 import { generarCodigoCorrelativoSeguro } from '../utils/entityNormalizer';
 import { generateSafeUUID } from '../utils/uuidGenerator';
+import {
+  obtenerGoogleEventId,
+  sincronizarCuotaCalendar,
+  sincronizarEliminacionCalendar
+} from './calendarSyncService';
+
+const CAMPOS_CALENDARIO_CUOTA = [
+  'fecha_vencimiento',
+  'monto_cuota',
+  'moneda',
+  'entidad_financiera',
+  'numero_cuota',
+  'total_cuotas'
+] as const;
 
 export async function crearCuota(datos: Partial<CuotaRecord>): Promise<CuotaRecord> {
   const nowIso = new Date().toISOString();
@@ -56,6 +70,19 @@ export async function actualizarCuota(id: string, cambios: Partial<CuotaRecord>)
 
   const actualizado = { ...(actual || {}), ...updates } as CuotaRecord;
 
+  // REQ-FIX-SYNC-3WAY-01: Si cambian fecha/monto/concepto y existe vínculo en Google Calendar, disparar PATCH
+  const cambioAgenda = CAMPOS_CALENDARIO_CUOTA.some(
+    (campo) => cambios[campo] !== undefined
+  );
+  const tieneVinculoCalendar = Boolean(
+    actualizado.id_evento_calendar || obtenerGoogleEventId(actualizado)
+  );
+  if (cambioAgenda && tieneVinculoCalendar) {
+    sincronizarCuotaCalendar(actualizado, 'UPSERT').catch((err) => {
+      console.warn('[cuotasService] Error al sincronizar actualización de cuota en Google Calendar:', err);
+    });
+  }
+
   syncManager.syncPendingRecords().catch((err) => {
     console.warn('[cuotasService] Error en syncManager.syncPendingRecords tras actualizar cuota:', err);
   });
@@ -64,8 +91,19 @@ export async function actualizarCuota(id: string, cambios: Partial<CuotaRecord>)
 }
 
 export async function eliminarCuota(id: string): Promise<boolean> {
+  const actual = await db.cuotas.get(id);
   await registrarTombstone('cuotas', id);
   await db.cuotas.delete(id);
+
+  // REQ-FIX-SYNC-3WAY-01: Eliminar evento asociado en Google Calendar sin dejar huérfanos
+  const refCalendar = actual
+    ? { ...actual, tipo_entidad: 'CUOTA' as const }
+    : { id, tipo_entidad: 'CUOTA' as const };
+  if (refCalendar.id && (actual?.id_evento_calendar || obtenerGoogleEventId(refCalendar))) {
+    await sincronizarEliminacionCalendar(refCalendar, 'ALL').catch((err) => {
+      console.warn('[cuotasService] Error al eliminar cuota en Google Calendar:', err);
+    });
+  }
 
   syncManager.syncPendingRecords().catch((err) => {
     console.warn('[cuotasService] Error en syncManager.syncPendingRecords tras eliminar cuota:', err);

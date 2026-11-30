@@ -1037,6 +1037,8 @@ export function useActividadForm({
       tipo: 'ACTIVIDAD',
       commit: async () => {
         await eliminarActividadConAlcance(actId, alcance, fechaProg);
+        void syncManager.sincronizarTodo().catch(() => {});
+        void syncManager.guardarSnapshotEnPuenteLocal().catch(() => {});
       }
     });
 

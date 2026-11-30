@@ -35,6 +35,7 @@ export async function crearGasto(
     id_origen_vinculado: datos.id_origen_vinculado || undefined,
     categoria_gasto: datos.categoria_gasto || 'General',
     fecha_gasto: datos.fecha_gasto || nowIso.split('T')[0],
+    hora_inicio: datos.hora_inicio?.trim() || undefined,
     fecha_ejecucion_real: fechaReal,
     descripcion_gasto: (datos.descripcion_gasto || 'Gasto').trim(),
     moneda_original: datos.moneda_original || 'PEN',
@@ -96,11 +97,23 @@ export async function actualizarGasto(
 
   const actualizado = { ...(actual || {}), ...updates } as GastoRecord;
 
-  if (cambios.agendar_calendar !== false && cambios.agendado_calendar !== 'No') {
+  const CAMPOS_SOLO_CONCILIACION_GASTO = new Set([
+    'estado_pago',
+    'fecha_ejecucion_real',
+    'updated_at',
+    'sync_status'
+  ]);
+  const clavesCambio = Object.keys(cambios).filter(
+    (k) => (cambios as Record<string, unknown>)[k] !== undefined
+  );
+  const esSoloConciliacion =
+    clavesCambio.length > 0 && clavesCambio.every((k) => CAMPOS_SOLO_CONCILIACION_GASTO.has(k));
+
+  if (!esSoloConciliacion && cambios.agendar_calendar !== false && cambios.agendado_calendar !== 'No') {
     sincronizarGastoCalendar(
       {
         ...actualizado,
-        hora_inicio: cambios.hora_inicio || '09:00',
+        hora_inicio: cambios.hora_inicio || actualizado.hora_inicio || '09:00',
         duracion_horas: 0.5
       },
       'UPSERT'

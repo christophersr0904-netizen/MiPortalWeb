@@ -106,6 +106,7 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
       setTipoCambio(ingresoEditar.tipo_cambio || 1.0);
       setCategoriaIngreso(ingresoEditar.categoria_ingreso || 'Sueldo_Nomina');
       setFecha(ingresoEditar.fecha_ingreso || '');
+      setHora(ingresoEditar.hora_inicio || '09:00');
       setCuentaDestino(ingresoEditar.cuenta_destino || 'BCP');
       setModoDual(ingresoEditar.estado_cobro === 'PENDIENTE' ? 'PROGRAMADO' : 'REAL');
     } else {

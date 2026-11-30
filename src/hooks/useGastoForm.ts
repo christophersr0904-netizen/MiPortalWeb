@@ -204,6 +204,7 @@ export function useGastoForm({
       setTipoCambio(gastoEditar.tipo_cambio || 1.0);
       setCategoriaGasto(gastoEditar.categoria_gasto || 'Materiales');
       setFecha(gastoEditar.fecha_gasto || '');
+      setHora(gastoEditar.hora_inicio || '09:00');
       setMetodoPago(gastoEditar.metodo_pago || 'Transferencia Bancaria');
       setModoDual(gastoEditar.estado_pago === 'PENDIENTE' || gastoEditar.estado_pago === 'PROGRAMADO' ? 'PROGRAMADO' : 'REAL');
 

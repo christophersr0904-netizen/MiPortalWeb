@@ -12266,3 +12266,27 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (394/394 tests al 100% verde)** (+4 nuevos tests cubriendo single-flight/legacy cleanup, desacoplamiento GCal al completar tarea y hábito, y persistencia visual de hábito completado hoy).
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewCalendario-*.js` en **83.74 kB**, `useCalendarEngine-*.js` en **62.85 kB**, `main-*.js` en **450.57 kB** < 500 kB).
+
+---
+
+### [REQ-FIX-SYNC-3WAY-01: Cierre de Brechas de Sincronización 3 Vías en Tareas, Cuotas, Gastos, Ingresos, Actividades y Tombstones de Metas] (Fase 8.72)
+
+#### 1. Gastos e Ingresos como Bloques Horarios Editables 3 Vías (`types/index.ts`, `gastosService.ts`, `ingresosService.ts`, `useGastoForm.ts`, `ModalIngreso.tsx`, `useCalendarEngine.ts`, `CalendarTimeGrid.tsx`)
+- **Persistencia e Hidratación de `hora_inicio`:** Se incorporó `hora_inicio?: string` en `GastoRecord` e `IngresoRecord` (`types/index.ts`), persistido al crear (`crearGasto` / `crearIngreso`) e hidratado en edición (`useGastoForm.ts`, `ModalIngreso.tsx`). Adicionalmente, `actualizarGasto` y `actualizarIngreso` omiten el `UPSERT` hacia Google Calendar cuando la mutación es puramente de conciliación (`estado_pago`/`estado_cobro`, `fecha_ejecucion_real`, `updated_at`, `sync_status`).
+- **Proyección Horaria Estándar (30 min) y Fallback All-Day:** `proyectarFinanzaEnCalendario` en `useCalendarEngine.ts` proyecta Gastos e Ingresos con `hora_inicio` explícita como bloques horarios (`allDay: false`, 30 min), manteniendo `allDay: true` como fallback cuando no poseen hora.
+- **Drag & Drop 3 Vías + Conciliación + Undo:** `CalendarTimeGrid.tsx` habilitó edición y conciliación en grilla (`esEventoEditableEnGrilla` y `esEventoCompletableEnGrilla`, manteniendo resize restringido a Tareas/Actividades). `reprogramarFinanzaLocal` + `reprogramarEvento` + `propagarCambioAGoogleCalendar` propagan cambios de fecha/hora a Dexie (`sync_status: 'pending'`), Supabase (`syncManager.sincronizarTodo()`) y Google Calendar (`PATCH` vía `sincronizarGastoCalendar` / `sincronizarIngresoCalendar`), con soporte completo en `CalendarUndoEntry` (`Ctrl+Z`).
+
+#### 2. Eliminación de Huérfanos en Google Calendar para Tareas y Cuotas (`useCalendarEngine.ts`, `calendarSyncService.ts`, `cuotasService.ts`)
+- **Desagendado Limpio de Tareas (`devolverTareaABacklogLocal`):** Al devolver una tarea al panel *Por Agendar* limpiando `hora_inicio`, se consulta la tarea previa y, si poseía vínculo en Google Calendar, se limpia `id_evento_calendar` y se ejecuta `sincronizarEliminacionCalendar(tareaActual, 'ALL')`.
+- **Ciclo Completo de Cuotas con GCal:** Se añadió `id_evento_calendar?: string` a `CuotaRecord`, soporte `CUOTA` en `leerEventIdDesdeDexie` / `persistirEventIdEnDexie` y el facade `sincronizarCuotaCalendar` en `calendarSyncService.ts`. `actualizarCuota` despacha `PATCH` (`UPSERT`) al modificar fecha, monto o concepto en cuotas vinculadas (omitiendo GCal al solo conciliar `estado_cuota`), y `eliminarCuota` invoca `sincronizarEliminacionCalendar` sin dejar eventos huérfanos.
+
+#### 3. Push Inmediato, Ocultamiento Optimista en 0ms y Tombstones de Metas (`useActividadForm.ts`, `ViewFinanzas.tsx`, `useCalendarEngine.ts`, `metasService.ts`)
+- **Push Inmediato a Supabase:** `useActividadForm.ts` dispara `syncManager.sincronizarTodo()` y snapshot local tras `eliminarActividadConAlcance`; `ViewFinanzas.tsx` dispara `syncManager.sincronizarTodo()` al conciliar gastos, ingresos y cuotas (`handleToggleConciliar` y `handleToggleConciliarCuota`).
+- **Ocultamiento Optimista en 0ms (`UndoDeleteContext`):** `useCalendarEngine.ts` integra `UndoDeleteContext.estaOculto` dentro de `eventosVisibles` para retirar al instante del Calendario Interno cualquier tarjeta pendiente de eliminación durante la ventana Undo de 4s.
+- **Tombstones de Tablas Hijas de Metas (`metasService.ts`):** `guardarMetaPlanLocal` y `eliminarMetaPlanLocal` registran tombstones individuales para cada fila eliminada/reemplazada en `planes_accion_hitos` y `habitos_metas_vinculos` antes de borrarlas en Dexie. **Metas e Hitos permanecen exclusivamente en el Calendario Interno (sin integración con Google Calendar).**
+
+#### 4. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en los 14 archivos intervenidos (`ZERO_ANY_OK`, 0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **38/38 suites aprobadas (398/398 tests al 100% verde)**, sumando tests unitarios en `useCalendarEngine.test.ts` (proyección horaria + reprogramación 3 vías de Gasto/Ingreso y desagendado de Tarea en GCal) y `cuotasService.test.ts` (`DELETE` y `PATCH` condicional de Cuotas en GCal).
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewCalendario-*.js` en **83.92 kB**, `useCalendarEngine-*.js` en **67.24 kB**, `main-*.js` en **450.69 kB** < 500 kB).

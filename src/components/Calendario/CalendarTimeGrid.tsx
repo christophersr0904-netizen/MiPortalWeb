@@ -99,11 +99,23 @@ interface CalendarTimeGridProps {
 }
 
 function esEventoEditableEnGrilla(ev: CalendarEventItem): boolean {
-  return ev.entidad === 'tarea' || ev.entidad === 'actividad' || ev.entidad === 'habito';
+  return (
+    ev.entidad === 'tarea' ||
+    ev.entidad === 'actividad' ||
+    ev.entidad === 'habito' ||
+    ev.rawRef.kind === 'gasto' ||
+    ev.rawRef.kind === 'ingreso'
+  );
 }
 
 function esEventoCompletableEnGrilla(ev: CalendarEventItem): boolean {
-  return ev.entidad === 'tarea' || ev.entidad === 'habito';
+  return (
+    ev.entidad === 'tarea' ||
+    ev.entidad === 'actividad' ||
+    ev.entidad === 'habito' ||
+    ev.rawRef.kind === 'gasto' ||
+    ev.rawRef.kind === 'ingreso'
+  );
 }
 
 export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
@@ -899,8 +911,8 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                         </>
                       )}
 
-                      {/* Manejador Discreto de Resize Inferior (snap 15 min) */}
-                      {editable && (
+                      {/* Manejador Discreto de Resize Inferior (snap 15 min, solo Tareas/Actividades/Hábitos) */}
+                      {editable && ev.rawRef.kind !== 'gasto' && ev.rawRef.kind !== 'ingreso' && (
                         <div
                           onPointerDown={(e) => {
                             e.stopPropagation();

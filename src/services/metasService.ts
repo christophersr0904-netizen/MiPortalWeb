@@ -283,6 +283,24 @@ export async function guardarMetaPlanLocal(
     sync_status: 'pending'
   }));
 
+  // REQ-FIX-SYNC-3WAY-01: Registrar tombstones individuales para hitos y vínculos eliminados al reemplazar
+  const [hitosPrevios, vinculosPrevios] = await Promise.all([
+    db.planes_accion_hitos.where('meta_id').equals(metaId).toArray().catch(() => []),
+    db.habitos_metas_vinculos.where('meta_id').equals(metaId).toArray().catch(() => [])
+  ]);
+  const idsHitosNuevos = new Set(hitosFinales.map((h) => h.id));
+  const idsVinculosNuevos = new Set(vinculosFinales.map((v) => v.id));
+  for (const hPrev of hitosPrevios) {
+    if (!idsHitosNuevos.has(hPrev.id)) {
+      await registrarTombstone('planes_accion_hitos', hPrev.id);
+    }
+  }
+  for (const vPrev of vinculosPrevios) {
+    if (!idsVinculosNuevos.has(vPrev.id)) {
+      await registrarTombstone('habitos_metas_vinculos', vPrev.id);
+    }
+  }
+
   // Transacción atómica en Dexie
   await db.transaction('rw', [db.metas_planes, db.planes_accion_hitos, db.habitos_metas_vinculos], async () => {
     // 1. Guardar la meta
@@ -444,6 +462,17 @@ export async function recalcularProgresoMetaLocal(metaId: string): Promise<numbe
  * Elimina una meta y sus hitos y vínculos asociados
  */
 export async function eliminarMetaPlanLocal(metaId: string): Promise<boolean> {
+  // REQ-FIX-SYNC-3WAY-01: Registrar tombstones individuales de tablas hijas antes de eliminar
+  const [hitosHijos, vinculosHijos] = await Promise.all([
+    db.planes_accion_hitos.where('meta_id').equals(metaId).toArray().catch(() => []),
+    db.habitos_metas_vinculos.where('meta_id').equals(metaId).toArray().catch(() => [])
+  ]);
+  for (const h of hitosHijos) {
+    await registrarTombstone('planes_accion_hitos', h.id);
+  }
+  for (const v of vinculosHijos) {
+    await registrarTombstone('habitos_metas_vinculos', v.id);
+  }
   await registrarTombstone('metas_planes', metaId);
   await db.transaction('rw', [db.metas_planes, db.planes_accion_hitos, db.habitos_metas_vinculos], async () => {
     await db.planes_accion_hitos.where('meta_id').equals(metaId).delete();

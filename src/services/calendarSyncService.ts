@@ -10,7 +10,7 @@
  */
 
 import { db } from '../db/db';
-import type { ActividadPersonal, AlcanceRecurrencia, TareaRecord, GastoRecord, IngresoRecord, DesktopWidgetBridge } from '../types';
+import type { ActividadPersonal, AlcanceRecurrencia, TareaRecord, GastoRecord, IngresoRecord, CuotaRecord, DesktopWidgetBridge } from '../types';
 import { syncManager } from './syncManager';
 import {
   construirEventoGoogleCalendarV3,
@@ -64,7 +64,14 @@ export interface EntidadAgendable {
   [key: string]: unknown;
 }
 
-export type AgendableCalendarInput = EntidadAgendable | ActividadPersonal | TareaRecord | Record<string, unknown>;
+export type AgendableCalendarInput =
+  | EntidadAgendable
+  | ActividadPersonal
+  | TareaRecord
+  | GastoRecord
+  | IngresoRecord
+  | CuotaRecord
+  | Record<string, unknown>;
 
 interface GoogleCodeResponse {
   code?: string;
@@ -204,6 +211,8 @@ async function leerEventIdDesdeDexie(actividad: AgendableCalendarInput): Promise
       rec = (await db.gastos.get(actividadId)) as { id_evento_calendar?: string } | undefined;
     } else if (tipo === 'INGRESO' && db.ingresos && typeof db.ingresos.get === 'function') {
       rec = (await db.ingresos.get(actividadId)) as { id_evento_calendar?: string } | undefined;
+    } else if (tipo === 'CUOTA' && db.cuotas && typeof db.cuotas.get === 'function') {
+      rec = (await db.cuotas.get(actividadId)) as { id_evento_calendar?: string } | undefined;
     } else if (tipo === 'TAREA' && db.tareas && typeof db.tareas.get === 'function') {
       rec = (await db.tareas.get(actividadId)) as { id_evento_calendar?: string } | undefined;
     } else if (tipo === 'ACTIVIDAD' && db.actividades_personales && typeof db.actividades_personales.get === 'function') {
@@ -873,6 +882,7 @@ async function persistirEventIdEnDexie(actividad: AgendableCalendarInput, eventI
       } as unknown as Partial<IngresoRecord>);
     } else if (isCuota && db.cuotas && typeof db.cuotas.update === 'function') {
       await db.cuotas.update(actividadId, {
+        id_evento_calendar: eid,
         updated_at: now,
         sync_status: 'pending'
       });
@@ -1549,6 +1559,54 @@ export async function sincronizarIngresoCalendar(
       hora_inicio: horaIngreso,
       duracion_horas: durIngreso,
       agendado_calendar: agendado
+    },
+    accion
+  );
+}
+
+/**
+ * Facade polimórfico universal para despachar Cuotas Financieras hacia Google Calendar API v3
+ * (REQ-FIX-SYNC-3WAY-01).
+ */
+export async function sincronizarCuotaCalendar(
+  cuota:
+    | CuotaRecord
+    | (Record<string, unknown> & {
+        id?: string;
+        codigo_legado?: string;
+        entidad_financiera?: string;
+        numero_cuota?: number;
+        total_cuotas?: number;
+        monto_cuota?: number;
+        moneda?: string;
+        fecha_vencimiento?: string;
+        id_evento_calendar?: string;
+      }),
+  accion: 'UPSERT' | 'DELETE' = 'UPSERT'
+): Promise<ResultadoCalendarSync> {
+  const cRec = cuota as unknown as Record<string, unknown>;
+  const entidad = String(cRec.entidad_financiera || 'Crédito').trim();
+  const num = Number(cRec.numero_cuota) || 1;
+  const total = Number(cRec.total_cuotas) || 1;
+  const monto = Number(cRec.monto_cuota) || 0;
+  const moneda = String(cRec.moneda || 'PEN');
+  const tituloCuota = `Vencimiento Cuota ${num}/${total} - ${entidad}`;
+  const notasCuota = monto > 0 ? `Monto: ${moneda} ${monto.toFixed(2)}` : undefined;
+
+  return sincronizarActividadCalendar(
+    {
+      ...cRec,
+      tipo_entidad: 'CUOTA',
+      tipo_compromiso: 'PUNTUAL',
+      frecuencia_ciclo: 'NINGUNA',
+      categoria_vida: 'Finanzas',
+      nombre_actividad: tituloCuota,
+      nombre: tituloCuota,
+      fecha_programada: String(cRec.fecha_vencimiento || cRec.fecha_programada || ''),
+      hora_inicio: '09:00',
+      duracion_horas: 0.5,
+      notas_checklist: notasCuota,
+      agendado_calendar: 'Sí'
     },
     accion
   );
