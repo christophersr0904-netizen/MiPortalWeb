@@ -21,6 +21,12 @@ import { CATEGORIAS_VIDA_MAP } from '../../../types';
 import { SelectIconicoCobalt, type OpcionSelectCobalt } from '../../UI/SelectIconicoCobalt';
 import { clasificarDesfase, calcularDesviacionEsfuerzo } from '../../../utils/metricasEjecucionHelpers';
 
+function leerTextoExtra(obj: unknown, key: string): string {
+  if (!obj || typeof obj !== 'object') return '';
+  const val = (obj as Record<string, unknown>)[key];
+  return typeof val === 'string' ? val : '';
+}
+
 export interface GraficoDesfaseEsfuerzoProps {
   actividades: ActividadPersonal[];
   logs: HabitoLogRecord[];
@@ -85,7 +91,7 @@ export const GraficoDesfaseEsfuerzo: React.FC<GraficoDesfaseEsfuerzoProps> = ({
     for (const m of metas) {
       base.push({
         valor: m.id,
-        etiqueta: m.nombre_meta || (m as any).titulo || 'Meta sin nombre'
+        etiqueta: m.nombre_meta || leerTextoExtra(m, 'titulo') || 'Meta sin nombre'
       });
     }
     return base;
@@ -161,17 +167,17 @@ export const GraficoDesfaseEsfuerzo: React.FC<GraficoDesfaseEsfuerzoProps> = ({
   }, [itemsVisuales]);
 
   return (
-    <div className="portal-surface bg-[#0D1526] p-4 lg:p-5 rounded-2xl border border-slate-800/60 shadow-cobalt-1 space-y-4">
+    <div className="portal-surface bg-[#0D1526]/90 p-4 lg:p-5 rounded-xl border border-slate-800/80 space-y-4">
       {/* 1. CABECERA: TÍTULO Y SELECTORES DE FILTRO */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
         <div className="flex items-center gap-2.5">
-          <span className="w-8 h-8 rounded-lg bg-sky-950/60 border border-sky-800/40 flex items-center justify-center text-sky-400 shrink-0">
+          <span className="w-8 h-8 rounded-lg bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
             <CalendarClock className="w-4 h-4" strokeWidth={1.75} />
           </span>
           <div>
-            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2 flex-wrap">
               <span>Trazabilidad de Desfase y Esfuerzo Real</span>
-              <span className="text-[10px] font-mono font-bold text-sky-400 bg-sky-950/50 border border-sky-800/40 px-2 py-0.5 rounded-full">
+              <span className="text-[10px] font-mono tabular-nums font-bold text-violet-300 bg-violet-500/15 border border-violet-500/30 px-2 py-0.5 rounded">
                 Lead / Lag Realtime
               </span>
             </h3>
@@ -202,16 +208,16 @@ export const GraficoDesfaseEsfuerzo: React.FC<GraficoDesfaseEsfuerzoProps> = ({
         </div>
       </div>
 
-      {/* 2. KPIS MICRO-CARDS (3 TARJETAS COBALT CON TABULAR-NUMS) */}
+      {/* 2. KPIS MICRO-CARDS (3 SUB-CAJAS PROFUNDAS CON TABULAR-NUMS) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {/* KPI 1: DESFASE PROMEDIO */}
-        <div className="bg-[#090E1A]/80 p-3 rounded-xl border border-slate-800/60 space-y-1">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+        <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
+          <span className="text-[10px] font-sans font-bold text-slate-400 uppercase tracking-wider block">
             Desfase Promedio
           </span>
           <div className="flex items-baseline gap-2">
             <span
-              className={`text-xl font-black font-mono tabular-nums ${
+              className={`text-xl font-bold ${
                 metricas.desfasePromedio === null
                   ? 'text-slate-500'
                   : metricas.desfasePromedio <= 0
@@ -228,7 +234,7 @@ export const GraficoDesfaseEsfuerzo: React.FC<GraficoDesfaseEsfuerzoProps> = ({
                 : `${metricas.desfasePromedio}d`}
             </span>
             {metricas.desfasePromedio !== null && (
-              <span className="text-[10.5px] font-semibold text-slate-400">
+              <span className="text-[10.5px] font-sans font-semibold text-slate-400">
                 {metricas.desfasePromedio < 0
                   ? 'Adelanto promedio'
                   : metricas.desfasePromedio === 0
@@ -237,19 +243,19 @@ export const GraficoDesfaseEsfuerzo: React.FC<GraficoDesfaseEsfuerzoProps> = ({
               </span>
             )}
           </div>
-          <span className="text-[9.5px] text-slate-500 block">
+          <span className="text-[9.5px] font-sans text-slate-500 block">
             {metricas.total} ejecuciones auditadas
           </span>
         </div>
 
         {/* KPI 2: TASA DE PUNTUALIDAD */}
-        <div className="bg-[#090E1A]/80 p-3 rounded-xl border border-slate-800/60 space-y-1">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+        <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
+          <span className="text-[10px] font-sans font-bold text-slate-400 uppercase tracking-wider block">
             Tasa de Puntualidad
           </span>
           <div className="flex items-baseline gap-2">
             <span
-              className={`text-xl font-black font-mono tabular-nums ${
+              className={`text-xl font-bold ${
                 metricas.tasaPuntualidad === null
                   ? 'text-slate-500'
                   : metricas.tasaPuntualidad >= 80
@@ -262,30 +268,30 @@ export const GraficoDesfaseEsfuerzo: React.FC<GraficoDesfaseEsfuerzoProps> = ({
               {metricas.tasaPuntualidad === null ? '—' : `${metricas.tasaPuntualidad}%`}
             </span>
             {metricas.tasaPuntualidad !== null && (
-              <span className="text-[10.5px] font-semibold text-slate-400">
+              <span className="text-[10.5px] font-sans font-semibold text-slate-400">
                 a tiempo o antes
               </span>
             )}
           </div>
-          <span className="text-[9.5px] text-slate-500 block">
+          <span className="text-[9.5px] font-sans text-slate-500 block">
             Sin arrastre de mora
           </span>
         </div>
 
         {/* KPI 3: ESFUERZO REAL VS ESTIMADO */}
-        <div className="bg-[#090E1A]/80 p-3 rounded-xl border border-slate-800/60 space-y-1">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+        <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
+          <span className="text-[10px] font-sans font-bold text-slate-400 uppercase tracking-wider block">
             Esfuerzo Real / Plan
           </span>
           <div className="flex items-baseline gap-2">
-            <span className="text-xl font-black font-mono tabular-nums text-slate-100">
+            <span className="text-xl font-bold text-slate-100">
               {metricas.desviacionEsfuerzo.real.toFixed(1)}h
             </span>
-            <span className="text-xs font-mono tabular-nums text-slate-400">
+            <span className="text-xs text-slate-400">
               / {metricas.desviacionEsfuerzo.estimado.toFixed(1)}h
             </span>
           </div>
-          <div className="flex items-center gap-1.5 text-[9.5px] font-mono tabular-nums">
+          <div className="flex items-center gap-1.5 text-[9.5px]">
             {metricas.desviacionEsfuerzo.deltaHoras !== 0 ? (
               <span
                 className={
@@ -299,7 +305,7 @@ export const GraficoDesfaseEsfuerzo: React.FC<GraficoDesfaseEsfuerzoProps> = ({
                 {metricas.desviacionEsfuerzo.deltaHoras > 0 ? 'sobrecosto' : 'ahorro'}
               </span>
             ) : (
-              <span className="text-sky-400">Sin variación de esfuerzo</span>
+              <span className="text-sky-400 font-sans">Sin variación de esfuerzo</span>
             )}
           </div>
         </div>
@@ -334,7 +340,7 @@ export const GraficoDesfaseEsfuerzo: React.FC<GraficoDesfaseEsfuerzoProps> = ({
           <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1 scrollbar-thin scrollbar-thumb-slate-800">
             {itemsVisuales.map((log) => {
               const act = mapActividades.get(log.habito_id);
-              const nombre = act?.nombre_actividad || (act as any)?.nombre || 'Actividad';
+              const nombre = act?.nombre_actividad || leerTextoExtra(act, 'nombre') || 'Actividad';
               const dias = log.dias_desfase ?? 0;
               const clasif = clasificarDesfase(dias);
               const durReal = log.duracion_real_horas ?? 0;

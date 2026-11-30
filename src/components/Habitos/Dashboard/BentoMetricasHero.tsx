@@ -35,28 +35,28 @@ export const BentoMetricasHero: React.FC<BentoMetricasHeroProps> = ({ kpis, acti
   const strokeDashoffset = circumference - (tasaRecuperacion / 100) * circumference;
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-5 shrink-0">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 shrink-0">
       {/* CARD 1: CONSISTENCIA GLOBAL HOY */}
-      <div className="portal-surface bg-[#0D1526] p-4 rounded-2xl border border-slate-800/40 shadow-cobalt-1 flex flex-col justify-between relative overflow-hidden group hover:border-emerald-500/40 transition-colors duration-150">
+      <div className="portal-surface bg-[#0D1526]/90 p-4 rounded-xl border border-slate-800/80 flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-150">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
             Consistencia Hoy
           </span>
-          <span className="w-7 h-7 rounded-lg bg-emerald-950/60 flex items-center justify-center text-emerald-400">
+          <span className="w-7 h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
             <CheckCircle2 className="w-4 h-4" strokeWidth={1.75} />
           </span>
         </div>
         <div className="my-2 flex items-baseline justify-between">
-          <span className="text-2xl font-black text-white tracking-tight font-mono tabular-nums">
+          <span className="text-2xl font-bold text-slate-100 tracking-tight font-mono tabular-nums">
             {kpis.completadosHoy} / {kpis.total}
           </span>
           <span className="text-sm font-bold font-mono tabular-nums text-emerald-400">
             {pctCumplimiento}%
           </span>
         </div>
-        <div className="w-full bg-slate-800/80 h-1.5 rounded-full overflow-hidden">
+        <div className="w-full bg-slate-800/70 h-1.5 rounded-full overflow-hidden">
           <div
-            className="bg-gradient-to-r from-emerald-500 to-teal-400 h-full rounded-full transition-[width] duration-500 ease-out"
+            className="bg-emerald-400 h-full rounded-full transition-[width] duration-500 ease-out"
             style={{ width: `${pctCumplimiento}%` }}
           />
         </div>
@@ -66,21 +66,21 @@ export const BentoMetricasHero: React.FC<BentoMetricasHeroProps> = ({ kpis, acti
       </div>
 
       {/* CARD 2: MAYOR RACHA ACTIVA */}
-      <div className="portal-surface bg-[#0D1526] p-4 rounded-2xl border border-slate-800/40 shadow-cobalt-1 flex flex-col justify-between relative overflow-hidden group hover:border-amber-500/40 transition-colors duration-150">
+      <div className="portal-surface bg-[#0D1526]/90 p-4 rounded-xl border border-slate-800/80 flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-150">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
             Mayor Racha Activa
           </span>
-          <span className="w-7 h-7 rounded-lg bg-amber-950/60 flex items-center justify-center text-amber-400">
+          <span className="w-7 h-7 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
             <Flame className="w-4 h-4" strokeWidth={1.75} />
           </span>
         </div>
         <div className="my-2">
-          <span className="text-2xl font-black text-white tracking-tight font-mono tabular-nums">
+          <span className="text-2xl font-bold text-slate-100 tracking-tight font-mono tabular-nums">
             {kpis.maxRacha} días
           </span>
         </div>
-        <div className="flex items-center gap-1.5 text-[10.5px] text-amber-400/90 font-medium truncate">
+        <div className="flex items-center gap-1.5 text-[10.5px] text-amber-300 font-medium truncate">
           <TrendingUp className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
           <span className="truncate">
             {kpis.maxRacha >= 14 ? 'Identidad consolidada (+2 sem)' : kpis.maxRacha >= 7 ? 'Semana sólida de consistencia' : 'Construyendo inercia inicial'}
@@ -89,18 +89,18 @@ export const BentoMetricasHero: React.FC<BentoMetricasHeroProps> = ({ kpis, acti
       </div>
 
       {/* CARD 3: TASA DE RECUPERACIÓN (ATOMIC HABITS) CON MEDIDOR RADIAL SVG */}
-      <div className="portal-surface bg-[#0D1526] p-4 rounded-2xl border border-slate-800/40 shadow-cobalt-1 flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-150">
+      <div className="portal-surface bg-[#0D1526]/90 p-4 rounded-xl border border-slate-800/80 flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-150">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
             Tasa de Recuperación
           </span>
-          <span className="w-7 h-7 rounded-lg bg-sky-950/60 flex items-center justify-center text-sky-400">
+          <span className="w-7 h-7 rounded-lg bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400">
             <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
           </span>
         </div>
         <div className="my-1.5 flex items-center justify-between">
           <div>
-            <span className="text-2xl font-black text-white tracking-tight font-mono tabular-nums">
+            <span className="text-2xl font-bold text-slate-100 tracking-tight font-mono tabular-nums">
               {tasaRecuperacion}%
             </span>
             <p className="text-[10px] text-slate-400 mt-0.5 font-medium">
@@ -131,7 +131,7 @@ export const BentoMetricasHero: React.FC<BentoMetricasHeroProps> = ({ kpis, acti
                 fill="none"
               />
             </svg>
-            <span className="absolute text-[9.5px] font-bold font-mono text-sky-300">
+            <span className="absolute text-[9.5px] font-bold font-mono tabular-nums text-sky-300">
               {tasaRecuperacion}%
             </span>
           </div>
@@ -142,17 +142,17 @@ export const BentoMetricasHero: React.FC<BentoMetricasHeroProps> = ({ kpis, acti
       </div>
 
       {/* CARD 4: HORAS INVERTIDAS EN BIENESTAR */}
-      <div className="portal-surface bg-[#0D1526] p-4 rounded-2xl border border-slate-800/40 shadow-cobalt-1 flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-150">
+      <div className="portal-surface bg-[#0D1526]/90 p-4 rounded-xl border border-slate-800/80 flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-150">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
             Inversión en Bienestar
           </span>
-          <span className="w-7 h-7 rounded-lg bg-sky-950/60 flex items-center justify-center text-sky-400">
+          <span className="w-7 h-7 rounded-lg bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400">
             <Clock className="w-4 h-4" strokeWidth={1.75} />
           </span>
         </div>
         <div className="my-2">
-          <span className="text-2xl font-black text-white tracking-tight font-mono tabular-nums">
+          <span className="text-2xl font-bold text-slate-100 tracking-tight font-mono tabular-nums">
             {kpis.horasInvertidas.toFixed(1)} hrs
           </span>
         </div>

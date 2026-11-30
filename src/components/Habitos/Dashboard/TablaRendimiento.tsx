@@ -18,16 +18,22 @@ interface TablaRendimientoProps {
 
 type OrdenColumna = 'RACHA' | 'NOMBRE' | 'CATEGORIA' | 'FECHA';
 
-export const resolverTituloHabito = (a: any): string =>
-  a?.nombre_actividad ||
-  a?.nombre ||
-  a?.Nombre_Actividad ||
-  a?.Nombre ||
-  a?.titulo ||
-  a?.Titulo ||
-  a?.actividad ||
-  a?.descripcion ||
-  a?.nombre_tarea_actividad ||
+function leerTextoExtra(obj: unknown, key: string): string {
+  if (!obj || typeof obj !== 'object') return '';
+  const val = (obj as Record<string, unknown>)[key];
+  return typeof val === 'string' ? val : '';
+}
+
+export const resolverTituloHabito = (a: unknown): string =>
+  leerTextoExtra(a, 'nombre_actividad') ||
+  leerTextoExtra(a, 'nombre') ||
+  leerTextoExtra(a, 'Nombre_Actividad') ||
+  leerTextoExtra(a, 'Nombre') ||
+  leerTextoExtra(a, 'titulo') ||
+  leerTextoExtra(a, 'Titulo') ||
+  leerTextoExtra(a, 'actividad') ||
+  leerTextoExtra(a, 'descripcion') ||
+  leerTextoExtra(a, 'nombre_tarea_actividad') ||
   'Hábito sin título';
 
 const TablaRendimientoComponent: React.FC<TablaRendimientoProps> = ({ actividades }) => {
@@ -45,8 +51,8 @@ const TablaRendimientoComponent: React.FC<TablaRendimientoProps> = ({ actividade
           const q = busqueda.trim().toLowerCase();
           const titulo = resolverTituloHabito(a).toLowerCase();
           const meta = String(a.meta_macro_nombre || '').toLowerCase();
-          const codigo = String(a.codigo_legado || (a as any).codigo || '').toLowerCase();
-          const desc = String((a as any).descripcion || '').toLowerCase();
+          const codigo = String(a.codigo_legado || leerTextoExtra(a, 'codigo')).toLowerCase();
+          const desc = leerTextoExtra(a, 'descripcion').toLowerCase();
           if (!titulo.includes(q) && !meta.includes(q) && !codigo.includes(q) && !desc.includes(q)) {
             return false;
           }
@@ -73,11 +79,11 @@ const TablaRendimientoComponent: React.FC<TablaRendimientoProps> = ({ actividade
   }, [actividades, filtroCategoria, busqueda, orden]);
 
   return (
-    <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl border border-slate-800/40 shadow-cobalt-1 flex flex-col justify-between">
+    <div className="portal-surface bg-[#0D1526]/90 p-4 sm:p-5 rounded-xl border border-slate-800/80 flex flex-col justify-between">
       {/* CABECERA WIDGET Y CONTROLES */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800/60 mb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800/80 mb-4">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-sky-950/60 flex items-center justify-center text-sky-400">
+          <div className="w-8 h-8 rounded-lg bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
             <ListFilter className="w-4 h-4" strokeWidth={1.75} />
           </div>
           <div>
@@ -99,7 +105,7 @@ const TablaRendimientoComponent: React.FC<TablaRendimientoProps> = ({ actividade
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
               placeholder="Buscar hábito..."
-              className="w-32 sm:w-40 h-8 pl-8 pr-2.5 rounded-xl border border-slate-800/80 bg-slate-900/60 text-slate-100 placeholder-slate-400 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500 transition"
+              className="w-32 sm:w-40 h-8 pl-8 pr-2.5 rounded-lg border border-slate-800/80 bg-[#040711]/70 text-slate-100 placeholder-slate-400 text-xs focus:outline-none focus:border-sky-500/50 transition"
             />
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
           </div>
@@ -108,7 +114,7 @@ const TablaRendimientoComponent: React.FC<TablaRendimientoProps> = ({ actividade
           <select
             value={filtroCategoria}
             onChange={(e) => setFiltroCategoria(e.target.value as CategoriaVida | 'TODOS')}
-            className="h-8 px-2 rounded-xl border border-slate-800/80 bg-slate-900/60 text-slate-300 text-xs font-medium focus:outline-none focus:ring-1 focus:ring-emerald-500 transition cursor-pointer"
+            className="h-8 px-2 rounded-lg border border-slate-800/80 bg-[#040711]/70 text-slate-300 text-xs font-medium focus:outline-none focus:border-sky-500/50 transition cursor-pointer"
           >
             <option value="TODOS">Todas las Dimensiones</option>
             {Object.entries(CATEGORIAS_VIDA_MAP).map(([key, cfg]) => (
@@ -119,14 +125,14 @@ const TablaRendimientoComponent: React.FC<TablaRendimientoProps> = ({ actividade
           </select>
 
           {/* Selector de Orden */}
-          <div className="flex items-center gap-1 bg-slate-900/80 p-1 rounded-xl border border-slate-800/60">
+          <div className="flex items-center gap-1 bg-[#040711]/70 p-0.5 rounded-lg border border-slate-800/80">
             <button
               type="button"
               onClick={() => setOrden('RACHA')}
-              className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
+              className={`h-7 px-2 rounded-md text-[10.5px] font-semibold transition cursor-pointer ${
                 orden === 'RACHA'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                  : 'text-slate-400 hover:text-white border border-transparent'
               }`}
             >
               Racha
@@ -134,10 +140,10 @@ const TablaRendimientoComponent: React.FC<TablaRendimientoProps> = ({ actividade
             <button
               type="button"
               onClick={() => setOrden('NOMBRE')}
-              className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
+              className={`h-7 px-2 rounded-md text-[10.5px] font-semibold transition cursor-pointer ${
                 orden === 'NOMBRE'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                  : 'text-slate-400 hover:text-white border border-transparent'
               }`}
             >
               Nombre
@@ -147,7 +153,7 @@ const TablaRendimientoComponent: React.FC<TablaRendimientoProps> = ({ actividade
       </div>
 
       {/* TABLA DE RENDIMIENTO */}
-      <div className="w-full overflow-x-auto">
+      <div className="w-full overflow-x-auto rounded-xl bg-[#040711]/60 border border-slate-800/80">
         <table className="w-full text-left border-collapse min-w-[620px]">
           <thead>
             <tr className="border-b border-slate-800/80 text-[10.5px] uppercase font-bold text-slate-400">

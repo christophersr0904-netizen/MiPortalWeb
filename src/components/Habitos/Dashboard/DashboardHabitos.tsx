@@ -48,7 +48,7 @@ export const DashboardHabitos: React.FC<DashboardHabitosProps> = ({ onCrearActiv
   return (
     <div
       id="dashboard-habitos-container"
-      className="flex-1 flex flex-col min-h-0 overflow-y-auto p-4 lg:p-6 bg-[#040711] transition-colors duration-200 space-y-4 lg:space-y-5 scrollbar-thin scrollbar-thumb-slate-800"
+      className="flex-1 flex flex-col min-h-0 overflow-y-auto overscroll-contain p-4 lg:p-6 pb-24 md:pb-8 bg-[#040711] transition-colors duration-200 space-y-4 lg:space-y-5 scrollbar-thin scrollbar-thumb-slate-800"
     >
       {/* 1. HERO BENTO CARDS (4 KPIS DE ALTO RENDIMIENTO) */}
       <BentoMetricasHero kpis={kpis} actividades={actividades} />

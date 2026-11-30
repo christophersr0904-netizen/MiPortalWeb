@@ -16,7 +16,8 @@ import {
   CheckSquare,
   Square,
   ShieldCheck,
-  Compass
+  Compass,
+  RotateCcw
 } from 'lucide-react';
 import {
   deduplicarPorCodigoCanonico,
@@ -203,7 +204,7 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
   return (
     <div
       id="view-metas-planes-container"
-      className="flex-1 flex flex-col min-h-0 overflow-y-auto p-4 lg:p-6 bg-[#040711] transition-colors duration-200 space-y-4 lg:space-y-5 scrollbar-thin scrollbar-thumb-slate-800"
+      className="flex-1 flex flex-col min-h-0 overflow-y-auto overscroll-contain p-4 lg:p-6 pb-24 md:pb-8 bg-[#040711] transition-colors duration-200 space-y-4 lg:space-y-5 scrollbar-thin scrollbar-thumb-slate-800"
     >
       {/* 1. HERO BENTO CARDS DE MÉTRICAS GLOBALES */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-4">
@@ -345,25 +346,40 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
 
       {/* 3. GRID DE TARJETAS DE METAS ESTRATÉGICAS */}
       {metasFiltradas.length === 0 ? (
-        <div className="portal-surface p-10 rounded-xl bg-[#0D1526]/90 border border-slate-800/80 text-center flex flex-col items-center justify-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-sky-950/60 border border-sky-800/40 flex items-center justify-center text-sky-400">
-            <Target className="w-6 h-6" strokeWidth={1.75} />
-          </div>
-          <h4 className="text-sm font-bold text-slate-200">No hay metas ni planes configurados</h4>
-          <p className="text-xs text-slate-400 max-w-md">
-            Crea una meta bimodal para articular objetivos cuantitativos con hitos secuenciales y hábitos motores de vida.
+        <div className="portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-10 px-6 text-center max-w-md mx-auto w-full my-4">
+          <Target className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
+          <h4 className="text-sm font-semibold text-slate-200 mb-1">
+            {filtroCategoria !== 'TODAS'
+              ? 'Sin metas en esta categoría'
+              : 'No hay metas ni planes configurados'}
+          </h4>
+          <p className="text-xs text-slate-400 leading-relaxed mb-4">
+            {filtroCategoria !== 'TODAS'
+              ? 'No se encontraron metas bajo el pilar seleccionado. Limpia el filtro para ver todas tus metas.'
+              : 'Crea una meta bimodal para articular objetivos cuantitativos con hitos secuenciales y hábitos motores de vida.'}
           </p>
-          <button
-            type="button"
-            onClick={() => {
-              setMetaParaEditar(null);
-              setModalFlowAbierto(true);
-            }}
-            className="h-10 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" strokeWidth={1.75} />
-            <span>Crear Primera Meta</span>
-          </button>
+          {filtroCategoria !== 'TODAS' ? (
+            <button
+              type="button"
+              onClick={() => setFiltroCategoria('TODAS')}
+              className="h-8 px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>Limpiar filtros</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setMetaParaEditar(null);
+                setModalFlowAbierto(true);
+              }}
+              className="h-8 px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>Nueva Meta</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -381,38 +397,55 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
             }
             const proyeccion = calcularProyeccionMeta(meta, logsMeta, meta.hitos);
 
+            const barraLateralMeta =
+              proyeccion.estadoSalud === 'CRITICO'
+                ? 'bg-rose-500'
+                : proyeccion.estadoSalud === 'RIESGO'
+                  ? 'bg-amber-500'
+                  : proyeccion.estadoSalud === 'ADELANTADO' || meta.estado === '03_Logrado'
+                    ? 'bg-emerald-400'
+                    : cfg?.colorBarra || 'bg-sky-500';
+
             return (
               <div
                 key={meta.id}
-                className="portal-surface rounded-xl bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 p-4 lg:p-5 flex flex-col justify-between transition-colors group"
+                className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-4.5 relative group transition-colors duration-200 flex flex-col justify-between"
               >
+                {/* Barra lateral absoluta según estado/categoría (ADN TarjetaProyecto) */}
+                <div
+                  className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-xl ${barraLateralMeta} pointer-events-none`}
+                />
+
                 <div>
                   {/* Encabezado de la Tarjeta */}
-                  <div className="flex items-start justify-between gap-3 mb-2">
-                    <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex items-start justify-between gap-2.5 mb-2">
+                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                      {/* Código en pill violeta canónica */}
+                      {meta.codigo_legado && (
+                        <span className="text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30 shrink-0">
+                          {meta.codigo_legado}
+                        </span>
+                      )}
                       {cfg && (
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${cfg.badgeClase}`}>
                           {cfg.nombre}
                         </span>
                       )}
-                      <span className="text-[10px] font-mono text-slate-500 font-semibold">
-                        {meta.codigo_legado}
-                      </span>
-                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-800/80 text-slate-400 border border-slate-700/60">
+                      <span className="text-[10px] font-mono tabular-nums font-semibold px-2 py-0.5 rounded-md bg-[#040711]/70 text-slate-300 border border-slate-800/80">
                         {meta.estado.replace(/^\d+_/, '').replace(/_/g, ' ')}
                       </span>
                       {/* Badge de Proyección y Velocidad Real */}
                       <span
-                        className={`text-[10px] font-semibold font-mono tabular-nums px-2 py-0.5 rounded-full border flex items-center gap-1 ${
+                        className={`text-[10px] font-semibold font-mono tabular-nums px-2 py-0.5 rounded-md border flex items-center gap-1 ${
                           proyeccion.estadoSalud === 'ADELANTADO'
-                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                            ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
                             : proyeccion.estadoSalud === 'A_TIEMPO'
-                            ? 'bg-teal-500/10 text-teal-400 border-teal-500/20'
+                            ? 'bg-sky-500/10 text-sky-300 border-sky-500/30'
                             : proyeccion.estadoSalud === 'RIESGO'
-                            ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+                            ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
                             : proyeccion.estadoSalud === 'CRITICO'
-                            ? 'bg-rose-500/10 text-rose-400 border-rose-500/20'
-                            : 'bg-slate-800/40 text-slate-400 border-slate-700/40'
+                            ? 'bg-rose-500/10 text-rose-300 border-rose-500/30'
+                            : 'bg-[#040711]/70 text-slate-400 border-slate-800/80'
                         }`}
                         title={`Ritmo: ${proyeccion.velocidadDiaria.toFixed(1)} ${meta.unidad_medida || 'unid'}/día · Proyectado: ${proyeccion.fechaProyectada || 'Indeterminado'}`}
                       >
@@ -420,31 +453,37 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 shrink-0">
+                      {/* Acciones Secundarias: hover puro desktop, accesibles en móvil */}
+                      <div className="flex items-center gap-0.5 opacity-80 md:opacity-0 md:pointer-events-none md:group-hover:opacity-100 md:group-hover:pointer-events-auto md:focus-within:opacity-100 md:focus-within:pointer-events-auto transition-opacity duration-150">
+                        <button
+                          type="button"
+                          onClick={() => handleEditarMeta(meta)}
+                          className="text-slate-400 hover:text-sky-300 p-1.5 rounded-lg hover:bg-slate-800/70 transition cursor-pointer"
+                          title="Editar Meta & Plan"
+                          aria-label="Editar Meta"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleEliminarMeta(meta)}
+                          className="text-slate-400 hover:text-rose-400 p-1.5 rounded-lg hover:bg-rose-500/10 transition cursor-pointer"
+                          title="Eliminar Meta"
+                          aria-label="Eliminar Meta"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </button>
+                      </div>
+
                       <button
                         type="button"
                         onClick={() => setMetaSeleccionada360Id(meta.id)}
-                        className="px-2 py-1 rounded-lg bg-sky-950/50 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-800/60 text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                        className="h-7 px-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[10.5px] font-mono tabular-nums font-bold flex items-center gap-1 transition cursor-pointer"
                         title="Abrir Vista Detallada 360° de la Meta y Plan"
                       >
                         <Compass className="w-3 h-3" strokeWidth={1.75} />
                         <span>360°</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleEditarMeta(meta)}
-                        className="text-slate-500 hover:text-teal-400 p-1.5 rounded-lg hover:bg-slate-800/60 transition cursor-pointer"
-                        title="Editar Meta & Plan"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleEliminarMeta(meta)}
-                        className="text-slate-500 hover:text-rose-400 p-1.5 rounded-lg hover:bg-slate-800/60 transition cursor-pointer"
-                        title="Eliminar Meta"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </button>
                     </div>
                   </div>
@@ -452,43 +491,43 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
                   {/* Título y Descripción */}
                   <h4
                     onClick={() => setMetaSeleccionada360Id(meta.id)}
-                    className="text-sm font-bold text-white group-hover:text-teal-400 transition-colors mb-1 cursor-pointer"
+                    className="text-sm font-bold text-slate-100 group-hover:text-sky-300 transition-colors mb-1 cursor-pointer break-words"
                     title="Clic para abrir la Vista Detallada 360°"
                   >
                     {meta.nombre_meta}
                   </h4>
                   {meta.descripcion && (
-                    <p className="text-xs text-slate-400 line-clamp-2 mb-3">
+                    <p className="text-xs text-slate-400 line-clamp-2 mb-3 leading-relaxed">
                       {meta.descripcion}
                     </p>
                   )}
 
-                  {/* Barra de Progreso Bimodal */}
-                  <div className="p-3 rounded-xl bg-[#040711]/60 border border-slate-800/40 mb-3.5">
+                  {/* Barra de Progreso Bimodal (Sub-caja profunda ADN TarjetaProyecto) */}
+                  <div className="p-3 rounded-xl bg-[#040711]/60 border border-slate-800/80 mb-3.5">
                     <div className="flex items-baseline justify-between mb-1.5">
                       <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                        <Flame className="w-3.5 h-3.5 text-teal-400" strokeWidth={1.75} />
+                        <Flame className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
                         <span>Progreso Bimodal</span>
                       </span>
-                      <span className="text-sm font-black font-mono tabular-nums text-teal-400">
+                      <span className="text-sm font-bold font-mono tabular-nums text-emerald-400">
                         {meta.progresoGlobalPct}%
                       </span>
                     </div>
 
-                    <div className="w-full bg-slate-800/60 h-2 rounded-full overflow-hidden mb-2">
+                    <div className="w-full bg-slate-800/70 h-2 rounded-full overflow-hidden mb-2">
                       <div
-                        className="bg-sky-500 h-full rounded-full transition-[width] duration-500 ease-out"
+                        className={`h-full rounded-full transition-[width] duration-500 ease-out ${meta.progresoGlobalPct >= 80 ? 'bg-emerald-400' : 'bg-sky-500'}`}
                         style={{ width: `${meta.progresoGlobalPct}%` }}
                       />
                     </div>
 
-                    <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono tabular-nums">
+                    <div className="flex items-center justify-between text-[10.5px] text-slate-400 font-mono tabular-nums">
                       <span>Hitos: <strong className="text-slate-200 font-bold">{meta.avanceHitosPct}%</strong> ({meta.peso_hitos_pct}%)</span>
                       <span>Hábitos: <strong className="text-slate-200 font-bold">{meta.avanceHabitosPct}%</strong> ({meta.peso_habitos_pct}%)</span>
                     </div>
 
                     {/* Línea informativa de ritmo y fecha proyectada */}
-                    <div className="mt-2 pt-2 border-t border-slate-800/40 flex items-center justify-between text-[10px] text-slate-400 font-mono tabular-nums">
+                    <div className="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400 font-mono tabular-nums">
                       <span>
                         Ritmo: <strong className="text-slate-200 font-bold">{proyeccion.velocidadDiaria.toFixed(1)} {meta.unidad_medida || 'unid'}/día</strong>
                       </span>
@@ -500,23 +539,23 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
 
                   {/* Acumulado Cuantitativo (si aplica) */}
                   {meta.meta_objetivo_total > 0 && (
-                    <div className="flex items-center justify-between text-xs mb-3 px-1">
-                      <span className="text-slate-400 font-medium">Volumen acumulado:</span>
-                      <span className="font-mono tabular-nums text-slate-200 font-bold">
+                    <div className="flex items-center justify-between text-xs mb-3 px-2.5 py-1.5 rounded-lg bg-[#040711]/70 border border-slate-800/80 font-mono tabular-nums">
+                      <span className="text-slate-400 font-sans font-medium">Volumen acumulado:</span>
+                      <span className="text-slate-200 font-bold">
                         {meta.valor_acumulado_actual.toLocaleString('es-PE')} / {meta.meta_objetivo_total.toLocaleString('es-PE')} {meta.unidad_medida}
                       </span>
                     </div>
                   )}
 
                   {/* Desglose de Hitos del Plan (Acordeón interactivo) */}
-                  <div className="border-t border-slate-800/70 pt-2.5">
+                  <div className="border-t border-slate-800/80 pt-2.5">
                     <div
                       onClick={() => toggleExpandirHitos(meta.id)}
                       className="flex items-center justify-between py-1 cursor-pointer select-none text-xs text-slate-300 hover:text-white"
                     >
                       <span className="font-bold flex items-center gap-1.5">
                         <Layers className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
-                        <span>Hitos del Plan ({hitosHechos}/{totalHitos})</span>
+                        <span>Hitos del Plan <span className="font-mono tabular-nums text-slate-400">({hitosHechos}/{totalHitos})</span></span>
                       </span>
                       {expandido ? (
                         <ChevronUp className="w-4 h-4 text-slate-400" strokeWidth={1.75} />
@@ -534,7 +573,7 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
                           meta.hitos.map((h) => (
                             <div
                               key={h.id}
-                              className="p-2 rounded-lg bg-slate-900/80 border border-slate-800/80 flex items-center justify-between gap-2 hover:border-slate-700 transition"
+                              className="p-2 rounded-lg bg-[#040711]/70 border border-slate-800/80 flex items-center justify-between gap-2 hover:border-slate-700 transition"
                             >
                               <div className="flex items-center gap-2 min-w-0">
                                 <button
@@ -543,7 +582,7 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
                                   className={`w-4 h-4 rounded-sm flex items-center justify-center transition cursor-pointer shrink-0 ${
                                     h.completado
                                       ? 'bg-emerald-500 text-white'
-                                      : 'border border-slate-600 text-slate-500 hover:border-teal-400'
+                                      : 'border border-slate-600 text-slate-500 hover:border-sky-400'
                                   }`}
                                 >
                                   {h.completado ? (
@@ -561,7 +600,7 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
                                 </span>
                               </div>
 
-                              <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono shrink-0">
+                              <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono tabular-nums shrink-0">
                                 {h.fecha_objetivo && (
                                   <span className="flex items-center gap-0.5">
                                     <Calendar className="w-2.5 h-2.5" strokeWidth={1.75} />
@@ -578,8 +617,8 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
 
                   {/* Píldoras de Hábitos Motores Vinculados */}
                   {meta.vinculos.length > 0 && (
-                    <div className="border-t border-slate-800/70 pt-2.5 mt-2">
-                      <span className="text-[11px] font-bold text-slate-400 block mb-1.5 flex items-center gap-1">
+                    <div className="border-t border-slate-800/80 pt-2.5 mt-2">
+                      <span className="text-[11px] font-bold text-slate-400 mb-1.5 flex items-center gap-1">
                         <Activity className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
                         <span>Hábitos Motores Vinculados:</span>
                       </span>
@@ -587,11 +626,11 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
                         {meta.vinculos.map((v, i) => (
                           <span
                             key={i}
-                            className="inline-flex items-center gap-1 text-[10.5px] px-2 py-0.5 rounded-lg bg-emerald-950/30 border border-emerald-800/40 text-emerald-300 font-medium"
+                            className="inline-flex items-center gap-1 text-[10.5px] px-2 py-0.5 rounded-md bg-[#040711]/70 border border-slate-800/80 text-emerald-300 font-mono tabular-nums font-medium"
                           >
-                            <ShieldCheck className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
-                            <span>{v.habito?.nombre_actividad || 'Hábito'}</span>
-                            <span className="font-mono text-[9px] text-emerald-400/70">
+                            <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" strokeWidth={1.75} />
+                            <span className="font-sans">{v.habito?.nombre_actividad || 'Hábito'}</span>
+                            <span className="text-[9.5px] text-emerald-400/80">
                               ({v.factor_conversion}x)
                             </span>
                           </span>
@@ -601,18 +640,22 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
                   )}
                 </div>
 
-                {/* Footer de Tarjeta con Fechas y Acceso Directo a Vista 360° */}
-                <div className="pt-3 border-t border-slate-800/60 mt-3 flex items-center justify-between gap-2 text-[10.5px] text-slate-500 font-mono">
-                  <div className="flex items-center gap-3">
-                    <span>Inicio: {meta.fecha_inicio || 'Hoy'}</span>
-                    <span>Límite: {meta.fecha_fin || 'Sin límite'}</span>
+                {/* Footer de Tarjeta con Fechas en Sub-Chips y Acceso Directo a Vista 360° */}
+                <div className="pt-3 border-t border-slate-800/80 mt-3 flex items-center justify-between flex-wrap gap-2 text-[10.5px] font-mono tabular-nums">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="px-2 py-0.5 rounded-md bg-[#040711]/70 border border-slate-800/80 text-slate-400">
+                      Inicio: {meta.fecha_inicio || 'Hoy'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-[#040711]/70 border border-slate-800/80 text-slate-300">
+                      Límite: {meta.fecha_fin || 'Sin límite'}
+                    </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setMetaSeleccionada360Id(meta.id)}
-                    className="px-2.5 py-1 rounded-lg bg-sky-950/60 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-800/60 font-sans font-bold text-[10.5px] flex items-center gap-1 transition cursor-pointer"
+                    className="h-8 px-3 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 font-sans font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
                   >
-                    <Compass className="w-3 h-3" strokeWidth={1.75} />
+                    <Compass className="w-3.5 h-3.5" strokeWidth={1.75} />
                     <span>Vista Detallada 360°</span>
                   </button>
                 </div>

@@ -96,18 +96,17 @@ const HeatmapConsistenciaComponent: React.FC<HeatmapConsistenciaProps> = ({ acti
     };
   }, [actividades]);
 
-  // Obtener clase de intensidad para cada celda
+  // Obtener clase de intensidad con contraste nítido y anillo Cobalt para HOY (REQ-UX-HABITOS-03)
   const getIntensidadClase = (count: number, enFuturo: boolean, esHoy: boolean) => {
-    if (enFuturo) return 'bg-slate-900/30 border border-slate-800/20 opacity-30';
+    const hoyRing = esHoy ? ' ring-1 ring-sky-400/70 ring-offset-1 ring-offset-[#040711]' : '';
+    if (enFuturo) return 'bg-slate-900/35 border border-slate-800/30 opacity-35';
     if (count === 0) {
-      return esHoy
-        ? 'bg-slate-800/80 border border-emerald-500/50'
-        : 'bg-slate-900/80 border border-slate-800/60 hover:border-slate-500';
+      return `bg-slate-900/80 border border-slate-800/70 hover:border-slate-500${hoyRing}`;
     }
-    if (count === 1) return 'bg-emerald-950/80 border border-emerald-800/60 hover:border-emerald-500';
-    if (count === 2) return 'bg-emerald-800 border border-emerald-600/80 hover:border-emerald-400';
-    if (count === 3) return 'bg-emerald-600 border border-emerald-400/80 hover:border-emerald-300';
-    return 'bg-teal-400 border border-teal-300 text-slate-950 shadow-xs shadow-teal-500/30';
+    if (count === 1) return `bg-emerald-950/90 border border-emerald-700/70 hover:border-emerald-500${hoyRing}`;
+    if (count === 2) return `bg-emerald-800/90 border border-emerald-500/70 hover:border-emerald-400${hoyRing}`;
+    if (count === 3) return `bg-emerald-500/85 border border-emerald-400/80 hover:border-emerald-300${hoyRing}`;
+    return `bg-sky-400 border border-sky-300 text-slate-950 shadow-xs shadow-sky-500/30${hoyRing}`;
   };
 
   const formatearFechaTooltip = (fechaIso: string) => {
@@ -127,17 +126,17 @@ const HeatmapConsistenciaComponent: React.FC<HeatmapConsistenciaProps> = ({ acti
   }, [conteoFechas]);
 
   return (
-    <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl border border-slate-800/40 shadow-xs flex flex-col justify-between relative overflow-hidden">
+    <div className="portal-surface bg-[#0D1526]/90 p-4 sm:p-5 rounded-xl border border-slate-800/80 flex flex-col justify-between relative overflow-hidden">
       {/* CABECERA WIDGET */}
-      <div className="flex items-center justify-between pb-3 border-b border-slate-800/60 mb-4">
+      <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-slate-800/80 mb-4">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-emerald-950/60 flex items-center justify-center text-emerald-400">
+          <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
             <Calendar className="w-4 h-4" strokeWidth={1.75} />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2 flex-wrap">
               <span>Mapa de Consistencia (Heatmap)</span>
-              <span className="text-[10px] font-bold px-2 py-0.2 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+              <span className="text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30">
                 16 semanas
               </span>
             </h3>
@@ -148,15 +147,15 @@ const HeatmapConsistenciaComponent: React.FC<HeatmapConsistenciaProps> = ({ acti
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-bold px-2.5 py-1 rounded-xl bg-slate-800/80 text-slate-300 font-mono tabular-nums flex items-center gap-1.5">
-            <Flame className="w-3.5 h-3.5 text-amber-500" strokeWidth={1.75} />
+          <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#040711]/70 border border-slate-800/80 text-slate-200 font-mono tabular-nums flex items-center gap-1.5">
+            <Flame className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
             <span>{totalCompletadosPeriodo} completados</span>
           </span>
         </div>
       </div>
 
-      {/* MATRIZ VISUAL DE CALOR (Zero Layout Shifts, Tooltips Nativos O(1)) */}
-      <div className="w-full overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-slate-800">
+      {/* MATRIZ VISUAL DE CALOR EN SUB-CAJA PROFUNDA (Zero Layout Shifts, Tooltips Nativos O(1)) */}
+      <div className="w-full overflow-x-auto p-3 rounded-xl bg-[#040711]/60 border border-slate-800/80 scrollbar-thin scrollbar-thumb-slate-800">
         <div className="min-w-[580px] flex gap-2">
           {/* Etiquetas días de la semana (L, M, X, J, V, S, D) */}
           <div className="flex flex-col gap-1.5 text-[9.5px] font-bold text-slate-500 pt-0.5 select-none shrink-0 w-3">
@@ -174,7 +173,7 @@ const HeatmapConsistenciaComponent: React.FC<HeatmapConsistenciaProps> = ({ acti
                 {semana.map((dia) => (
                   <div
                     key={dia.fecha}
-                    title={`${formatearFechaTooltip(dia.fecha)} · ${
+                    title={`${formatearFechaTooltip(dia.fecha)}${dia.esHoy ? ' (Hoy)' : ''} · ${
                       dia.count === 0
                         ? 'Sin actividades completadas'
                         : `${dia.count} actividad${dia.count > 1 ? 'es' : ''} completada${dia.count > 1 ? 's' : ''}`
@@ -193,14 +192,18 @@ const HeatmapConsistenciaComponent: React.FC<HeatmapConsistenciaProps> = ({ acti
       </div>
 
       {/* LEYENDA INFERIOR DE INTENSIDAD */}
-      <div className="flex items-center justify-between pt-3 border-t border-slate-800/60 mt-2 text-[10.5px] text-slate-400 font-medium">
+      <div className="flex items-center justify-between pt-3 border-t border-slate-800/80 mt-3 text-[10.5px] text-slate-400 font-medium">
         <span>Menos activo</span>
         <div className="flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-[2.5px] bg-slate-900 border border-slate-800" title="0 hábitos" />
-          <span className="w-2.5 h-2.5 rounded-[2.5px] bg-emerald-950 border border-emerald-800" title="1 hábito" />
-          <span className="w-2.5 h-2.5 rounded-[2.5px] bg-emerald-800" title="2 hábitos" />
-          <span className="w-2.5 h-2.5 rounded-[2.5px] bg-emerald-600" title="3 hábitos" />
-          <span className="w-2.5 h-2.5 rounded-[2.5px] bg-teal-400" title="4+ hábitos" />
+          <span className="w-2.5 h-2.5 rounded-[2.5px] bg-slate-900/80 border border-slate-800/70" title="0 hábitos" />
+          <span className="w-2.5 h-2.5 rounded-[2.5px] bg-emerald-950/90 border border-emerald-700/70" title="1 hábito" />
+          <span className="w-2.5 h-2.5 rounded-[2.5px] bg-emerald-800/90 border border-emerald-500/70" title="2 hábitos" />
+          <span className="w-2.5 h-2.5 rounded-[2.5px] bg-emerald-500/85 border border-emerald-400/80" title="3 hábitos" />
+          <span className="w-2.5 h-2.5 rounded-[2.5px] bg-sky-400 border border-sky-300" title="4+ hábitos" />
+          <span
+            className="w-2.5 h-2.5 rounded-[2.5px] bg-slate-900/80 border border-slate-800/70 ring-1 ring-sky-400/70 ml-1"
+            title="Hoy"
+          />
         </div>
         <span>Más activo</span>
       </div>

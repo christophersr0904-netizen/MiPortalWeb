@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
@@ -29,7 +29,10 @@ import {
   Target,
   Sun,
   CalendarRange,
-  Layers
+  Layers,
+  RotateCcw,
+  ArrowUpDown,
+  Check
 } from 'lucide-react';
 import { useUndoDelete } from '../../hooks/useUndoDelete';
 import { ModalAlcanceRecurrencia } from '../Modals/ModalAlcanceRecurrencia';
@@ -42,7 +45,15 @@ import { formatFechaIsoLocal } from '../../utils/timeFormatters';
 import { evaluarOcurrenciaEnFecha } from '../../utils/recurrenceEngine';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
 
-const EMPTY_ARRAY: any[] = [];
+const EMPTY_ARRAY: never[] = [];
+
+type ActividadesVinculadasProp = React.ComponentProps<typeof TarjetaHabito>['actividadesVinculadas'];
+
+function leerCampoTextoExtra(obj: unknown, key: string): string {
+  if (!obj || typeof obj !== 'object') return '';
+  const val = (obj as Record<string, unknown>)[key];
+  return typeof val === 'string' ? val : '';
+}
 
 interface ColumnaHabitosData {
   pendientes: ActividadPersonal[];
@@ -128,21 +139,30 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
   const [filtroCompromiso, setFiltroCompromiso] = useState<FiltroCompromiso>('TODOS');
   const [filtroTemporal, setFiltroTemporal] = useState<FiltroTemporal>('TODOS');
   const [modoOrden, setModoOrden] = useState<ModoOrden>('TIME');
-  const [showSortPopover, setShowSortPopover] = useState(false);
-  const [showTemporalPopover, setShowTemporalPopover] = useState(false);
+  const [filtrosPopoverAbierto, setFiltrosPopoverAbierto] = useState(false);
+  const filtrosPopoverRef = useRef<HTMLDivElement>(null);
 
-  // Cerrar popovers de toolbar con Escape (respetando prioridad de modales superiores)
+  // Cerrar Popover Unificado de Filtros con Escape (LIFO) y clic fuera
   useEffect(() => {
-    if (!showSortPopover && !showTemporalPopover) return;
+    if (!filtrosPopoverAbierto) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setShowSortPopover(false);
-        setShowTemporalPopover(false);
+        e.stopPropagation();
+        setFiltrosPopoverAbierto(false);
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showSortPopover, showTemporalPopover]);
+    const handleClickOutside = (e: MouseEvent) => {
+      if (filtrosPopoverRef.current && !filtrosPopoverRef.current.contains(e.target as Node)) {
+        setFiltrosPopoverAbierto(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [filtrosPopoverAbierto]);
 
   const hitosRaw = useLiveQuery(() => db.planes_accion_hitos.toArray(), []) || [];
   const hitosPlan = useMemo(() => deduplicarHitosPlan(hitosRaw), [hitosRaw]);
@@ -185,24 +205,24 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
   // Selector de categoría activa en móvil (REQ-PWA-07)
   const [categoriaMovilActiva, setCategoriaMovilActiva] = useState<CategoriaVida>('SALUD_DEPORTE');
 
+  const limpiarFiltros = useCallback(() => {
+    setFiltroTexto('');
+    setFiltroTemporal('TODOS');
+    setFiltroMetaId('TODAS');
+    setFiltroCompromiso('TODOS');
+    setModoOrden('TIME');
+    setCategoriaMovilActiva('SALUD_DEPORTE');
+    setCategoriaSeleccionada('SALUD_DEPORTE');
+    setFiltrosPopoverAbierto(false);
+  }, [setFiltroTexto]);
+
   // Listener para evento custom global 'pmo:clear-filters' (tecla X) (REQ-UI-UX-16-FEAT)
   useEffect(() => {
-    const handleClearFilters = () => {
-      setFiltroTexto('');
-      setFiltroTemporal('TODOS');
-      setFiltroMetaId('TODAS');
-      setFiltroCompromiso('TODOS');
-      setModoOrden('TIME');
-      setCategoriaMovilActiva('SALUD_DEPORTE');
-      setCategoriaSeleccionada('SALUD_DEPORTE');
-      setShowSortPopover(false);
-      setShowTemporalPopover(false);
-    };
-    window.addEventListener('pmo:clear-filters', handleClearFilters);
+    window.addEventListener('pmo:clear-filters', limpiarFiltros);
     return () => {
-      window.removeEventListener('pmo:clear-filters', handleClearFilters);
+      window.removeEventListener('pmo:clear-filters', limpiarFiltros);
     };
-  }, [setFiltroTexto]);
+  }, [limpiarFiltros]);
 
   const hoyStr = formatFechaIsoLocal();
 
@@ -385,8 +405,18 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
 
       // 4. Caso 'ALPHA' (Alfabético A-Z)
       if (modoOrden === 'ALPHA') {
-        const nomA = a.nombre_actividad || (a as any).nombre || (a as any).Nombre_Actividad || (a as any).Nombre || (a as any).titulo || '';
-        const nomB = b.nombre_actividad || (b as any).nombre || (b as any).Nombre_Actividad || (b as any).Nombre || (b as any).titulo || '';
+        const nomA =
+          a.nombre_actividad ||
+          leerCampoTextoExtra(a, 'nombre') ||
+          leerCampoTextoExtra(a, 'Nombre_Actividad') ||
+          leerCampoTextoExtra(a, 'Nombre') ||
+          leerCampoTextoExtra(a, 'titulo');
+        const nomB =
+          b.nombre_actividad ||
+          leerCampoTextoExtra(b, 'nombre') ||
+          leerCampoTextoExtra(b, 'Nombre_Actividad') ||
+          leerCampoTextoExtra(b, 'Nombre') ||
+          leerCampoTextoExtra(b, 'titulo');
         return nomA.localeCompare(nomB);
       }
 
@@ -401,8 +431,8 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
           if (p.includes('DONT_DO') || p.includes('04_P4') || p.includes('DELEGABLE') || p.includes('P4')) return 4;
           return 99;
         };
-        const pA = mapearPrio((a as any).prioridad_eisenhower || (a as any).Prioridad_Eisenhower);
-        const pB = mapearPrio((b as any).prioridad_eisenhower || (b as any).Prioridad_Eisenhower);
+        const pA = mapearPrio(leerCampoTextoExtra(a, 'prioridad_eisenhower') || leerCampoTextoExtra(a, 'Prioridad_Eisenhower'));
+        const pB = mapearPrio(leerCampoTextoExtra(b, 'prioridad_eisenhower') || leerCampoTextoExtra(b, 'Prioridad_Eisenhower'));
         if (pA !== pB) return pA - pB;
         const hA = a.hora_inicio?.trim() || '99:99';
         const hB = b.hora_inicio?.trim() || '99:99';
@@ -613,8 +643,20 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
     return res;
   }, [modalAvance, registrarAvance, metasPorHabitoId]);
 
-  const opcionActiva = OPCIONES_FILTRO_TEMPORAL.find((o) => o.key === filtroTemporal) || OPCIONES_FILTRO_TEMPORAL[2];
-  const IconoActivo = opcionActiva.Icon;
+  const filtrosSecundariosActivosCount =
+    (filtroCompromiso !== 'TODOS' ? 1 : 0) +
+    (filtroMetaId !== 'TODAS' ? 1 : 0) +
+    (modoOrden !== 'TIME' ? 1 : 0);
+
+  const hayFiltrosActivos =
+    Boolean(filtroTexto.trim()) ||
+    filtroTemporal !== 'TODOS' ||
+    filtrosSecundariosActivosCount > 0;
+
+  const totalVisiblesTablero = useMemo(
+    () => CATEGORIAS_CANONICAS.reduce((acc, cat) => acc + (actividadesPorCategoria[cat]?.total || 0), 0),
+    [actividadesPorCategoria]
+  );
 
   return (
     <div
@@ -661,23 +703,23 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
       {/* ================================================================= */}
       {/* BARRA DE KPIS RELEVANTES DE IMPACTO PERSONAL (BENTO BAR - 5 CARDS) */}
       {/* ================================================================= */}
-      <div className="flex flex-row overflow-x-auto [&::-webkit-scrollbar]:hidden sm:grid sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-2.5 mb-2 sm:mb-2.5 shrink-0 snap-x overscroll-contain select-none">
+      <div className="flex flex-row overflow-x-auto [&::-webkit-scrollbar]:hidden sm:grid sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-3 shrink-0 snap-x overscroll-contain select-none">
         {/* BENTO 1: RACHA ACTIVA & CONSISTENCIA */}
-        <div className="min-w-[130px] sm:min-w-0 snap-start shrink-0 portal-surface bg-[#0D1526] p-2 sm:p-2.5 rounded-xl border border-slate-800/40 shadow-xs flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-150">
+        <div className="min-w-[140px] sm:min-w-0 snap-start shrink-0 portal-surface bg-[#0D1526]/90 p-3 rounded-xl border border-slate-800/80 hover:border-sky-500/40 flex flex-col justify-between relative overflow-hidden group transition-colors duration-150">
           <div className="flex items-center justify-between">
-            <span className="text-[9.5px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
               Racha Activa
             </span>
-            <span className="w-5 h-5 rounded-md bg-amber-950/60 border border-amber-800/40 flex items-center justify-center text-amber-400">
-              <Flame className="w-3 h-3 sm:w-3.5 sm:h-3.5" strokeWidth={1.75} />
+            <span className="w-5 h-5 rounded-md bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
+              <Flame className="w-3.5 h-3.5" strokeWidth={1.75} />
             </span>
           </div>
-          <div className="my-0.5 sm:my-1">
-            <span className="text-sm sm:base font-bold text-white tracking-tight font-mono tabular-nums" id="kpi-mayor-racha">
+          <div className="my-1">
+            <span className="text-base font-bold text-slate-100 tracking-tight font-mono tabular-nums" id="kpi-mayor-racha">
               {kpisTablero.maxRacha} días
             </span>
           </div>
-          <div className="flex items-center gap-1 text-[9px] sm:text-[9.5px] text-slate-400 truncate">
+          <div className="flex items-center gap-1 text-[10px] text-slate-400 truncate">
             <span id="kpi-racha-subtexto" className="truncate font-medium font-mono tabular-nums">
               {kpisTablero.countRacha > 0 ? `${kpisTablero.countRacha} en racha` : 'Sin racha activa'}
             </span>
@@ -685,48 +727,48 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
         </div>
 
         {/* BENTO 2: TASA DE CUMPLIMIENTO DIARIO */}
-        <div className="min-w-[140px] sm:min-w-0 snap-start shrink-0 portal-surface bg-[#0D1526] p-2 sm:p-2.5 rounded-xl border border-slate-800/40 shadow-xs flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-150">
+        <div className="min-w-[145px] sm:min-w-0 snap-start shrink-0 portal-surface bg-[#0D1526]/90 p-3 rounded-xl border border-slate-800/80 hover:border-sky-500/40 flex flex-col justify-between relative overflow-hidden group transition-colors duration-150">
           <div className="flex items-center justify-between">
-            <span className="text-[9.5px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
               Cumplimiento
             </span>
-            <span className="w-5 h-5 rounded-md bg-sky-950/60 border border-sky-800/40 flex items-center justify-center text-sky-400">
-              <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" strokeWidth={1.75} />
+            <span className="w-5 h-5 rounded-md bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400">
+              <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
             </span>
           </div>
-          <div className="my-0.5 sm:my-1 flex items-baseline justify-between">
-            <span className="text-sm sm:text-base font-bold text-white tracking-tight font-mono tabular-nums" id="kpi-habitos-hoy-ratio">
+          <div className="my-1 flex items-baseline justify-between">
+            <span className="text-base font-bold text-slate-100 tracking-tight font-mono tabular-nums" id="kpi-habitos-hoy-ratio">
               {kpisTablero.completadosHoy} / {kpisTablero.total}
             </span>
             <span className="text-[11px] font-bold font-mono tabular-nums text-emerald-400" id="kpi-habitos-global-cumplimiento">
               {pctCumplimiento}%
             </span>
           </div>
-          <div className="w-full bg-slate-800 h-1 rounded-full overflow-hidden">
+          <div className="w-full bg-slate-800/70 h-1.5 rounded-full overflow-hidden">
             <div
               id="kpi-habitos-hoy-bar"
-              className={`h-full rounded-full transition-[width] duration-300 ease-out ${pctCumplimiento >= 100 ? 'bg-emerald-500' : 'bg-sky-500'}`}
+              className={`h-full rounded-full transition-[width] duration-300 ease-out ${pctCumplimiento >= 100 ? 'bg-emerald-400' : 'bg-sky-500'}`}
               style={{ width: `${pctCumplimiento}%` }}
             />
           </div>
         </div>
 
         {/* BENTO 3: BALANCE DE PILARES DE VIDA */}
-        <div className="min-w-[130px] sm:min-w-0 snap-start shrink-0 portal-surface bg-[#0D1526] p-2 sm:p-2.5 rounded-xl border border-slate-800/40 shadow-xs flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-150">
+        <div className="min-w-[140px] sm:min-w-0 snap-start shrink-0 portal-surface bg-[#0D1526]/90 p-3 rounded-xl border border-slate-800/80 hover:border-sky-500/40 flex flex-col justify-between relative overflow-hidden group transition-colors duration-150">
           <div className="flex items-center justify-between">
-            <span className="text-[9.5px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
               Balance Vida
             </span>
-            <span className="w-5 h-5 rounded-md bg-slate-800/80 border border-slate-700/60 flex items-center justify-center text-sky-400">
-              <PieChart className="w-3 h-3 sm:w-3.5 sm:h-3.5" strokeWidth={1.75} />
+            <span className="w-5 h-5 rounded-md bg-[#040711]/70 border border-slate-800/80 flex items-center justify-center text-sky-400">
+              <PieChart className="w-3.5 h-3.5" strokeWidth={1.75} />
             </span>
           </div>
-          <div className="my-0.5 sm:my-1">
-            <span className="text-sm sm:text-base font-bold text-white tracking-tight font-mono tabular-nums" id="kpi-balance-pilares">
+          <div className="my-1">
+            <span className="text-base font-bold text-slate-100 tracking-tight font-mono tabular-nums" id="kpi-balance-pilares">
               {pilaresActivos} / 6 pilares
             </span>
           </div>
-          <div className="flex items-center gap-1 text-[9px] sm:text-[9.5px] text-slate-400 truncate">
+          <div className="flex items-center gap-1 text-[10px] text-slate-400 truncate">
             <span id="kpi-balance-subtexto" className="truncate font-medium font-mono tabular-nums">
               {pilaresActivos === 6 ? 'Cobertura total' : `${6 - pilaresActivos} sin asignar`}
             </span>
@@ -734,21 +776,21 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
         </div>
 
         {/* BENTO 4: RADAR DE HÁBITOS & CONTROL */}
-        <div className="min-w-[130px] sm:min-w-0 snap-start shrink-0 portal-surface bg-[#0D1526] p-2 sm:p-2.5 rounded-xl border border-slate-800/40 shadow-xs flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-150">
+        <div className="min-w-[140px] sm:min-w-0 snap-start shrink-0 portal-surface bg-[#0D1526]/90 p-3 rounded-xl border border-slate-800/80 hover:border-sky-500/40 flex flex-col justify-between relative overflow-hidden group transition-colors duration-150">
           <div className="flex items-center justify-between">
-            <span className="text-[9.5px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
               Radar Control
             </span>
-            <span className="w-5 h-5 rounded-md bg-sky-950/60 border border-sky-800/40 flex items-center justify-center text-sky-400">
-              <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5" strokeWidth={1.75} />
+            <span className="w-5 h-5 rounded-md bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400">
+              <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
             </span>
           </div>
-          <div className="my-0.5 sm:my-1">
-            <span className="text-sm sm:text-base font-bold text-white tracking-tight font-mono tabular-nums" id="kpi-radar-habitos">
+          <div className="my-1">
+            <span className="text-base font-bold text-slate-100 tracking-tight font-mono tabular-nums" id="kpi-radar-habitos">
               {kpisTablero.total} en foco
             </span>
           </div>
-          <div className="flex items-center gap-1 text-[9px] sm:text-[9.5px] text-slate-400 truncate">
+          <div className="flex items-center gap-1 text-[10px] text-slate-400 truncate">
             <span id="kpi-radar-subtexto" className="truncate font-medium font-mono tabular-nums">
               {kpisTablero.countHabitual} hábitos · {kpisTablero.countUnico} puntuales
             </span>
@@ -757,25 +799,23 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
 
         {/* BENTO 5: INVERSIÓN FINANCIERA EN BIENESTAR */}
         <div
-          className="min-w-[145px] sm:min-w-0 snap-start shrink-0 col-span-2 sm:col-span-1 portal-surface bg-[#0D1526] p-2 sm:p-2.5 rounded-xl border border-slate-800/40 shadow-xs flex flex-col justify-between relative overflow-hidden group hover:border-sky-500/40 transition-colors duration-150 select-none"
+          className="min-w-[150px] sm:min-w-0 snap-start shrink-0 col-span-2 sm:col-span-1 portal-surface bg-[#0D1526]/90 p-3 rounded-xl border border-slate-800/80 hover:border-sky-500/40 flex flex-col justify-between relative overflow-hidden group transition-colors duration-150 select-none"
           title={`Inversión acumulada: S/ ${kpisTablero.gastoTotal.toFixed(2)} | ${kpisTablero.horasInvertidas.toFixed(1)}h completadas hoy.`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[9.5px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
               Bienestar
             </span>
-            <div className="flex items-center gap-1 sm:gap-1.5">
-              <span className="w-5 h-5 rounded-md bg-sky-950/60 border border-sky-800/40 flex items-center justify-center text-sky-400">
-                <Wallet className="w-3 h-3" strokeWidth={1.75} />
-              </span>
-            </div>
+            <span className="w-5 h-5 rounded-md bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+              <Wallet className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </span>
           </div>
-          <div className="my-0.5 sm:my-1">
-            <span className="text-sm sm:text-base font-bold text-emerald-400 font-mono tabular-nums tracking-tight" id="kpi-gasto-vida">
+          <div className="my-1">
+            <span className="text-base font-bold text-emerald-400 font-mono tabular-nums tracking-tight" id="kpi-gasto-vida">
               S/ {kpisTablero.gastoTotal.toFixed(2)}
             </span>
           </div>
-          <div className="flex items-center justify-between text-[9px] sm:text-[9.5px] text-slate-400 truncate pt-0.5 border-t border-slate-800/60">
+          <div className="flex items-center justify-between text-[10px] text-slate-400 truncate pt-1 border-t border-slate-800/80">
             <span id="kpi-habitos-global-horas" className="font-mono tabular-nums">
               {kpisTablero.horasInvertidas.toFixed(1)}h hoy
             </span>
@@ -784,227 +824,299 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
       </div>
 
       {/* ================================================================= */}
-      {/* PÍLDORAS BENTO DE FILTRO Y BÚSQUEDA RÁPIDA (GLASSMORPHISM COBALT) */}
+      {/* TOOLBAR COMPACTA DE FILTROS Y BÚSQUEDA (PARIDAD PORTAFOLIO/KANBAN) */}
       {/* ================================================================= */}
-      <div className="portal-surface bg-[#0D1526]/90 backdrop-blur-md p-1.5 sm:p-2 my-1.5 rounded-2xl border border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-2 shrink-0 shadow-sm relative z-50">
-        {/* Segmented Control Flotante para Tipo de Compromiso */}
-        <div className="bg-[#040711]/80 backdrop-blur-md p-1 rounded-xl border border-slate-800/80 inline-flex items-center gap-1 text-xs select-none overflow-x-auto [&::-webkit-scrollbar]:hidden overscroll-contain w-full lg:w-auto shrink-0 shadow-inner">
-          {[
-            { id: 'TODOS' as const, etiqueta: 'Todos', badge: kpisTablero.total, icono: Layers },
-            { id: 'HABITUAL' as const, etiqueta: 'Hábitos', badge: kpisTablero.countHabitual, icono: Repeat },
-            { id: 'UNICO' as const, etiqueta: 'Puntuales', badge: kpisTablero.countUnico, icono: Target },
-            { id: 'RACHA' as const, etiqueta: 'Con Racha', badge: kpisTablero.countRacha, icono: Flame }
-          ].map((item) => {
-            const activo = filtroCompromiso === item.id;
-            const Icono = item.icono;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setFiltroCompromiso(item.id)}
-                className={`relative h-8 px-2.5 sm:px-3 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${activo
-                    ? 'text-sky-300 font-bold'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/30'
+      <div
+        role="toolbar"
+        aria-label="Filtros y búsqueda del tablero de hábitos"
+        className="min-h-[40px] py-1.5 mb-2 border-b border-white/[0.06] bg-[#040711] flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 shrink-0 relative z-40 overflow-visible"
+      >
+        {/* Izquierda: Horizonte Temporal Directo + Contador Reactivo Diario + Acceso Meta 360° */}
+        <div role="group" aria-label="Horizonte temporal y resumen diario" className="flex items-center gap-2 flex-wrap sm:flex-nowrap min-w-0">
+          <div className="h-7 inline-flex items-center p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.06] gap-0.5 shrink-0">
+            {OPCIONES_FILTRO_TEMPORAL.map(({ key, label, tooltip, Icon }) => {
+              const activo = filtroTemporal === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setFiltroTemporal(key)}
+                  aria-pressed={activo}
+                  title={tooltip}
+                  className={`h-6 px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                    activo
+                      ? 'bg-sky-500/15 text-sky-200 border border-sky-500/30 shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent'
                   }`}
-              >
-                {activo && (
-                  <motion.div
-                    layoutId="filtro-compromiso-indicator"
-                    className="absolute inset-0 rounded-lg bg-sky-500/15 border border-sky-500/40 shadow-[0_0_12px_rgba(56,189,248,0.2)]"
-                    transition={{ type: 'spring', stiffness: 500, damping: 35 }}
-                  />
-                )}
-                <span className="relative z-10 flex items-center gap-1.5">
-                  <Icono className={`w-3.5 h-3.5 ${item.id === 'RACHA' && activo ? 'text-amber-400 fill-amber-400' : ''}`} strokeWidth={1.75} />
-                  <span>{item.etiqueta}</span>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono tabular-nums font-bold border ${activo
-                        ? 'bg-sky-500/20 text-sky-200 border-sky-500/30'
-                        : 'bg-slate-800/80 text-slate-400 border-slate-700/60'
-                      }`}
-                  >
-                    {item.badge}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap w-full lg:w-auto shrink-0 relative z-40">
-          {/* Selector de Filtro por Meta (Limpio sin doble recuadro) */}
-          <div className="w-full sm:w-60 shrink-0 flex items-center gap-1.5 relative z-40">
-            <div className="flex-1 min-w-0">
-              <SelectIconicoCobalt
-                id="filtro-meta-select"
-                valor={filtroMetaId}
-                onChange={(val) => setFiltroMetaId(val)}
-                opciones={opcionesFiltroMeta}
-                placeholder="Filtrar por meta..."
-                className="[&_button]:bg-[#0D1526] [&_button]:border-slate-800/80 [&_button]:min-h-[36px] [&_button]:py-1.5 [&_button]:rounded-xl"
-              />
-            </div>
-            {filtroMetaId !== 'TODAS' && filtroMetaId !== '__SIN_META__' && (
-              <button
-                type="button"
-                onClick={() => setMeta360Id(filtroMetaId)}
-                className="h-9 px-2 rounded-xl bg-sky-500/15 hover:bg-sky-500 text-sky-300 hover:text-slate-950 border border-sky-500/30 text-xs font-bold flex items-center gap-1 transition-[transform,colors] duration-150 cursor-pointer shrink-0 font-mono active:scale-95 shadow-[0_0_10px_rgba(56,189,248,0.2)]"
-                title="Abrir Vista Detallada 360°"
-              >
-                <span>360°</span>
-              </button>
-            )}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          {/* Popover de Ordenamiento */}
-          <div className="relative shrink-0 z-30">
+          <span
+            role="separator"
+            aria-orientation="vertical"
+            className="hidden sm:block w-px h-4 bg-white/[0.07] shrink-0"
+          />
+
+          {/* Contador Diario Reactivo */}
+          <span
+            className={`font-mono tabular-nums text-[11px] font-medium px-2 py-0.5 rounded-md leading-tight shrink-0 ${
+              pctCumplimiento >= 100
+                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                : hayFiltrosActivos
+                  ? 'bg-amber-500/10 text-amber-300 border border-amber-400/25'
+                  : 'bg-white/[0.04] text-slate-300 border border-white/[0.06]'
+            }`}
+            title={`Cumplimiento de hoy: ${kpisTablero.completadosHoy} de ${kpisTablero.total} (${pctCumplimiento}%) · Visibles: ${actividadesProcesadas.length}`}
+          >
+            {kpisTablero.completadosHoy}/{kpisTablero.total} · {pctCumplimiento}%
+          </span>
+
+          {filtroMetaId !== 'TODAS' && filtroMetaId !== '__SIN_META__' && (
             <button
               type="button"
-              onClick={() => {
-                setShowTemporalPopover(false);
-                setShowSortPopover((prev) => !prev);
-              }}
-              className="h-9 px-2.5 rounded-xl border border-slate-800/80 bg-[#040711]/80 backdrop-blur-md text-slate-300 hover:text-sky-300 hover:border-sky-500/40 flex items-center gap-1.5 text-xs font-semibold transition cursor-pointer font-mono shadow-xs"
-              title="Opciones de Ordenamiento"
+              onClick={() => setMeta360Id(filtroMetaId)}
+              className="h-7 px-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[11px] font-mono tabular-nums font-medium inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+              title="Abrir Vista Detallada 360° de la Meta seleccionada"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
-              <span>
-                {modoOrden === 'TIME' && 'Hora'}
-                {modoOrden === 'GOAL' && 'Metas'}
-                {modoOrden === 'ALPHA' && 'A-Z'}
-                {modoOrden === 'PRIORITY' && 'Prio'}
-                {modoOrden === 'STREAK' && 'Racha'}
-              </span>
+              <Target className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>360°</span>
             </button>
+          )}
+        </div>
 
-            <AnimatePresence>
-              {showSortPopover && (
-                <>
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={() => setShowSortPopover(false)}
-                  />
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.96, y: -4 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.96, y: -4 }}
-                    transition={{ type: 'spring', stiffness: 540, damping: 44, mass: 0.75 }}
-                    className="absolute right-0 top-full mt-1.5 z-[100] flex flex-col gap-1 p-1.5 min-w-[150px] bg-[#080D1A] border border-slate-800/80 rounded-xl shadow-xl"
-                  >
-                    {[
-                      { key: 'TIME', label: 'Por Hora' },
-                      { key: 'GOAL', label: 'Por Metas' },
-                      { key: 'ALPHA', label: 'Alfabético (A-Z)' },
-                      { key: 'PRIORITY', label: 'Por Prioridad' },
-                      { key: 'STREAK', label: 'Mayor Racha' }
-                    ].map((m) => {
-                      const activo = modoOrden === m.key;
-                      return (
-                        <button
-                          key={m.key}
-                          type="button"
-                          onClick={() => {
-                            setModoOrden(m.key as ModoOrden);
-                            setShowSortPopover(false);
-                          }}
-                          className={`font-mono text-xs px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer flex items-center justify-between ${activo
-                              ? 'bg-sky-950/40 text-sky-300 border border-sky-500/40 font-semibold shadow-xs'
-                              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 border border-transparent'
-                            }`}
-                        >
-                          <span>{m.label}</span>
-                          {activo && <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0 ml-1.5" />}
-                        </button>
-                      );
-                    })}
-                  </motion.div>
-                </>
-              )}
-            </AnimatePresence>
-          </div>
-
-          {/* Buscador Rápido con Halo Neón Cobalt */}
-          <div className="relative shrink-0 flex-1 sm:flex-initial">
+        {/* Derecha: Buscador Ghost | Separador | Popover Unificado de Filtros | Reset */}
+        <div role="group" aria-label="Búsqueda y filtros avanzados" className="flex items-center gap-1.5 flex-1 lg:flex-initial justify-end min-w-0">
+          {/* Buscador Compacto Ghost (h-7) */}
+          <div className="relative flex-1 sm:flex-initial sm:w-44 lg:w-56 min-w-[120px] flex items-center bg-white/[0.03] border border-white/[0.07] focus-within:border-sky-500/40 rounded-lg h-7 transition-colors">
+            <Search
+              className="w-3.5 h-3.5 text-slate-500 absolute left-2 pointer-events-none shrink-0"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
             <input
               type="text"
               value={filtroTexto}
               onChange={(e) => setFiltroTexto(e.target.value)}
               placeholder="Buscar hábito..."
-              className="text-xs h-9 bg-[#040711]/80 backdrop-blur-md border border-slate-800/80 rounded-xl pl-8 pr-7 py-1 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500/60 focus:ring-1 focus:ring-sky-500/40 focus:shadow-[0_0_15px_rgba(56,189,248,0.25)] w-full sm:w-44 transition-colors duration-150"
+              className="w-full h-full bg-transparent text-slate-200 placeholder-slate-500 text-xs pl-7 pr-6 outline-none"
             />
-            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
-              <Search className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.75} />
-            </span>
             {filtroTexto && (
               <button
                 type="button"
                 onClick={() => setFiltroTexto('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer p-0.5"
+                className="h-5 w-5 rounded flex items-center justify-center absolute right-1 text-slate-500 hover:text-slate-200 hover:bg-white/[0.06] transition cursor-pointer"
                 title="Limpiar búsqueda"
+                aria-label="Limpiar búsqueda"
               >
-                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
               </button>
             )}
           </div>
 
-          {/* Filtro Temporal Táctil (Click + Clic fuera + Escape) */}
-          <div className="relative inline-flex items-center shrink-0 z-30">
+          <span
+            role="separator"
+            aria-orientation="vertical"
+            className="w-px h-4 bg-white/[0.07] mx-0.5 shrink-0"
+          />
+
+          {/* Popover Unificado de Filtros (Compromiso, Meta Estratégica y Ordenamiento) */}
+          <div ref={filtrosPopoverRef} className="relative shrink-0">
             <button
               type="button"
-              onClick={() => {
-                setShowSortPopover(false);
-                setShowTemporalPopover((prev) => !prev);
-              }}
-              aria-expanded={showTemporalPopover}
-              className="h-9 px-2.5 rounded-lg border border-slate-800/60 bg-[#040711]/60 text-sky-300 hover:border-sky-500/40 flex items-center gap-1.5 text-xs font-semibold transition cursor-pointer"
-              title="Horizonte Temporal"
+              id="btn-filtros-habitos"
+              onClick={() => setFiltrosPopoverAbierto((prev) => !prev)}
+              aria-expanded={filtrosPopoverAbierto}
+              aria-label="Filtros y ordenamiento de hábitos"
+              title="Filtros (Tipo, Meta Estratégica y Orden)"
+              className={`h-7 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                filtrosSecundariosActivosCount > 0 ? 'px-2' : 'w-7'
+              } ${
+                filtrosPopoverAbierto || filtrosSecundariosActivosCount > 0
+                  ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                  : 'text-slate-400 hover:text-slate-200 bg-transparent hover:bg-white/[0.06] border-transparent'
+              }`}
             >
-              <IconoActivo className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} />
-              <span>{opcionActiva.label}</span>
-            </button>
-
-            <AnimatePresence>
-              {showTemporalPopover && (
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              {filtrosSecundariosActivosCount > 0 && (
                 <>
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={() => setShowTemporalPopover(false)}
-                  />
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.96, y: -4 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.96, y: -4 }}
-                    transition={{ type: 'spring', stiffness: 540, damping: 44, mass: 0.75 }}
-                    className="absolute right-0 top-full mt-1.5 z-[100] flex flex-col gap-1 p-1.5 min-w-[135px] bg-[#080D1A] border border-slate-800/80 rounded-xl shadow-2xl"
-                  >
-                    {OPCIONES_FILTRO_TEMPORAL.map(({ key, label, Icon }) => {
-                      const activo = filtroTemporal === key;
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => {
-                            setFiltroTemporal(key);
-                            setShowTemporalPopover(false);
-                          }}
-                          className={`flex items-center justify-between gap-2 cursor-pointer transition-colors px-2.5 py-1.5 text-xs rounded-lg ${activo
-                              ? 'bg-sky-950/40 text-sky-300 border border-sky-500/40 font-semibold'
-                              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 border border-transparent'
-                            }`}
-                        >
-                          <span className="flex items-center gap-1.5">
-                            <Icon className="w-3.5 h-3.5" strokeWidth={1.75} />
-                            <span>{label}</span>
-                          </span>
-                          {activo && <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />}
-                        </button>
-                      );
-                    })}
-                  </motion.div>
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" aria-hidden="true" />
+                  <span className="font-mono tabular-nums text-[10px] font-medium leading-none">
+                    {filtrosSecundariosActivosCount}
+                  </span>
                 </>
               )}
-            </AnimatePresence>
+            </button>
+
+            {filtrosPopoverAbierto && (
+              <div
+                id="popover-filtros-unificados-habitos"
+                role="dialog"
+                aria-label="Filtros y orden de hábitos"
+                className="absolute right-0 top-full mt-1.5 z-[9990] w-[356px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
+              >
+                {/* Cabecera del Popover */}
+                <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="text-xs font-semibold text-slate-100">Filtros y Orden</span>
+                    <span className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-white/[0.05] text-slate-400 leading-none">
+                      {actividadesProcesadas.length}/{kpisTablero.total}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {hayFiltrosActivos && (
+                      <button
+                        type="button"
+                        onClick={limpiarFiltros}
+                        className="h-6 px-2 rounded-md text-[11px] font-medium text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 inline-flex items-center gap-1 transition cursor-pointer"
+                        title="Limpiar todos los filtros (Atajo: X)"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        <span>Limpiar</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setFiltrosPopoverAbierto(false)}
+                      className="h-6 w-6 rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+                      aria-label="Cerrar filtros"
+                      title="Cerrar (Esc)"
+                    >
+                      <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-3 max-h-[68vh] overflow-y-auto custom-scrollbar pr-0.5">
+                  {/* 1. Tipo de Compromiso */}
+                  <div className="space-y-1.5">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                      <span>Tipo de Compromiso</span>
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {[
+                        { id: 'TODOS' as const, etiqueta: 'Todos', badge: kpisTablero.total, icono: Layers },
+                        { id: 'HABITUAL' as const, etiqueta: 'Hábitos', badge: kpisTablero.countHabitual, icono: Repeat },
+                        { id: 'UNICO' as const, etiqueta: 'Puntuales', badge: kpisTablero.countUnico, icono: Target },
+                        { id: 'RACHA' as const, etiqueta: 'Con Racha', badge: kpisTablero.countRacha, icono: Flame }
+                      ].map((item) => {
+                        const activo = filtroCompromiso === item.id;
+                        const Icono = item.icono;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => setFiltroCompromiso(item.id)}
+                            className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer border ${
+                              activo
+                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                : 'bg-white/[0.02] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] border-white/[0.06]'
+                            }`}
+                          >
+                            <Icono
+                              className={`w-3.5 h-3.5 shrink-0 ${item.id === 'RACHA' && activo ? 'text-amber-400' : ''}`}
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                            <span>{item.etiqueta}</span>
+                            <span className="font-mono tabular-nums text-[10px] opacity-75">
+                              {item.badge}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 2. Meta Estratégica */}
+                  <div className="space-y-1.5">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                      <Target className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                      <span>Meta Estratégica</span>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <div className="flex-1 min-w-0">
+                        <SelectIconicoCobalt
+                          id="filtro-meta-select"
+                          valor={filtroMetaId}
+                          onChange={(val) => setFiltroMetaId(val)}
+                          opciones={opcionesFiltroMeta}
+                          placeholder="Filtrar por meta..."
+                          className="[&_button]:bg-[#040711]/70 [&_button]:border-white/[0.08] [&_button]:min-h-[32px] [&_button]:py-1 [&_button]:rounded-lg [&_button]:text-xs"
+                        />
+                      </div>
+                      {filtroMetaId !== 'TODAS' && filtroMetaId !== '__SIN_META__' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFiltrosPopoverAbierto(false);
+                            setMeta360Id(filtroMetaId);
+                          }}
+                          className="h-8 px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[11px] font-mono tabular-nums font-medium shrink-0 transition cursor-pointer"
+                          title="Abrir Vista Detallada 360°"
+                        >
+                          360°
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 3. Ordenamiento */}
+                  <div className="space-y-1.5 pt-2.5 border-t border-white/[0.06]">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                      <ArrowUpDown className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                      <span>Ordenar por</span>
+                    </span>
+                    <div className="grid grid-cols-2 gap-1">
+                      {[
+                        { key: 'TIME' as const, label: 'Por Hora' },
+                        { key: 'GOAL' as const, label: 'Por Metas' },
+                        { key: 'ALPHA' as const, label: 'Alfabético (A-Z)' },
+                        { key: 'PRIORITY' as const, label: 'Por Prioridad' },
+                        { key: 'STREAK' as const, label: 'Mayor Racha' }
+                      ].map((m) => {
+                        const activo = modoOrden === m.key;
+                        return (
+                          <button
+                            key={m.key}
+                            type="button"
+                            onClick={() => setModoOrden(m.key)}
+                            className={`h-7 px-2 rounded-lg text-[11px] font-medium flex items-center justify-between gap-1.5 transition cursor-pointer border ${
+                              activo
+                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                : 'bg-white/[0.02] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] border-white/[0.06]'
+                            }`}
+                          >
+                            <span className="truncate">{m.label}</span>
+                            {activo && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
+
+          {/* Reset Rápido Condicional */}
+          {hayFiltrosActivos && (
+            <button
+              type="button"
+              onClick={limpiarFiltros}
+              className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-300 bg-transparent hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+              title="Restablecer filtros (Atajo: X)"
+              aria-label="Restablecer todos los filtros"
+            >
+              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -1043,194 +1155,256 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
       {/* ================================================================= */}
       {/* TABLERO KANBAN HORIZONTAL DE 6 COLUMNAS CANÓNICAS (HÁBITOS & VIDA) */}
       {/* ================================================================= */}
-      <div className="w-full flex-1 overflow-x-hidden md:overflow-x-auto pb-2 flex flex-col md:flex-row md:gap-5 min-h-0 h-full custom-scrollbar items-stretch">
-        {CATEGORIAS_CANONICAS.map((catKey) => {
-          const cfg = CATEGORIAS_VIDA_MAP[catKey];
-          const colData = actividadesPorCategoria[catKey] || {
-            completadas: EMPTY_ARRAY,
-            pendientes: EMPTY_ARRAY,
-            total: 0,
-            pctCompletado: 0,
-            horasHoy: 0,
-            horasPlanificadas: 0
-          };
-          const { completadas, pendientes, total, pctCompletado, horasHoy, horasPlanificadas } = colData;
-          const ratioTxt = `${completadas.length}/${total}`;
-          const pctCol = pctCompletado;
-          const isActivaMovil = categoriaMovilActiva === catKey;
+      {!cargando && totalVisiblesTablero === 0 ? (
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex items-center justify-center px-3 py-6 pb-24 md:pb-8">
+          <div className="portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-10 px-6 text-center max-w-md mx-auto w-full">
+            {hayFiltrosActivos ? (
+              <Search className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Activity className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <h4 className="text-sm font-semibold text-slate-200 mb-1">
+              {hayFiltrosActivos
+                ? 'Sin resultados con los filtros activos'
+                : 'Aún no hay hábitos registrados'}
+            </h4>
+            <p className="text-xs text-slate-400 leading-relaxed mb-4">
+              {hayFiltrosActivos
+                ? 'No se encontraron hábitos o actividades que coincidan con tu búsqueda o horizonte temporal.'
+                : 'Registra tu primer hábito o compromiso personal para activar tu tablero diario y rachas.'}
+            </p>
+            {hayFiltrosActivos ? (
+              <button
+                type="button"
+                onClick={limpiarFiltros}
+                className="h-8 px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Limpiar filtros</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleCrearActividad()}
+                className="h-8 px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Nuevo Hábito</span>
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="w-full flex-1 overflow-x-hidden md:overflow-x-auto overscroll-contain pb-24 md:pb-8 flex flex-col md:flex-row md:gap-5 min-h-0 h-full custom-scrollbar items-stretch">
+          {CATEGORIAS_CANONICAS.map((catKey) => {
+            const cfg = CATEGORIAS_VIDA_MAP[catKey];
+            const colData = actividadesPorCategoria[catKey] || {
+              completadas: EMPTY_ARRAY,
+              pendientes: EMPTY_ARRAY,
+              total: 0,
+              pctCompletado: 0,
+              horasHoy: 0,
+              horasPlanificadas: 0
+            };
+            const { completadas, pendientes, total, pctCompletado, horasHoy, horasPlanificadas } = colData;
+            const ratioTxt = `${completadas.length}/${total}`;
+            const pctCol = pctCompletado;
+            const isActivaMovil = categoriaMovilActiva === catKey;
 
-          return (
-            <div
-              key={catKey}
-              className={`w-full md:w-80 md:flex-shrink-0 ${isActivaMovil ? 'flex' : 'hidden md:flex'
-                } flex-col portal-surface bg-[#0D1526] rounded-xl md:rounded-2xl border border-slate-800/40 h-full min-h-0 overflow-hidden transition-[border-color,box-shadow] duration-200 shadow-cobalt-1 relative`}
-              data-categoria={catKey}
-            >
-              {/* Encabezado Sticky de Categoría */}
-              <div className="p-2.5 md:p-3.5 pb-2 md:pb-2.5 border-b border-slate-800/40 shrink-0 sticky top-0 z-10 bg-[#0D1526]/95 backdrop-blur-md">
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className={`w-6 h-6 rounded-lg border ${cfg.badgeClase} flex items-center justify-center text-xs shadow-2xs font-semibold shrink-0`}>
-                      {renderIconoCategoriaVida(cfg.icono, "w-3.5 h-3.5")}
+            return (
+              <div
+                key={catKey}
+                className={`w-full md:w-80 md:flex-shrink-0 ${isActivaMovil ? 'flex' : 'hidden md:flex'
+                  } flex-col portal-surface bg-[#0D1526] rounded-xl md:rounded-2xl border border-slate-800/40 h-full min-h-0 overflow-hidden transition-[border-color,box-shadow] duration-200 shadow-cobalt-1 relative`}
+                data-categoria={catKey}
+              >
+                {/* Encabezado Sticky de Categoría */}
+                <div className="p-2.5 md:p-3.5 pb-2 md:pb-2.5 border-b border-slate-800/40 shrink-0 sticky top-0 z-10 bg-[#0D1526]/95 backdrop-blur-md">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className={`w-6 h-6 rounded-lg border ${cfg.badgeClase} flex items-center justify-center text-xs shadow-2xs font-semibold shrink-0`}>
+                        {renderIconoCategoriaVida(cfg.icono, "w-3.5 h-3.5")}
+                      </span>
+                      <h3 className="text-xs font-black text-slate-100 uppercase tracking-wide truncate">
+                        {cfg.nombre}
+                      </h3>
+                    </div>
+                    <span className="text-[10px] font-mono tabular-nums font-bold text-sky-300 bg-sky-950/60 px-2 py-0.5 rounded-full border border-sky-800/60 shrink-0">
+                      <AnimatePresence mode="popLayout">
+                        <motion.span
+                          key={ratioTxt}
+                          initial={{ opacity: 0, y: -4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: 4 }}
+                          transition={{ duration: 0.12 }}
+                          className="inline-block font-mono tabular-nums"
+                        >
+                          {ratioTxt}
+                        </motion.span>
+                      </AnimatePresence>
                     </span>
-                    <h3 className="text-xs font-black text-slate-100 uppercase tracking-wide truncate">
-                      {cfg.nombre}
-                    </h3>
                   </div>
-                  <span className="text-[10px] font-mono tabular-nums font-bold text-sky-300 bg-sky-950/60 px-2 py-0.5 rounded-full border border-sky-800/60 shrink-0">
-                    <AnimatePresence mode="popLayout">
-                      <motion.span
-                        key={ratioTxt}
-                        initial={{ opacity: 0, y: -4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: 4 }}
-                        transition={{ duration: 0.12 }}
-                        className="inline-block font-mono tabular-nums"
-                      >
-                        {ratioTxt}
-                      </motion.span>
-                    </AnimatePresence>
-                  </span>
-                </div>
 
-                <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden mb-1.5">
-                  <div
-                    className={`${pctCol >= 100 ? 'bg-emerald-500' : 'bg-sky-500'} h-full rounded-full transition-[width] duration-300 ease-out`}
-                    style={{ width: `${pctCol}%` }}
-                  />
-                </div>
-
-                <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono tabular-nums">
-                  <span title={`${horasHoy.toFixed(1)}h completadas de ${horasPlanificadas.toFixed(1)}h planificadas`}>
-                    {horasHoy.toFixed(1)}h hoy
-                  </span>
-                  <span className={`font-bold ${pctCol >= 100 ? 'text-emerald-400' : 'text-sky-400'}`}>{pctCol}%</span>
-                </div>
-
-                {/* Botón Añadir Compacto */}
-                <button
-                  type="button"
-                  onClick={() => handleCrearActividad(catKey)}
-                  className="mt-2 h-8 w-full px-2.5 border border-dashed border-slate-700/70 hover:border-sky-500/50 hover:bg-sky-950/20 text-slate-400 hover:text-sky-300 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 active:scale-95 transition-[transform,colors] duration-150 group cursor-pointer"
-                  title={`Añadir actividad en ${cfg.nombre}`}
-                >
-                  <Plus className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
-                  <span>Añadir</span>
-                </button>
-              </div>
-
-              {/* Cuerpo de Tarjetas con Scroll Vertical Fluido (Pendientes + Completadas Separadas) */}
-              <div className="kanban-col-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 md:p-3 pb-28 md:pb-4 space-y-2.5 md:space-y-3 custom-scrollbar [&::-webkit-scrollbar]:hidden">
-                {cargando ? (
-                  /* Skeleton Loader limpio con dimensiones fijas para evitar FOUC y colapso flexbox */
-                  <div className="space-y-2.5">
-                    <div className="min-h-[140px] rounded-xl bg-slate-900/40 border border-slate-800/40 p-3 space-y-3 animate-pulse">
-                      <div className="flex justify-between items-center">
-                        <div className="w-16 h-4 bg-slate-800/60 rounded" />
-                        <div className="w-10 h-4 bg-slate-800/60 rounded" />
-                      </div>
-                      <div className="w-3/4 h-5 bg-slate-800/60 rounded mt-2" />
-                      <div className="w-1/2 h-4 bg-slate-800/40 rounded mt-3" />
-                    </div>
-                    <div className="min-h-[140px] rounded-xl bg-slate-900/40 border border-slate-800/40 p-3 space-y-3 animate-pulse opacity-60">
-                      <div className="flex justify-between items-center">
-                        <div className="w-16 h-4 bg-slate-800/60 rounded" />
-                        <div className="w-10 h-4 bg-slate-800/60 rounded" />
-                      </div>
-                      <div className="w-2/3 h-5 bg-slate-800/60 rounded mt-2" />
-                    </div>
+                  <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden mb-1.5">
+                    <div
+                      className={`${pctCol >= 100 ? 'bg-emerald-500' : 'bg-sky-500'} h-full rounded-full transition-[width] duration-300 ease-out`}
+                      style={{ width: `${pctCol}%` }}
+                    />
                   </div>
-                ) : (
-                  <>
-                    {/* Lista de Pendientes */}
-                    <div className="space-y-2.5 min-h-[24px]">
-                      {total === 0 ? (
-                        <div className="min-h-[110px] p-4 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-700/50 bg-slate-900/30 text-slate-400 text-center space-y-2 select-none group/empty">
-                          <div className="w-7 h-7 rounded-lg bg-slate-800/60 flex items-center justify-center text-slate-400 group-hover/empty:text-sky-400 transition-colors">
-                            {renderIconoCategoriaVida(cfg.icono, "w-3.5 h-3.5")}
-                          </div>
-                          <span className="text-[11px] font-semibold text-slate-400">Sin hábitos en {cfg.nombre.split(' ')[0]}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleCrearActividad(catKey)}
-                            className="text-[10px] font-bold text-sky-400 hover:text-sky-300 transition-colors cursor-pointer"
-                          >
-                            + Crear primer hábito
-                          </button>
+
+                  <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono tabular-nums">
+                    <span title={`${horasHoy.toFixed(1)}h completadas de ${horasPlanificadas.toFixed(1)}h planificadas`}>
+                      {horasHoy.toFixed(1)}h hoy
+                    </span>
+                    <span className={`font-bold ${pctCol >= 100 ? 'text-emerald-400' : 'text-sky-400'}`}>{pctCol}%</span>
+                  </div>
+
+                  {/* Botón Añadir Compacto */}
+                  <button
+                    type="button"
+                    onClick={() => handleCrearActividad(catKey)}
+                    className="mt-2 h-8 w-full px-2.5 border border-dashed border-slate-700/70 hover:border-sky-500/50 hover:bg-sky-950/20 text-slate-400 hover:text-sky-300 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 active:scale-95 transition-[transform,colors] duration-150 group cursor-pointer"
+                    title={`Añadir actividad en ${cfg.nombre}`}
+                  >
+                    <Plus className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
+                    <span>Añadir</span>
+                  </button>
+                </div>
+
+                {/* Cuerpo de Tarjetas con Scroll Vertical Fluido (Pendientes + Completadas Separadas) */}
+                <div className="kanban-col-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 md:p-3 pb-24 md:pb-8 space-y-2.5 md:space-y-3 custom-scrollbar [&::-webkit-scrollbar]:hidden">
+                  {cargando ? (
+                    /* Skeleton Loader limpio con dimensiones fijas para evitar FOUC y colapso flexbox */
+                    <div className="space-y-2.5">
+                      <div className="min-h-[140px] rounded-xl bg-slate-900/40 border border-slate-800/40 p-3 space-y-3 animate-pulse">
+                        <div className="flex justify-between items-center">
+                          <div className="w-16 h-4 bg-slate-800/60 rounded" />
+                          <div className="w-10 h-4 bg-slate-800/60 rounded" />
                         </div>
-                      ) : (
-                        <AnimatePresence mode="popLayout" initial={false}>
-                          {pendientes.map((act) => (
-                            <motion.div
-                              key={act.id}
-                              layout="position"
-                              initial={{ opacity: 0, y: 4 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              exit={{ opacity: 0, scale: 0.96, y: -4 }}
-                              transition={{ type: 'spring', stiffness: 550, damping: 45, mass: 0.75 }}
-                              className="overflow-hidden"
-                            >
-                              <TarjetaHabito
-                                actividad={act}
-                                subtareas={subtareasPorPadre.get(act.codigo_legado) || subtareasPorPadre.get(act.id) || EMPTY_ARRAY}
-                                metaVinculada={metasPorHabitoId.get(String(act.id)) || (act.codigo_legado ? metasPorHabitoId.get(String(act.codigo_legado)) : undefined) || (act as any).metaVinculada}
-                                actividadesVinculadas={actividadesPorHabitoId?.get(String(act.id)) || (act.codigo_legado ? actividadesPorHabitoId?.get(String(act.codigo_legado)) : undefined) || (act as any).actividadesVinculadas || EMPTY_ARRAY}
-                                optimisticCompletado={optimisticCompletados[act.id]}
-                                onToggleCompletar={handleToggleCompletar}
-                                onAbrirAvance={handleAbrirAvance}
-                                onToggleSubtarea={toggleSubtarea}
-                                onEditar={handleEditarActividad}
-                                onEliminar={handleSolicitarEliminarActividad}
-                                onAbrirMeta360={handleAbrirMeta360}
-                              />
-                            </motion.div>
-                          ))}
-                        </AnimatePresence>
-                      )}
-                    </div>
-
-                    {/* Sección de Completadas */}
-                    {completadas.length > 0 && (
-                      <div className="pt-2 border-t border-slate-800/60 space-y-2">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block px-1 font-mono tabular-nums">
-                          {filtroTemporal === 'HOY' ? 'Completadas Hoy' : 'Completadas'} ({completadas.length})
-                        </span>
-                        <AnimatePresence mode="popLayout" initial={false}>
-                          {completadas.map((act) => (
-                            <motion.div
-                              key={act.id}
-                              layout="position"
-                              initial={{ opacity: 0, y: 4 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              exit={{ opacity: 0, scale: 0.96, y: -4 }}
-                              transition={{ type: 'spring', stiffness: 550, damping: 45, mass: 0.75 }}
-                              className="overflow-hidden"
-                            >
-                              <TarjetaHabito
-                                actividad={act}
-                                subtareas={subtareasPorPadre.get(act.codigo_legado) || subtareasPorPadre.get(act.id) || EMPTY_ARRAY}
-                                metaVinculada={metasPorHabitoId.get(String(act.id)) || (act.codigo_legado ? metasPorHabitoId.get(String(act.codigo_legado)) : undefined) || (act as any).metaVinculada}
-                                actividadesVinculadas={actividadesPorHabitoId?.get(String(act.id)) || (act.codigo_legado ? actividadesPorHabitoId?.get(String(act.codigo_legado)) : undefined) || (act as any).actividadesVinculadas || EMPTY_ARRAY}
-                                optimisticCompletado={optimisticCompletados[act.id]}
-                                onToggleCompletar={handleToggleCompletar}
-                                onAbrirAvance={handleAbrirAvance}
-                                onToggleSubtarea={toggleSubtarea}
-                                onEditar={handleEditarActividad}
-                                onEliminar={handleSolicitarEliminarActividad}
-                                onAbrirMeta360={handleAbrirMeta360}
-                              />
-                            </motion.div>
-                          ))}
-                        </AnimatePresence>
+                        <div className="w-3/4 h-5 bg-slate-800/60 rounded mt-2" />
+                        <div className="w-1/2 h-4 bg-slate-800/40 rounded mt-3" />
                       </div>
-                    )}
-                  </>
-                )}
+                      <div className="min-h-[140px] rounded-xl bg-slate-900/40 border border-slate-800/40 p-3 space-y-3 animate-pulse opacity-60">
+                        <div className="flex justify-between items-center">
+                          <div className="w-16 h-4 bg-slate-800/60 rounded" />
+                          <div className="w-10 h-4 bg-slate-800/60 rounded" />
+                        </div>
+                        <div className="w-2/3 h-5 bg-slate-800/60 rounded mt-2" />
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Lista de Pendientes */}
+                      <div className="space-y-2.5 min-h-[24px]">
+                        {total === 0 ? (
+                          <div className="portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-8 px-4 text-center max-w-md mx-auto select-none">
+                            <div className="w-6 h-6 text-slate-500 mx-auto mb-2.5 flex items-center justify-center">
+                              {renderIconoCategoriaVida(cfg.icono, "w-6 h-6 text-slate-500")}
+                            </div>
+                            <p className="text-xs font-medium text-slate-300 mb-1">
+                              {hayFiltrosActivos
+                                ? `Sin coincidencias en ${cfg.nombre.split(' ')[0]}`
+                                : `Sin hábitos en ${cfg.nombre.split(' ')[0]}`}
+                            </p>
+                            <p className="text-[11px] text-slate-500 mb-3">
+                              {hayFiltrosActivos
+                                ? 'Ajusta los filtros activos para ver más hábitos.'
+                                : 'Añade un hábito para activar este pilar.'}
+                            </p>
+                            {hayFiltrosActivos ? (
+                              <button
+                                type="button"
+                                onClick={limpiarFiltros}
+                                className="h-7 px-3 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                              >
+                                <RotateCcw className="w-3 h-3" strokeWidth={1.75} aria-hidden="true" />
+                                <span>Limpiar filtros</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleCrearActividad(catKey)}
+                                className="h-7 px-3 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" strokeWidth={1.75} aria-hidden="true" />
+                                <span>Nuevo Hábito</span>
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <AnimatePresence mode="popLayout" initial={false}>
+                            {pendientes.map((act) => (
+                              <motion.div
+                                key={act.id}
+                                layout="position"
+                                initial={{ opacity: 0, y: 4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, scale: 0.96, y: -4 }}
+                                transition={{ type: 'spring', stiffness: 550, damping: 45, mass: 0.75 }}
+                                className="overflow-hidden"
+                              >
+                                <TarjetaHabito
+                                  actividad={act}
+                                  subtareas={subtareasPorPadre.get(act.codigo_legado) || subtareasPorPadre.get(act.id) || EMPTY_ARRAY}
+                                  metaVinculada={metasPorHabitoId.get(String(act.id)) || (act.codigo_legado ? metasPorHabitoId.get(String(act.codigo_legado)) : undefined) || act.metaVinculada}
+                                  actividadesVinculadas={actividadesPorHabitoId?.get(String(act.id)) || (act.codigo_legado ? actividadesPorHabitoId?.get(String(act.codigo_legado)) : undefined) || (act as unknown as { actividadesVinculadas?: ActividadesVinculadasProp }).actividadesVinculadas || EMPTY_ARRAY}
+                                  optimisticCompletado={optimisticCompletados[act.id]}
+                                  onToggleCompletar={handleToggleCompletar}
+                                  onAbrirAvance={handleAbrirAvance}
+                                  onToggleSubtarea={toggleSubtarea}
+                                  onEditar={handleEditarActividad}
+                                  onEliminar={handleSolicitarEliminarActividad}
+                                  onAbrirMeta360={handleAbrirMeta360}
+                                />
+                              </motion.div>
+                            ))}
+                          </AnimatePresence>
+                        )}
+                      </div>
+
+                      {/* Sección de Completadas */}
+                      {completadas.length > 0 && (
+                        <div className="pt-2 border-t border-slate-800/60 space-y-2">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block px-1 font-mono tabular-nums">
+                            {filtroTemporal === 'HOY' ? 'Completadas Hoy' : 'Completadas'} ({completadas.length})
+                          </span>
+                          <AnimatePresence mode="popLayout" initial={false}>
+                            {completadas.map((act) => (
+                              <motion.div
+                                key={act.id}
+                                layout="position"
+                                initial={{ opacity: 0, y: 4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, scale: 0.96, y: -4 }}
+                                transition={{ type: 'spring', stiffness: 550, damping: 45, mass: 0.75 }}
+                                className="overflow-hidden"
+                              >
+                                <TarjetaHabito
+                                  actividad={act}
+                                  subtareas={subtareasPorPadre.get(act.codigo_legado) || subtareasPorPadre.get(act.id) || EMPTY_ARRAY}
+                                  metaVinculada={metasPorHabitoId.get(String(act.id)) || (act.codigo_legado ? metasPorHabitoId.get(String(act.codigo_legado)) : undefined) || act.metaVinculada}
+                                  actividadesVinculadas={actividadesPorHabitoId?.get(String(act.id)) || (act.codigo_legado ? actividadesPorHabitoId?.get(String(act.codigo_legado)) : undefined) || (act as unknown as { actividadesVinculadas?: ActividadesVinculadasProp }).actividadesVinculadas || EMPTY_ARRAY}
+                                  optimisticCompletado={optimisticCompletados[act.id]}
+                                  onToggleCompletar={handleToggleCompletar}
+                                  onAbrirAvance={handleAbrirAvance}
+                                  onToggleSubtarea={toggleSubtarea}
+                                  onEditar={handleEditarActividad}
+                                  onEliminar={handleSolicitarEliminarActividad}
+                                  onAbrirMeta360={handleAbrirMeta360}
+                                />
+                              </motion.div>
+                            ))}
+                          </AnimatePresence>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Modal Canónico ActividadFlow */}
       <ModalActividadFlow

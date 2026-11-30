@@ -11950,3 +11950,84 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewPortafolio-*.js` en **69.27 kB** gzip 18.03 kB; `ViewDetalle360-*.js` en **179.97 kB** gzip 42.28 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-HABITOS-01: Refinamiento Quirúrgico de Toolbar y Controles de Filtro en Vista Hábitos (Paridad Editorial Calendario/Kanban/Portafolio con Preservación 100% de Funciones)] (Fase 8.56)
+
+#### 1. Toolbar Ejecutiva Unificada en 1 Línea (`src/components/Views/ViewHabitos.tsx`)
+- **Chasis Fijo Canónico:** `<header className="shrink-0 overflow-visible relative z-30 bg-[#040711] border-b border-white/[0.06]">` con `role="toolbar"`, `min-h-[44px] sm:h-12`, iconos Lucide `w-3.5 h-3.5 strokeWidth={1.75}` y separador `w-px h-4 bg-white/[0.07]`.
+- **Controles:** Identidad minimalista (`Activity` + `"Hábitos & Vida"`) a la izquierda; selector segmentado Linear (`role="tablist"` con `Tablero`, `Metas`, `Dashboard` y `motion.div layoutId="subtab-habitos-indicator"`) + acción primaria Cobalt única **`+ Nuevo Hábito`** (`#btn-nuevo-habito-header`, `h-7 px-2.5 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border-sky-500/30`) a la derecha.
+
+#### 2. Barra Compacta de Filtros y Popover Unificado (`src/components/Habitos/TableroHabitos.tsx`)
+- **Controles Directos de Uso Constante:** Selector segmentado en 1 clic de **Horizonte Temporal** (`Hoy` / `Semana` / `Todo`), contador reactivo diario `font-mono tabular-nums` (`{completadosHoy}/{total} · {pctCumplimiento}%`), acceso condicional **`360°`** cuando hay una Meta seleccionada, **Buscador Compacto Ghost** (`h-7`, botón `X`) y botón Ghost condicional **`RotateCcw`** (enlazado además al atajo global `'pmo:clear-filters'` / `X`).
+- **Popover Unificado (`#popover-filtros-unificados-habitos`):** Disparado desde botón Ghost `SlidersHorizontal` con punto Cobalt (`bg-sky-400`) y contador tabular solo cuando hay filtros secundarios activos; chasis `bg-[#0B1221]/95 backdrop-blur-xl border-white/[0.08] rounded-xl shadow-2xl p-3.5` con cierre LIFO (`Escape` + clic fuera) consolidando **Tipo de Compromiso** (`Todos`, `Hábitos`, `Puntuales`, `Con Racha` con conteos), **Meta Estratégica** (`SelectIconicoCobalt` `#filtro-meta-select` + acceso `360°`), **Ordenar por** (`Por Hora`, `Por Metas`, `Alfabético A-Z`, `Por Prioridad`, `Mayor Racha`) y acción **`Limpiar`**.
+- **Erradicación de `any`:** Eliminadas las 9 coerciones `any` preexistentes en `TableroHabitos.tsx` mediante `EMPTY_ARRAY: never[]`, `leerCampoTextoExtra` y `ActividadesVinculadasProp`. Se mantuvieron intactos los 5 KPIs Bento, `TarjetaHabito`, las tabs móviles de categoría y todos los modales.
+
+#### 3. Certificación QA y Desempeño
+- **Cero Coerciones `any`:** Verificado vía búsqueda estática en `ViewHabitos.tsx` y `TableroHabitos.tsx` (0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewHabitos-*.js` en **198.25 kB** gzip 45.73 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-HABITOS-02: Refinamiento de TarjetaHabito.tsx bajo ADN .portal-surface, Contraste Real en Indicadores/Chips y KPIs Bento Elevados] (Fase 8.57)
+
+#### 1. Tarjetas de Hábito con ADN `.portal-surface` e Indicadores Contrastados (`src/components/Habitos/TarjetaHabito.tsx`)
+- **Chasis y Barra Lateral Absoluta (`w-1`):** Contenedor `portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 pl-4 space-y-2.5` con barra lateral absoluta `w-1 rounded-l-xl` (`bg-emerald-400` completado hoy, `bg-amber-500` alta prioridad o mora, `catConfig.colorBarra` color semántico de categoría cuando está pendiente).
+- **Cabecera, Check Diario y Acciones Hover:** Pill violeta canónica para código (`bg-violet-500/15 text-violet-300 border-violet-500/30`), check diario en 1 clic nítido (`bg-emerald-500/20 border-emerald-400/50 text-emerald-300` vs `bg-[#040711]/60 border-slate-700 hover:border-sky-400`), título `text-[13.5px] font-bold text-slate-100`, y botones secundarios **Editar** + **Eliminar** con hover puro en escritorio y accesibilidad táctil en móvil (`opacity-80 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100`).
+- **Sub-Chips Profundos con Contraste Real:** Todos los indicadores neutros (fecha, ciclo, rescate mínimo, checklist, racha `0d` en hábitos recurrentes) emplean `bg-[#040711]/70 border border-slate-800/80` para separarse nítidamente del fondo `#0D1526` de la tarjeta; acentos semánticos dedicados para Racha activa (`amber-500/10 border-amber-500/30 text-amber-300`), Meta vinculada (`violet-500/15 border-violet-500/30 text-violet-300`), Horario (`sky-500/10 border-sky-500/25 text-sky-300`), Google Calendar (`sky-500/10`) y costo `S/` (`emerald-500/10`).
+- **Erradicación de `any`:** Eliminadas todas las coerciones `any` en `TarjetaHabito.tsx` (incluyendo `areHabitoPropsEqual`) mediante `ActividadVinculadaLigera` y helpers puros (`leerTextoExtra`, `leerNumeroExtra`, `leerValorExtra`).
+
+#### 2. Contraste de Tarjetas KPI Bento (`src/components/Habitos/TableroHabitos.tsx`)
+- Elevación de las 5 tarjetas KPI superiores (`Racha Activa`, `Cumplimiento`, `Balance Vida`, `Radar Control`, `Bienestar`) mediante `.portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3`, diferenciándolas limpiamente del lienzo `#040711` con cifras en `font-mono tabular-nums`, preservando 100% de IDs DOM y sin tocar la toolbar de `[REQ-UX-HABITOS-01]`.
+
+#### 3. Certificación QA y Desempeño
+- **Cero Coerciones `any`:** Verificado vía búsqueda estática en `TarjetaHabito.tsx` y `TableroHabitos.tsx` (0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewHabitos-*.js` en **198.67 kB** gzip 45.74 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-HABITOS-03: Refinamiento Visual de Subpestañas Metas y Dashboard/Heatmap en Hábitos bajo Estándar .portal-surface (Preservación 100% de Funciones y Gráficos)] (Fase 8.58)
+
+#### 1. Subpestaña Metas y Planes (`src/components/Habitos/Metas/ViewMetasPlanes.tsx`)
+- **Tarjetas con ADN `.portal-surface` y Barra Lateral (`w-1`):** Migración de tarjetas de meta a `portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-4.5 relative group` con barra lateral absoluta `w-1 rounded-l-xl` (`bg-rose-500` crítica, `bg-amber-500` en riesgo, `bg-emerald-400` lograda/adelantada, `cfg?.colorBarra || 'bg-sky-500'` por categoría).
+- **Jerarquía, Chips Oscuros y Acciones:** Pill violeta canónica para códigos (`bg-violet-500/15 text-violet-300 border-violet-500/30`), sub-chips contrastados `bg-[#040711]/70 border border-slate-800/80` para estado, proyección, hitos, hábitos vinculados, volumen y fechas; hover puro desktop con accesibilidad táctil móvil en Editar/Eliminar (`opacity-80 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100`) y conservación permanente de botones `360°` / `Vista Detallada 360°`.
+- **Respiración Táctil:** Incorporado `overscroll-contain pb-24 md:pb-8` en `#view-metas-planes-container` para evitar recorte sobre `BottomNavMobile`.
+
+#### 2. Subpestaña Dashboard Analítico y Heatmap (`src/components/Habitos/Dashboard/`)
+- **`DashboardHabitos.tsx`:** Contenedor `#dashboard-habitos-container` con `overscroll-contain pb-24 md:pb-8`.
+- **`BentoMetricasHero.tsx`:** Unificación de los 4 bloques KPI Hero (`Score Diario`, `Racha y Momentum`, `Tasa Mensual 30D`, `Energía / Bienestar`) en `portal-surface bg-[#0D1526]/90 p-4 rounded-xl border border-slate-800/80 hover:border-sky-500/40`, preservando el anillo SVG radial y cifras en `font-mono tabular-nums`.
+- **`HeatmapConsistencia.tsx`:** Marco `.portal-surface bg-[#0D1526]/90`, pill violeta `"16 semanas"`, matriz encapsulada en sub-caja `bg-[#040711]/60 border border-slate-800/80 rounded-xl p-3`, contraste escalonado de celdas (vacías `bg-slate-900/80 border-slate-800/70` hasta `bg-sky-400`), anillo Cobalt para el día actual (`ring-1 ring-sky-400/70 ring-offset-1 ring-offset-[#040711]`) y leyenda sincronizada con indicador `Hoy`.
+- **`RadarBalanceVida.tsx`:** Envoltorio `.portal-surface bg-[#0D1526]/90`, lienzo SVG hexagonal en `bg-[#040711]/60 border border-slate-800/80 rounded-xl` y 6 chips de pilares de vida en `bg-[#040711]/70 border border-slate-800/80`.
+- **`MetasCuantitativas.tsx`, `TablaRendimiento.tsx` y `GraficoDesfaseEsfuerzo.tsx`:** Elevación a `.portal-surface bg-[#0D1526]/90`, sub-tarjetas/tablas/KPIs en `bg-[#040711]/60 border border-slate-800/80`, pill violeta `Lead / Lag` y erradicación total de 8 coerciones `any` preexistentes mediante tipos `unknown` y helpers puros (`leerCampoStr`, `leerTextoExtra`), conservando 100% de compatibilidad con `dashboardHabitosHelpers.test.ts`.
+
+#### 3. Certificación QA y Desempeño
+- **Cero Coerciones `any`:** Verificado estáticamente en los 8 archivos modificados (`ZERO_ANY_OK`, 0 coincidencias).
+- **Límite de Alcance:** Intactos `ViewHabitos.tsx`, `TableroHabitos.tsx` y `TarjetaHabito.tsx` (cero cambios en esta fase).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewHabitos-*.js` en **200.97 kB** gzip 46.13 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-HABITOS-04: Paridad Móvil Táctil (FAB Cobalt, Aire Inferior sobre BottomNavMobile, Subtabs Deslizables) y Estados Vacíos Editoriales en Hábitos] (Fase 8.59)
+
+#### 1. Paridad Móvil Táctil (`src/components/Views/ViewHabitos.tsx` y `src/components/Habitos/TableroHabitos.tsx`)
+- **Subtabs Deslizables en Móvil (`ViewHabitos.tsx`):** El selector segmentado (`Tablero` / `Metas` / `Dashboard`) adopta `overflow-x-auto max-w-full flex-nowrap scrollbar-none` con `shrink-0 whitespace-nowrap` en cada pestaña, evitando cortes o desbordes en pantallas de 360–412px.
+- **FAB Flotante Cobalt (`#fab-nuevo-habito-movil`, `md:hidden`):** Añadido botón flotante `fixed bottom-20 right-4 z-30 w-11 h-11 rounded-full bg-sky-500/90 hover:bg-sky-400 text-white shadow-lg shadow-sky-500/25 flex items-center justify-center md:hidden` (`aria-label="Nuevo Hábito"`) conectado directamente a `ModalActividadFlow` sobre `BottomNavMobile`.
+- **Aire Inferior y Scroll Fluido (`TableroHabitos.tsx`):** Aplicado `pb-24 md:pb-8 overscroll-contain` en el contenedor scrollable principal del tablero y en `.kanban-col-body` para que la última tarjeta nunca quede cubierta por `BottomNavMobile` ni por el FAB.
+
+#### 2. Estados Vacíos Editoriales Unificados (`TableroHabitos.tsx` y `ViewMetasPlanes.tsx`)
+- **Chasis Canónico Sobrio:** Unificación de estados vacíos (tanto "0 hábitos/metas creados" como "0 resultados con filtros activos") bajo `portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-10 px-6 text-center max-w-md mx-auto`, icono discreto `w-6 h-6 text-slate-500 mx-auto mb-2.5` (`strokeWidth={1.75}`), mensaje contextual y acción directa en Cobalt (`Limpiar filtros` o `Nuevo Hábito` / `Nueva Meta`).
+- **Estado Vacío Global y por Columna (`TableroHabitos.tsx`):** Incorporado conteo `totalVisiblesTablero` (respetando UndoDelete) para renderizar el estado vacío editorial global cuando no hay hábitos visibles, además de armonizar el estado vacío interno de pilares individuales sin registros.
+
+#### 3. Certificación QA y Desempeño
+- **Cero Coerciones `any`:** Verificado estáticamente en `ViewHabitos.tsx`, `TableroHabitos.tsx` y `ViewMetasPlanes.tsx` (`ZERO_ANY_OK`, 0 coincidencias).
+- **Límite de Alcance:** Intactos `TarjetaHabito.tsx` y los 7 componentes de `src/components/Habitos/Dashboard/`.
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewHabitos-*.js` en **204.63 kB** gzip 46.76 kB; `main-*.js` en **447.73 kB** < 500 kB).

@@ -17,101 +17,89 @@ export const ViewHabitos: React.FC = () => {
   return (
     <div id="vista-habitos-wrapper" className="flex-1 flex flex-col h-full w-full overflow-hidden bg-[#040711]">
       {/* ================================================================= */}
-      {/* CABECERA MAESTRA UNIFICADA CON SELECTOR DE SUBPESTAÑAS COBALT     */}
+      {/* TOOLBAR EJECUTIVA UNIFICADA DE HÁBITOS & VIDA (REQ-UX-HABITOS-01) */}
       {/* ================================================================= */}
-      <div className="px-2.5 sm:px-4 lg:px-6 py-2 sm:py-3 bg-[#0D1526]/90 backdrop-blur-md border-b border-slate-800/80 shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
-        {/* Identidad del Módulo */}
-        <div className="flex items-center justify-between sm:justify-start gap-2.5 sm:gap-3">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <div className="p-2 bg-[#0B132B] text-sky-400 border border-slate-800/80 rounded-xl shrink-0">
-              <Activity className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={1.75} />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <h2 className="text-sm sm:text-lg font-black text-slate-100 leading-tight truncate">
-                  Hábitos & Vida
-                </h2>
-                <span className="text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full bg-sky-950/60 text-sky-300 border border-sky-800/60 shrink-0">
-                  SaaS Personal
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 font-medium hidden sm:block">
-                Gestión integral de hábitos, metas estratégicas y analítica de consistencia
-              </p>
-            </div>
+      <header className="shrink-0 overflow-visible relative z-30 bg-[#040711] border-b border-white/[0.06]">
+        <div
+          role="toolbar"
+          aria-label="Barra de herramientas de Hábitos y Vida"
+          className="min-h-[44px] sm:h-12 px-3 sm:px-5 py-1.5 sm:py-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 overflow-visible relative"
+        >
+          {/* Zona Izquierda: Identidad Minimalista */}
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
+            <Activity className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <h2 className="text-sm font-semibold tracking-tight text-slate-100 truncate">
+              Hábitos & Vida
+            </h2>
           </div>
 
-          {/* Botón Primario en Móvil (40px ergonómico con gradiente aeroespacial) */}
-          <button
-            type="button"
-            id="btn-nuevo-habito-header-movil"
-            onClick={() => setModalActividadAbierto(true)}
-            className="sm:hidden h-10 px-3.5 rounded-xl bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 hover:from-sky-500 hover:to-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition-[transform,box-shadow] duration-150 shadow-[0_0_15px_rgba(56,189,248,0.28)] border border-sky-400/40 active:scale-95 cursor-pointer shrink-0"
-            title="Registrar nuevo hábito"
-          >
-            <Plus className="w-4 h-4" strokeWidth={2} />
-            <span>Hábito</span>
-          </button>
-        </div>
+          {/* Zona Derecha: Subpestañas Segmentadas + Separador + CTA Cobalt Único */}
+          <div className="flex items-center gap-1.5 flex-1 sm:flex-initial justify-end min-w-0">
+            {/* Selector de Subpestañas Compacto Estilo Linear (Deslizable en Móvil) */}
+            <div
+              role="tablist"
+              aria-label="Navegación estratégica del módulo de Hábitos y Vida"
+              className="h-7 inline-flex items-center p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.06] gap-0.5 overflow-x-auto max-w-full flex-nowrap scrollbar-none"
+            >
+              {[
+                { id: 'tablero' as const, etiqueta: 'Tablero', icono: LayoutGrid },
+                { id: 'metas' as const, etiqueta: 'Metas', icono: Target },
+                { id: 'dashboard' as const, etiqueta: 'Dashboard', icono: Activity }
+              ].map((tab) => {
+                const estaActiva = tabActiva === tab.id;
+                const Icono = tab.icono;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={estaActiva}
+                    id={`subtab-habitos-${tab.id}`}
+                    onClick={() => startTabTransition(() => setTabActiva(tab.id))}
+                    className={`relative h-6 px-2 sm:px-2.5 rounded-md text-xs font-medium transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer select-none shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                      estaActiva
+                        ? 'text-sky-200'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    {estaActiva && (
+                      <motion.div
+                        layoutId="subtab-habitos-indicator"
+                        className="absolute inset-0 rounded-md bg-sky-500/15 border border-sky-500/30 shadow-sm"
+                        transition={SPRING_SNAPPY}
+                      />
+                    )}
+                    <span className="relative z-10 inline-flex items-center gap-1.5">
+                      <Icono className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                      <span>{tab.etiqueta}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
-        {/* Controles de Navegación y Acción Primaria Desktop */}
-        <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-3 flex-wrap sm:flex-nowrap">
-          {/* SELECTOR ESTRATÉGICO DE SUBPESTAÑAS: Segmented Control Flotante Glassmorphism */}
-          <div
-            role="tablist"
-            aria-label="Navegación estratégica del módulo de Hábitos y Vida"
-            className="inline-flex p-1 bg-[#040711]/80 backdrop-blur-md rounded-2xl border border-slate-800/80 gap-1 text-xs w-full sm:w-auto justify-between sm:justify-start shadow-inner shrink-0"
-          >
-            {[
-              { id: 'tablero' as const, etiqueta: 'Tablero', icono: LayoutGrid },
-              { id: 'metas' as const, etiqueta: 'Metas', icono: Target },
-              { id: 'dashboard' as const, etiqueta: 'Dashboard', icono: Activity }
-            ].map((tab) => {
-              const estaActiva = tabActiva === tab.id;
-              const Icono = tab.icono;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={estaActiva}
-                  id={`subtab-habitos-${tab.id}`}
-                  onClick={() => startTabTransition(() => setTabActiva(tab.id))}
-                  className={`relative flex-1 sm:flex-initial h-9 px-3 rounded-xl text-xs font-semibold active:scale-[0.97] transition-[transform,colors] duration-150 flex items-center justify-center gap-1.5 cursor-pointer select-none shrink-0 ${
-                    estaActiva
-                      ? 'text-sky-300 font-bold'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/30'
-                  }`}
-                >
-                  {estaActiva && (
-                    <motion.div
-                      layoutId="subtab-habitos-indicator"
-                      className="absolute inset-0 rounded-xl bg-sky-500/15 border border-sky-500/40 shadow-[0_0_15px_rgba(56,189,248,0.22)]"
-                      transition={SPRING_SNAPPY}
-                    />
-                  )}
-                  <span className="relative z-10 flex items-center gap-1.5">
-                    <Icono className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-                    <span>{tab.etiqueta}</span>
-                  </span>
-                </button>
-              );
-            })}
+            <span
+              role="separator"
+              aria-orientation="vertical"
+              className="w-px h-4 bg-white/[0.07] mx-0.5 shrink-0"
+            />
+
+            {/* Acción Primaria Única (+ Nuevo Hábito en Cobalt) */}
+            <button
+              type="button"
+              id="btn-nuevo-habito-header"
+              onClick={() => setModalActividadAbierto(true)}
+              className="h-7 px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+              title="Registrar nuevo hábito o compromiso personal"
+              aria-label="Nuevo Hábito"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="hidden sm:inline">Nuevo</span>
+              <span>Hábito</span>
+            </button>
           </div>
-
-          {/* Botón Primario Desktop: Registrar Nuevo Hábito con Tokens Aeroespaciales */}
-          <button
-            type="button"
-            id="btn-nuevo-habito-header"
-            onClick={() => setModalActividadAbierto(true)}
-            className="hidden sm:flex h-10 px-4 rounded-xl bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 hover:from-sky-500 hover:to-cyan-400 text-slate-950 font-bold text-xs items-center gap-2 transition-[transform,box-shadow] duration-150 shadow-[0_0_20px_rgba(56,189,248,0.28)] border border-sky-400/40 active:scale-95 cursor-pointer shrink-0 group"
-            title="Registrar nuevo hábito o compromiso personal"
-          >
-            <Plus className="w-4 h-4 group-hover:rotate-90 transition-transform duration-200" strokeWidth={2} />
-            <span>Nuevo Hábito / Actividad</span>
-          </button>
         </div>
-      </div>
+      </header>
 
       {/* ================================================================= */}
       {/* VISTA CONDICIONAL SEGÚN SUBPESTAÑA ACTIVA                         */}
@@ -136,6 +124,18 @@ export const ViewHabitos: React.FC = () => {
           </motion.div>
         </AnimatePresence>
       </div>
+
+      {/* FAB Flotante Cobalt Exclusivo Móvil (REQ-UX-HABITOS-04) */}
+      <button
+        type="button"
+        id="fab-nuevo-habito-movil"
+        onClick={() => setModalActividadAbierto(true)}
+        aria-label="Nuevo Hábito"
+        title="Registrar nuevo hábito o compromiso personal"
+        className="fixed bottom-20 right-4 z-30 w-11 h-11 rounded-full bg-sky-500/90 hover:bg-sky-400 text-white shadow-lg shadow-sky-500/25 flex items-center justify-center md:hidden transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/80"
+      >
+        <Plus className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
+      </button>
 
       {/* Modal Canónico ActividadFlow para creación directa */}
       {modalActividadAbierto && (

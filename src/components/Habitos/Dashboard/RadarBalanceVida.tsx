@@ -52,11 +52,11 @@ export const RadarBalanceVida: React.FC<RadarBalanceVidaProps> = ({ pilarCounts 
   const niveles = [0.25, 0.5, 0.75, 1.0];
 
   return (
-    <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl border border-slate-800/40 shadow-cobalt-1 flex flex-col justify-between h-full">
+    <div className="portal-surface bg-[#0D1526]/90 p-4 sm:p-5 rounded-xl border border-slate-800/80 flex flex-col justify-between h-full">
       {/* CABECERA WIDGET */}
-      <div className="flex items-center justify-between pb-3 border-b border-slate-800/60 mb-3">
+      <div className="flex items-center justify-between pb-3 border-b border-slate-800/80 mb-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-sky-950/60 flex items-center justify-center text-sky-400">
+          <div className="w-8 h-8 rounded-lg bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
             <PieChart className="w-4 h-4" strokeWidth={1.75} />
           </div>
           <div>
@@ -68,13 +68,13 @@ export const RadarBalanceVida: React.FC<RadarBalanceVidaProps> = ({ pilarCounts 
             </p>
           </div>
         </div>
-        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-800/80 text-slate-300 font-mono tabular-nums">
+        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg bg-[#040711]/70 border border-slate-800/80 text-slate-200 font-mono tabular-nums">
           {Object.values(pilarCounts).filter((c) => c > 0).length} / 6 activas
         </span>
       </div>
 
       {/* CANVAS RADAR SVG INTERACTIVO */}
-      <div className="flex-1 flex items-center justify-center relative py-2">
+      <div className="flex-1 flex items-center justify-center relative py-2 rounded-xl bg-[#040711]/60 border border-slate-800/80 mb-3">
         <svg
           viewBox={`0 0 ${size} ${size}`}
           className="w-full max-w-[280px] sm:max-w-[310px] h-auto overflow-visible"
@@ -184,14 +184,14 @@ export const RadarBalanceVida: React.FC<RadarBalanceVidaProps> = ({ pilarCounts 
       </div>
 
       {/* LEYENDA INFERIOR DE 6 PILARES */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-3 border-t border-slate-800/60 shrink-0">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-3 border-t border-slate-800/80 shrink-0">
         {ORDEN_PILARES.map((cat) => {
           const cfg = CATEGORIAS_VIDA_MAP[cat];
           const count = pilarCounts[cat] || 0;
           return (
             <div
               key={cat}
-              className="flex items-center justify-between px-2 py-1 rounded-lg bg-slate-900/60 border border-slate-800/40 text-[10.5px]"
+              className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#040711]/70 border border-slate-800/80 text-[10.5px]"
             >
               <div className="flex items-center gap-1.5 truncate">
                 <span className={`w-2 h-2 rounded-full shrink-0 ${cfg ? cfg.colorBarra : 'bg-slate-400'}`} />

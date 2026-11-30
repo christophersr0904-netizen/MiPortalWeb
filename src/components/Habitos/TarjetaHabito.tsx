@@ -4,7 +4,7 @@ import type { ActividadPersonal, SubtareaPaso, AlcanceRecurrencia, MetaPlanRecor
 import { CATEGORIAS_VIDA_MAP } from '../../types';
 import { ListaSubtareas } from '../Subtareas/ListaSubtareas';
 import {
-  Check, Flame, Calendar, Clock, Trash2,
+  Check, Flame, Calendar, Clock, Trash2, Edit3,
   HeartPulse, BookOpen, Briefcase, Wallet, Users, Coffee, AlertTriangle,
   Target, ListTodo, Repeat, TrendingUp, CalendarCheck2
 } from 'lucide-react';
@@ -46,11 +46,38 @@ export const renderIconoCategoriaVida = (icono: string, className = "w-3 h-3") =
   }
 };
 
+export interface ActividadVinculadaLigera {
+  id?: string;
+  codigo_legado?: string;
+  nombre_actividad?: string;
+  descripcion_paso?: string;
+  nombre?: string;
+  estado?: string;
+  completado?: boolean;
+}
+
+function leerTextoExtra(obj: unknown, key: string): string {
+  if (!obj || typeof obj !== 'object') return '';
+  const val = (obj as Record<string, unknown>)[key];
+  return typeof val === 'string' ? val : '';
+}
+
+function leerNumeroExtra(obj: unknown, key: string): number | undefined {
+  if (!obj || typeof obj !== 'object') return undefined;
+  const val = (obj as Record<string, unknown>)[key];
+  return typeof val === 'number' ? val : undefined;
+}
+
+function leerValorExtra(obj: unknown, key: string): unknown {
+  if (!obj || typeof obj !== 'object') return undefined;
+  return (obj as Record<string, unknown>)[key];
+}
+
 export interface TarjetaHabitoProps {
   actividad: ActividadPersonal;
   subtareas: SubtareaPaso[];
   metaVinculada?: MetaPlanRecord;
-  actividadesVinculadas?: any[];
+  actividadesVinculadas?: ActividadVinculadaLigera[];
   optimisticCompletado?: boolean;
   onToggleCompletar: (actividad: ActividadPersonal, completadoDeseado: boolean) => Promise<{ actividadActualizada: ActividadPersonal; esRepetida: boolean; nuevaRacha: number }>;
   onRegistrarAvance?: (actividad: ActividadPersonal, valor: number) => Promise<{ actividadActualizada: ActividadPersonal; rachaRescatada: boolean; metaCompletada: boolean }>;
@@ -79,20 +106,20 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
   // FIX-HABITOS-CARD-TITLE-RENDER-106: Resolución defensiva del título y código del hábito
   const tituloHabito =
     actividad.nombre_actividad ||
-    (actividad as any).nombre ||
-    (actividad as any).Nombre_Actividad ||
-    (actividad as any).Nombre ||
-    (actividad as any).titulo ||
-    (actividad as any).Titulo ||
-    (actividad as any).actividad ||
-    (actividad as any).descripcion ||
-    (actividad as any).nombre_tarea_actividad ||
+    leerTextoExtra(actividad, 'nombre') ||
+    leerTextoExtra(actividad, 'Nombre_Actividad') ||
+    leerTextoExtra(actividad, 'Nombre') ||
+    leerTextoExtra(actividad, 'titulo') ||
+    leerTextoExtra(actividad, 'Titulo') ||
+    leerTextoExtra(actividad, 'actividad') ||
+    leerTextoExtra(actividad, 'descripcion') ||
+    leerTextoExtra(actividad, 'nombre_tarea_actividad') ||
     'Hábito sin título';
 
   const codigoHabito =
     actividad.codigo_legado ||
-    (actividad as any).codigo ||
-    (actividad as any).Codigo ||
+    leerTextoExtra(actividad, 'codigo') ||
+    leerTextoExtra(actividad, 'Codigo') ||
     '';
 
   const catConfig = CATEGORIAS_VIDA_MAP[actividad.categoria_vida] || CATEGORIAS_VIDA_MAP.SALUD_DEPORTE;
@@ -158,7 +185,9 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
   };
 
   const metaAsociada = metaVinculada || actividad.metaVinculada;
-  const actividadesAsociadas = actividadesVinculadas || actividad.actividadesVinculadas || [];
+  const actividadesAsociadas: ActividadVinculadaLigera[] =
+    actividadesVinculadas ||
+    (Array.isArray(actividad.actividadesVinculadas) ? (actividad.actividadesVinculadas as ActividadVinculadaLigera[]) : []);
 
   // Evitar duplicar pasos ya gestionados en ListaSubtareas (db.subtareas_pasos)
   const pasosChecklistExclusivos = useMemo(() => {
@@ -169,7 +198,7 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
       if (s.codigo_legado) llavesReales.add(String(s.codigo_legado));
       if (s.descripcion_paso) llavesReales.add(s.descripcion_paso.trim().toLowerCase());
     }
-    return actividadesAsociadas.filter((actItem: any) => {
+    return actividadesAsociadas.filter((actItem) => {
       const idIt = String(actItem.id || '');
       const codIt = String(actItem.codigo_legado || '');
       const nomIt = String(actItem.nombre_actividad || actItem.descripcion_paso || actItem.nombre || '').trim().toLowerCase();
@@ -188,12 +217,12 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
 
   const progresoMetaCalculado = useMemo(() => {
     if (!metaAsociada) return null;
-    const pct = (metaAsociada as any).porcentaje_completado;
+    const pct = leerNumeroExtra(metaAsociada, 'porcentaje_completado');
     if (typeof pct === 'number') {
       return pct;
     }
     if (metaAsociada.meta_objetivo_total && metaAsociada.meta_objetivo_total > 0) {
-      const act = metaAsociada.valor_acumulado_actual || (metaAsociada as any).valor_acumulado || 0;
+      const act = metaAsociada.valor_acumulado_actual || leerNumeroExtra(metaAsociada, 'valor_acumulado') || 0;
       return Math.min(100, Math.round((act / metaAsociada.meta_objetivo_total) * 100));
     }
     if (metaAsociada.estado === '03_Logrado') {
@@ -208,6 +237,26 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
   const rescateMin = metaEfectiva.rescateMin;
   const uMed = metaEfectiva.unidad;
 
+  const prioHabito = (
+    leerTextoExtra(actividad, 'prioridad_eisenhower') ||
+    leerTextoExtra(actividad, 'Prioridad_Eisenhower')
+  ).toUpperCase();
+  const esAltaPrioridad =
+    prioHabito.includes('P1') ||
+    prioHabito.includes('01') ||
+    prioHabito.includes('ALTA') ||
+    prioHabito.includes('DO_FIRST');
+
+  const barraLateralColor = esCompletada
+    ? 'bg-emerald-400'
+    : diasMora > 0 || esAltaPrioridad
+      ? 'bg-amber-500'
+      : catConfig.colorBarra;
+
+  const tieneEventoCalendar = Boolean(
+    actividad.agendado_calendar === 'Sí' || leerValorExtra(actividad, 'id_evento_calendar')
+  );
+
   const handleAbrirAvanceModal = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (onAbrirAvance) {
@@ -220,32 +269,30 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
       style={{ contain: 'layout paint' }}
       whileHover={{ y: -1, transition: { duration: 0.12, ease: [0.22, 1, 0.36, 1] } }}
       whileTap={{ scale: 0.992, transition: { duration: 0.08 } }}
-      className={`group shrink-0 h-auto portal-surface p-2.5 pl-3.5 space-y-1.5 transition-[border-color,background-color,box-shadow,opacity] duration-150 ease-out border rounded-xl relative will-change-[transform,opacity] select-none ${
-        esCompletada
-          ? 'opacity-70 border-slate-800/40 bg-[#070B14]/90'
-          : 'bg-[#0D1526]/90 border-slate-800/70 hover:bg-[#0D1526] hover:border-slate-700/90 hover:shadow-[0_6px_18px_rgba(2,6,23,0.65)] shadow-sm'
+      className={`group shrink-0 h-auto portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 pl-4 space-y-2.5 transition-colors duration-200 relative will-change-[transform,opacity] select-none ${
+        esCompletada ? 'opacity-80' : ''
       }`}
     >
-      {/* Micro-franja lateral de acento semántico por categoría con halo sutil */}
+      {/* Barra lateral absoluta izquierda (w-1 ADN TarjetaProyecto/Kanban) */}
       <div
-        className={`!mt-0 absolute left-0 top-0 bottom-0 w-1 rounded-l-xl ${catConfig.colorBarra} opacity-85 origin-left transition-transform duration-150 group-hover:scale-x-125 pointer-events-none`}
+        className={`!mt-0 absolute left-0 top-0 bottom-0 w-1 rounded-l-xl ${barraLateralColor} pointer-events-none`}
         title={`Categoría: ${catConfig.nombre}`}
       />
 
-      {/* FILA 1: Metadatos superiores, Racha y Acciones */}
+      {/* FILA 1: Código, Categoría, Racha, Notas y Acciones Secundarias */}
       <div className="!mt-0 flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-          {/* Badge de código canónico */}
+          {/* Badge de código canónico (pill violeta estándar) */}
           {codigoHabito ? (
             <span
-              className="font-mono tabular-nums text-[10px] font-bold text-sky-300 bg-sky-950/60 border border-sky-800/50 px-1.5 py-0.5 rounded-md select-none shrink-0"
+              className="font-mono tabular-nums text-[10px] font-bold bg-violet-500/15 text-violet-300 border border-violet-500/30 px-1.5 py-0.5 rounded select-none shrink-0"
               title={`Código: ${codigoHabito}`}
             >
               {codigoHabito}
             </span>
           ) : null}
 
-          {/* Icono de categoría sutil con tooltip */}
+          {/* Icono de categoría con tooltip */}
           <span
             className={`inline-flex items-center justify-center w-5 h-5 rounded-md border ${catConfig.badgeClase} shrink-0`}
             title={`Categoría: ${catConfig.nombre}`}
@@ -266,7 +313,7 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
 
           {(esHabitual || tieneRecurrencia) && ((actividad.frecuencia_ciclo && actividad.frecuencia_ciclo !== 'DIARIA' && actividad.frecuencia_ciclo !== 'NINGUNA') || Boolean(actividad.regla_repeticion && actividad.regla_repeticion.trim())) && (
             <span
-              className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-slate-800/70 text-slate-400 border border-slate-700/50 shrink-0"
+              className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-[#040711]/70 text-slate-300 border border-slate-800/80 shrink-0"
               title={`Ciclo: ${formatearCicloLegible(actividad.frecuencia_ciclo, actividad.regla_repeticion)}`}
             >
               <Repeat className="w-3 h-3" strokeWidth={1.75} />
@@ -274,20 +321,28 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
           )}
         </div>
 
-        {/* Píldora Neón Fuego Viva para Rachas */}
+        {/* Racha + Notas + Acciones Secundarias (hover puro desktop, accesible móvil) */}
         <div className="flex items-center gap-1 shrink-0 ml-auto">
-          {racha > 0 && (
+          {racha > 0 ? (
             <span
-              className="inline-flex items-center gap-1 text-[10.5px] font-mono tabular-nums font-bold px-1.5 py-0.5 rounded-full shrink-0 bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-amber-500/15 border border-amber-500/40 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.25)]"
+              className="inline-flex items-center gap-1 text-[11px] font-mono tabular-nums font-bold px-2 py-0.5 rounded-md shrink-0 bg-amber-500/10 border border-amber-500/30 text-amber-300"
               title={`Racha consecutiva: ${racha} días`}
             >
               <Flame
-                className={`w-3 h-3 text-amber-400 fill-amber-400 ${racha >= 7 ? 'animate-pulse' : ''}`}
+                className={`w-3 h-3 text-amber-400 ${racha >= 7 ? 'animate-pulse' : ''}`}
                 strokeWidth={1.75}
               />
               <span>{racha}d</span>
             </span>
-          )}
+          ) : esRutinaria ? (
+            <span
+              className="inline-flex items-center gap-1 text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-md shrink-0 bg-[#040711]/70 border border-slate-800/80 text-slate-400"
+              title="Sin racha activa aún (0 días)"
+            >
+              <Flame className="w-3 h-3 text-slate-500" strokeWidth={1.75} />
+              <span>0d</span>
+            </span>
+          ) : null}
 
           <BadgeNotasVinculadas
             codigo={actividad.codigo_legado}
@@ -295,24 +350,37 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
             tituloEntidad={tituloHabito}
           />
 
-          {/* Acciones Secundarias ergonómicas (Visibles en móvil, hover suave desktop) */}
-          <div className="flex items-center gap-0.5 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-150 shrink-0">
-            {onEliminar && (
-              <button
-                type="button"
-                onClick={handleSolicitarEliminar}
-                aria-label="Eliminar hábito"
-                className="min-w-[40px] min-h-[40px] sm:min-w-[28px] sm:min-h-[28px] flex items-center justify-center text-slate-400 hover:text-rose-400 rounded-lg hover:bg-slate-800/60 transition-colors cursor-pointer"
-                title="Eliminar hábito"
-              >
-                <Trash2 className="w-3.5 h-3.5 sm:w-3 sm:h-3" strokeWidth={1.75} />
-              </button>
-            )}
-          </div>
+          {/* Acciones Secundarias: accesibles en móvil, hover puro + focus-within en escritorio */}
+          {(onEditar || onVerDetalle || onEliminar) && (
+            <div className="flex items-center gap-0.5 shrink-0 opacity-80 md:opacity-0 md:pointer-events-none md:group-hover:opacity-100 md:group-hover:pointer-events-auto md:focus-within:opacity-100 md:focus-within:pointer-events-auto transition-opacity duration-150">
+              {(onEditar || onVerDetalle) && (
+                <button
+                  type="button"
+                  onClick={handleSolicitarEditar}
+                  aria-label="Editar hábito"
+                  className="p-1 rounded-md text-slate-400 hover:text-sky-300 hover:bg-slate-800/70 flex items-center justify-center transition-colors active:scale-95 cursor-pointer"
+                  title="Editar hábito"
+                >
+                  <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </button>
+              )}
+              {onEliminar && (
+                <button
+                  type="button"
+                  onClick={handleSolicitarEliminar}
+                  aria-label="Eliminar hábito"
+                  className="p-1 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition-colors active:scale-95 cursor-pointer"
+                  title="Eliminar hábito"
+                >
+                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* NIVEL 2: Checkbox Calibrado Proporcional (18x18px) + Título */}
+      {/* NIVEL 2: Check Diario 1-Clic + Título Protagonista */}
       <div className="flex items-start gap-2.5">
         <button
           type="button"
@@ -320,12 +388,12 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
           disabled={toggleInFlight}
           aria-busy={toggleInFlight}
           aria-label={esCompletada ? 'Marcar como pendiente' : 'Completar avance diario'}
-          className={`group/chk w-[18px] h-[18px] min-w-[18px] min-h-[18px] rounded-[5px] flex items-center justify-center mt-[1px] shrink-0 border transition-[transform,colors] duration-150 active:scale-90 ${
+          className={`group/chk w-5 h-5 min-w-[20px] min-h-[20px] rounded-md flex items-center justify-center mt-[1px] shrink-0 border transition-[transform,colors] duration-150 active:scale-90 ${
             toggleInFlight ? 'opacity-60 cursor-wait' : 'cursor-pointer'
           } ${
             esCompletada
-              ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300 shadow-[0_0_8px_rgba(16,185,129,0.22)]'
-              : 'border-slate-600/70 bg-slate-900/30 text-transparent hover:border-emerald-400/70 hover:bg-emerald-500/10'
+              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+              : 'bg-[#040711]/60 border-slate-700 hover:border-sky-400 text-slate-300'
           }`}
           title={esCompletada ? 'Completado hoy (clic para desmarcar)' : 'Marcar como completado hoy'}
         >
@@ -335,13 +403,13 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
             transition={{ type: 'spring', stiffness: 520, damping: 28 }}
             className="flex items-center justify-center"
           >
-            <Check className="w-3 h-3 text-emerald-300" strokeWidth={1.75} />
+            <Check className="w-3 h-3 text-emerald-300" strokeWidth={2.2} />
           </motion.span>
         </button>
 
         <h4
           onClick={handleSolicitarEditar}
-          className={`text-[12.5px] font-medium leading-snug line-clamp-2 flex-1 select-none transition-colors mb-0 ${
+          className={`text-[13.5px] font-bold leading-snug line-clamp-2 flex-1 select-none transition-colors mb-0 break-words ${
             esCompletada ? 'line-through text-slate-500' : 'text-slate-100'
           } ${onEditar ? 'cursor-pointer hover:text-sky-300' : ''}`}
           title={onEditar ? `${tituloHabito} (Click para editar)` : tituloHabito}
@@ -352,8 +420,8 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
 
       {/* NIVEL 3A: Bloque Unificado de Meta Estratégica & Progreso Cuantitativo 360° */}
       {(metaAsociada || (actividad.meta_macro_nombre && actividad.meta_macro_nombre.trim() !== '') || metaTotal > 0 || valorAcum > 0 || rescateMin > 0) && (
-        <div className="bg-[#070C18] border border-slate-800/70 rounded-lg p-2 space-y-1.5 text-xs">
-          {/* Fila superior: Icono Target + Nombre único de Meta + % global + Botón 360° */}
+        <div className="bg-[#040711]/60 border border-slate-800/80 rounded-xl p-2.5 space-y-2 text-xs">
+          {/* Fila superior: Chip violeta de Meta + % global + Botón 360° */}
           <div className="flex items-center justify-between gap-1.5 min-w-0">
             <div
               onClick={(e) => {
@@ -362,22 +430,20 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
                   onAbrirMeta360(metaAsociada);
                 }
               }}
-              className={`flex items-center gap-1.5 min-w-0 flex-1 ${
-                metaAsociada && onAbrirMeta360 ? 'cursor-pointer group/meta' : ''
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-violet-500/15 border border-violet-500/30 text-violet-300 min-w-0 max-w-full ${
+                metaAsociada && onAbrirMeta360 ? 'cursor-pointer hover:bg-violet-500/25 transition-colors' : ''
               }`}
               title={metaAsociada ? `${metaAsociada.nombre_meta} (Clic para Vista 360°)` : metaEfectiva.titulo}
             >
-              <Target className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} />
-              <span className={`font-semibold text-slate-200 truncate text-[11px] ${
-                metaAsociada && onAbrirMeta360 ? 'group-hover/meta:text-sky-300 transition-colors' : ''
-              }`}>
+              <Target className="w-3 h-3 text-violet-300 shrink-0" strokeWidth={1.75} />
+              <span className="font-semibold truncate text-[11px]">
                 {metaAsociada?.nombre_meta || actividad.meta_macro_nombre || metaEfectiva.titulo}
               </span>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
               {progresoMetaCalculado !== null ? (
-                <span className="font-mono tabular-nums text-[10px] font-semibold text-sky-300 bg-sky-950/50 px-1.5 py-0.5 rounded border border-sky-800/50">
+                <span className="font-mono tabular-nums text-[10px] font-bold text-sky-300 bg-[#040711]/80 px-1.5 py-0.5 rounded border border-slate-800/80">
                   {progresoMetaCalculado}%
                 </span>
               ) : metaAsociada?.estado ? (
@@ -393,7 +459,7 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
                     e.stopPropagation();
                     onAbrirMeta360(metaAsociada);
                   }}
-                  className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500 text-sky-300 hover:text-slate-950 border border-sky-500/30 font-mono font-bold shrink-0 transition cursor-pointer"
+                  className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 font-mono font-bold shrink-0 transition cursor-pointer"
                   title="Abrir Vista Detallada 360° de la Meta"
                 >
                   360°
@@ -402,16 +468,14 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
             </div>
           </div>
 
-          {/* Fila cuantitativa: Ratio tabular + Barra sólida + Rescate mínimo + Botón + Avance */}
+          {/* Fila cuantitativa: Ratio tabular + Barra sólida + Rescate mínimo + Botón Avance */}
           {(metaTotal > 0 || valorAcum > 0 || rescateMin > 0 || Boolean(onAbrirAvance)) && (
-            <div className="space-y-1.5 pt-0.5 border-t border-slate-800/50">
+            <div className="space-y-1.5 pt-1.5 border-t border-slate-800/70">
               {metaTotal > 0 && (
-                <div className="w-full bg-slate-800/80 h-1 rounded-full overflow-hidden">
+                <div className="w-full bg-slate-800/70 h-1.5 rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-[width] duration-300 ease-out ${
-                      pctAvance >= 100
-                        ? 'bg-gradient-to-r from-emerald-400 to-teal-400 shadow-[0_0_8px_rgba(52,211,153,0.4)]'
-                        : 'bg-gradient-to-r from-sky-500 to-cyan-400 shadow-[0_0_8px_rgba(56,189,248,0.4)]'
+                      pctAvance >= 100 ? 'bg-emerald-400' : 'bg-sky-500'
                     }`}
                     style={{ width: `${pctAvance}%` }}
                   />
@@ -425,7 +489,7 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
                   </span>
                   {rescateMin > 0 && (
                     <span
-                      className="inline-flex items-center text-[10px] px-1.5 py-0.5 rounded bg-slate-800/80 text-sky-300 border border-slate-700/60 font-semibold"
+                      className="inline-flex items-center text-[10px] px-1.5 py-0.5 rounded bg-[#040711]/80 text-sky-300 border border-slate-800/80 font-semibold"
                       title={`Nivel mínimo de rescate: ${rescateMin} ${uMed}`}
                     >
                       ≥ {rescateMin} {uMed}
@@ -438,7 +502,7 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
                     type="button"
                     onClick={handleAbrirAvanceModal}
                     aria-label="Registrar avance"
-                    className="ml-auto w-7 h-7 rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500 hover:text-slate-950 text-sky-300 inline-flex items-center justify-center transition active:scale-95 cursor-pointer shrink-0"
+                    className="ml-auto w-7 h-7 rounded-lg border border-sky-500/30 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 inline-flex items-center justify-center transition active:scale-95 cursor-pointer shrink-0"
                     title="Registrar avance"
                   >
                     <TrendingUp className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -460,28 +524,28 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
       )}
 
       {pasosChecklistExclusivos.length > 0 && (
-        <div className="space-y-1 p-2 rounded-lg bg-[#070C18] border border-slate-800/70 text-[10px]">
+        <div className="space-y-1.5 p-2.5 rounded-xl bg-[#040711]/70 border border-slate-800/80 text-[10px]">
           <div className="flex items-center justify-between gap-1">
             <div className="flex items-center gap-1.5 text-sky-300">
               <ListTodo className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} />
               <span className="font-semibold hidden sm:inline">Checklist</span>
             </div>
-            <span className="font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-800/80 text-sky-300 border border-slate-700/60">
+            <span className="font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#040711]/80 text-sky-300 border border-slate-800/80">
               {pasosChecklistExclusivos.length}
             </span>
           </div>
 
           <div className="flex flex-wrap gap-1 pt-0.5">
-            {pasosChecklistExclusivos.slice(0, 3).map((actItem: any, idx: number) => {
+            {pasosChecklistExclusivos.slice(0, 3).map((actItem, idx: number) => {
               const nombre = actItem.nombre_actividad || actItem.descripcion_paso || actItem.nombre || `Paso ${idx + 1}`;
               const completado = actItem.estado === '04_Completado' || actItem.completado === true;
               return (
                 <span
                   key={actItem.id || idx}
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors ${
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono border transition-colors ${
                     completado
-                      ? 'bg-emerald-950/30 text-emerald-300 border-emerald-800/40 line-through opacity-75'
-                      : 'bg-slate-900/80 text-slate-300 border-slate-800/80'
+                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 line-through opacity-75'
+                      : 'bg-[#040711]/80 text-slate-300 border-slate-800/80'
                   }`}
                   title={nombre}
                 >
@@ -498,58 +562,63 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
         </div>
       )}
 
-      {/* NIVEL 4: Footer Tabular Compacto */}
-      <div className="flex items-center justify-between gap-1.5 flex-wrap pt-1.5 border-t border-slate-800/40 text-xs font-mono tabular-nums text-slate-400">
-        <div className="flex items-center gap-2">
-          {esCompletada ? (
-            <span
-              className="inline-flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono tabular-nums"
-              title={`Próxima ejecución: ${actividad.proxima_fecha_programada ? formatearFechaDdMmYyyy(actividad.proxima_fecha_programada) : 'Mañana'}`}
-            >
-              <Calendar className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
-              <span>{actividad.proxima_fecha_programada ? formatearFechaCortaHabito(actividad.proxima_fecha_programada) : 'OK'}</span>
+      {/* NIVEL 4: Pie de Metadatos con Sub-Chips Profundos Contrastados */}
+      <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-800/80 font-mono tabular-nums">
+        {esCompletada ? (
+          <span
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 text-[11px] font-medium"
+            title={`Próxima ejecución: ${actividad.proxima_fecha_programada ? formatearFechaDdMmYyyy(actividad.proxima_fecha_programada) : 'Mañana'}`}
+          >
+            <Calendar className="w-3 h-3 text-emerald-400 shrink-0" strokeWidth={1.75} />
+            <span>{actividad.proxima_fecha_programada ? formatearFechaCortaHabito(actividad.proxima_fecha_programada) : 'OK'}</span>
+          </span>
+        ) : (
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] ${
+              diasMora > 0
+                ? 'bg-rose-500/10 border-rose-500/30 text-rose-400 font-medium'
+                : 'bg-[#040711]/70 border-slate-800/80 text-slate-300'
+            }`}
+            title={`Fecha programada: ${actividad.proxima_fecha_programada ? formatearFechaDdMmYyyy(actividad.proxima_fecha_programada) : (actividad.fecha_programada ? formatearFechaDdMmYyyy(actividad.fecha_programada) : 'Sin fecha')}`}
+          >
+            <Calendar
+              className={`w-3 h-3 shrink-0 ${diasMora > 0 ? 'text-rose-400' : 'text-slate-400'}`}
+              strokeWidth={1.75}
+            />
+            <span>
+              {formatearFechaCortaHabito(
+                esRutinaria && (actividad.proxima_fecha_programada || actividad.fecha_programada > hoyStr)
+                  ? actividad.proxima_fecha_programada || actividad.fecha_programada
+                  : actividad.fecha_programada
+              )}
             </span>
-          ) : (
-            <span
-              className="inline-flex items-center gap-1 font-mono tabular-nums text-xs text-slate-400"
-              title={`Fecha programada: ${actividad.proxima_fecha_programada ? formatearFechaDdMmYyyy(actividad.proxima_fecha_programada) : (actividad.fecha_programada ? formatearFechaDdMmYyyy(actividad.fecha_programada) : 'Sin fecha')}`}
-            >
-              <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.75} />
-              <span>
-                {formatearFechaCortaHabito(
-                  esRutinaria && (actividad.proxima_fecha_programada || actividad.fecha_programada > hoyStr)
-                    ? actividad.proxima_fecha_programada || actividad.fecha_programada
-                    : actividad.fecha_programada
-                )}
-              </span>
-            </span>
-          )}
+          </span>
+        )}
 
-          {actividad.hora_inicio && (
-            <span className="inline-flex items-center gap-1 font-mono tabular-nums text-xs text-slate-400">
-              <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.75} />
-              <span>{actividad.hora_inicio}</span>
-            </span>
-          )}
+        {actividad.hora_inicio && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/25 text-[11px] text-sky-300">
+            <Clock className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} />
+            <span>{actividad.hora_inicio}</span>
+          </span>
+        )}
 
-          {(actividad.agendado_calendar === 'Sí' || (actividad as any).id_evento_calendar) && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                abrirGoogleCalendarActividad(actividad);
-              }}
-              className="inline-flex items-center justify-center p-1 rounded-md text-sky-400/80 hover:text-sky-300 hover:bg-sky-400/10 transition-colors cursor-pointer"
-              title="Agendado en Google Calendar (clic para abrir)"
-              aria-label="Abrir en Google Calendar"
-            >
-              <CalendarCheck2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </button>
-          )}
-        </div>
+        {tieneEventoCalendar && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              abrirGoogleCalendarActividad(actividad);
+            }}
+            className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 transition-colors cursor-pointer"
+            title="Agendado en Google Calendar (clic para abrir)"
+            aria-label="Abrir en Google Calendar"
+          >
+            <CalendarCheck2 className="w-3 h-3" strokeWidth={1.75} />
+          </button>
+        )}
 
         {typeof actividad.monto_gasto_asociado === 'number' && actividad.monto_gasto_asociado > 0 && (
-          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-950/40 text-emerald-300 border border-emerald-800/50 font-mono tabular-nums font-semibold text-xs">
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 font-semibold text-[11px] ml-auto">
             S/ {actividad.monto_gasto_asociado.toFixed(2)}
           </span>
         )}
@@ -568,13 +637,13 @@ export const areHabitoPropsEqual = (prev: TarjetaHabitoProps, next: TarjetaHabit
     prev.actividad.valor_acumulado_actual === next.actividad.valor_acumulado_actual &&
     prev.actividad.fecha_programada === next.actividad.fecha_programada &&
     prev.actividad.agendado_calendar === next.actividad.agendado_calendar &&
-    (prev.actividad as any).id_evento_calendar === (next.actividad as any).id_evento_calendar &&
+    leerValorExtra(prev.actividad, 'id_evento_calendar') === leerValorExtra(next.actividad, 'id_evento_calendar') &&
     prev.actividad.ultima_fecha_completado === next.actividad.ultima_fecha_completado &&
     prev.optimisticCompletado === next.optimisticCompletado &&
     prev.subtareas?.length === next.subtareas?.length &&
     prev.metaVinculada?.id === next.metaVinculada?.id &&
-    (prev.metaVinculada?.valor_acumulado_actual ?? (prev.metaVinculada as any)?.valor_acumulado) ===
-      (next.metaVinculada?.valor_acumulado_actual ?? (next.metaVinculada as any)?.valor_acumulado)
+    (prev.metaVinculada?.valor_acumulado_actual ?? leerNumeroExtra(prev.metaVinculada, 'valor_acumulado')) ===
+      (next.metaVinculada?.valor_acumulado_actual ?? leerNumeroExtra(next.metaVinculada, 'valor_acumulado'))
   );
 };
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { ActividadPersonal, MetaPlanRecord } from '../../../types';
+import type { ActividadPersonal, CategoriaVida, MetaPlanRecord } from '../../../types';
 import { CATEGORIAS_VIDA_MAP } from '../../../types';
 import { Target, Plus, ShieldCheck, ChevronRight, Compass } from 'lucide-react';
 import { ModalRegistroAvanceHabito } from '../../Modals/ModalRegistroAvanceHabito';
@@ -7,7 +7,7 @@ import { ModalRegistroAvanceHabito } from '../../Modals/ModalRegistroAvanceHabit
 interface MetasCuantitativasProps {
   actividades: ActividadPersonal[];
   metas?: MetaPlanRecord[];
-  onRegistrarAvance: (act: any, valor: number) => Promise<unknown>;
+  onRegistrarAvance: (act: ActividadPersonal, valor: number) => Promise<unknown>;
   onCrearMeta?: () => void;
   onAbrirMeta360?: (metaId: string) => void;
 }
@@ -15,7 +15,7 @@ interface MetasCuantitativasProps {
 interface ItemMetaCuantitativa {
   id: string;
   nombre: string;
-  categoria_vida: any;
+  categoria_vida: CategoriaVida | string;
   meta_macro_nombre?: string;
   unidad_medida: string;
   valor_acumulado_actual: number;
@@ -24,15 +24,21 @@ interface ItemMetaCuantitativa {
   targetRef: ActividadPersonal | MetaPlanRecord;
 }
 
-export const resolverNombreMeta = (item: any): string =>
-  item?.nombre_meta ||
-  item?.nombre_actividad ||
-  item?.nombre ||
-  item?.Nombre ||
-  item?.titulo ||
-  item?.Titulo ||
-  item?.descripcion ||
-  item?.actividad ||
+function leerCampoStr(obj: unknown, key: string): string {
+  if (!obj || typeof obj !== 'object') return '';
+  const val = (obj as Record<string, unknown>)[key];
+  return typeof val === 'string' ? val : '';
+}
+
+export const resolverNombreMeta = (item: unknown): string =>
+  leerCampoStr(item, 'nombre_meta') ||
+  leerCampoStr(item, 'nombre_actividad') ||
+  leerCampoStr(item, 'nombre') ||
+  leerCampoStr(item, 'Nombre') ||
+  leerCampoStr(item, 'titulo') ||
+  leerCampoStr(item, 'Titulo') ||
+  leerCampoStr(item, 'descripcion') ||
+  leerCampoStr(item, 'actividad') ||
   'Meta sin título';
 
 const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
@@ -79,7 +85,7 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
       setLoadingId(item.id);
       const actual = item.valor_acumulado_actual;
       const nuevoTotal = actual + incremento;
-      await onRegistrarAvance(item.targetRef, nuevoTotal);
+      await onRegistrarAvance(item.targetRef as ActividadPersonal, nuevoTotal);
     } finally {
       setLoadingId(null);
     }
@@ -90,11 +96,11 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
   };
 
   return (
-    <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl border border-slate-800/40 shadow-cobalt-1 flex flex-col justify-between">
+    <div className="portal-surface bg-[#0D1526]/90 p-4 sm:p-5 rounded-xl border border-slate-800/80 flex flex-col justify-between">
       {/* CABECERA WIDGET */}
-      <div className="flex items-center justify-between pb-3 border-b border-slate-800/60 mb-4">
+      <div className="flex items-center justify-between pb-3 border-b border-slate-800/80 mb-4">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-teal-950/60 flex items-center justify-center text-teal-400">
+          <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
             <Target className="w-4 h-4" strokeWidth={1.75} />
           </div>
           <div>
@@ -107,7 +113,7 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
           </div>
         </div>
 
-        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-400 border border-teal-500/30 font-mono tabular-nums">
+        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg bg-[#040711]/70 text-emerald-300 border border-slate-800/80 font-mono tabular-nums">
           {itemsMetas.length} en seguimiento
         </span>
       </div>
@@ -153,7 +159,7 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
             return (
               <div
                 key={m.id}
-                className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-800/60 flex flex-col justify-between hover:border-teal-500/40 transition-colors duration-150 group min-h-[145px]"
+                className="p-3.5 rounded-xl bg-[#040711]/60 border border-slate-800/80 flex flex-col justify-between hover:border-sky-500/40 transition-colors duration-150 group min-h-[145px]"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
