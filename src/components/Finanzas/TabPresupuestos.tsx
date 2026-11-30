@@ -9,11 +9,12 @@
  */
 
 import React, { memo, useMemo, useState, useEffect } from 'react';
-import { Target, Flame, Building } from 'lucide-react';
+import { Target, Flame, Building, SlidersHorizontal } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
 import { getProp } from '../../utils/entityNormalizer';
 import { resolverCostoEjecutadoProyecto } from '../../utils/finanzasHelpers';
+import type { ActividadPersonal, ProyectoRecord, GastoRecord } from '../../types';
 import {
   obtenerTechosConfigurados,
   obtenerTechosConfiguradosAsync,
@@ -22,10 +23,46 @@ import {
 } from '../Modals/ModalTechosPresupuesto';
 
 export interface TabPresupuestosProps {
-  actividadesRaw: any[];
-  proyectosRaw: any[];
-  gastosRaw?: any[];
+  actividadesRaw: ActividadPersonal[];
+  proyectosRaw: ProyectoRecord[];
+  gastosRaw?: GastoRecord[];
   onConfigurarTechos: () => void;
+}
+
+function leerCampoStr(obj: unknown, ...keys: string[]): string {
+  if (!obj || typeof obj !== 'object') return '';
+  const rec = obj as Record<string, unknown>;
+  for (const key of keys) {
+    const val = rec[key];
+    if (typeof val === 'string' && val.trim() !== '') return val.trim();
+  }
+  return '';
+}
+
+function getBurnRateTokens(pct: number): {
+  barra: string;
+  badge: string;
+  progreso: string;
+} {
+  if (pct > 100) {
+    return {
+      barra: 'bg-rose-500',
+      badge: 'bg-rose-500/15 text-rose-300 border-rose-500/35',
+      progreso: 'bg-rose-500'
+    };
+  }
+  if (pct >= 85) {
+    return {
+      barra: 'bg-amber-500',
+      badge: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+      progreso: 'bg-amber-500'
+    };
+  }
+  return {
+    barra: 'bg-emerald-400',
+    badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+    progreso: 'bg-emerald-400'
+  };
 }
 
 function coincideCategoria(catPresupuesto: string, catGasto?: string): boolean {
@@ -113,29 +150,37 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
     const tMap = new Map<string, string>();
     const hMap = new Map<string, string>();
 
-    rawHitosLive.forEach((h: any) => {
-      const pCod = String(h.proyecto_codigo || h.proyecto_id || h.ID_Proyecto || '').trim().toUpperCase();
+    rawHitosLive.forEach((h) => {
+      const pCod = leerCampoStr(h, 'proyecto_codigo', 'proyecto_id', 'ID_Proyecto').toUpperCase();
       if (pCod) {
-        if (h.codigo_legado) hMap.set(String(h.codigo_legado).trim().toUpperCase(), pCod);
-        if (h.id) hMap.set(String(h.id).trim().toUpperCase(), pCod);
-        if (h.ID_Hito) hMap.set(String(h.ID_Hito).trim().toUpperCase(), pCod);
-        if (h.id_hito) hMap.set(String(h.id_hito).trim().toUpperCase(), pCod);
+        const codLegado = leerCampoStr(h, 'codigo_legado').toUpperCase();
+        const idStr = leerCampoStr(h, 'id').toUpperCase();
+        const idHitoMay = leerCampoStr(h, 'ID_Hito').toUpperCase();
+        const idHitoMin = leerCampoStr(h, 'id_hito').toUpperCase();
+        if (codLegado) hMap.set(codLegado, pCod);
+        if (idStr) hMap.set(idStr, pCod);
+        if (idHitoMay) hMap.set(idHitoMay, pCod);
+        if (idHitoMin) hMap.set(idHitoMin, pCod);
       }
     });
 
-    rawTareasLive.forEach((t: any) => {
-      let pCod = String(t.proyecto_codigo || t.proyecto_id || '').trim().toUpperCase();
+    rawTareasLive.forEach((t) => {
+      let pCod = leerCampoStr(t, 'proyecto_codigo', 'proyecto_id').toUpperCase();
       if (!pCod) {
-        const hCod = String(t.hito_codigo || t.id_hito || t.ID_Hito || '').trim().toUpperCase();
+        const hCod = leerCampoStr(t, 'hito_codigo', 'id_hito', 'ID_Hito').toUpperCase();
         if (hCod && hMap.has(hCod)) {
           pCod = hMap.get(hCod)!;
         }
       }
       if (pCod) {
-        if (t.codigo_legado) tMap.set(String(t.codigo_legado).trim().toUpperCase(), pCod);
-        if (t.id) tMap.set(String(t.id).trim().toUpperCase(), pCod);
-        if (t.ID_Tarea) tMap.set(String(t.ID_Tarea).trim().toUpperCase(), pCod);
-        if (t.id_tarea) tMap.set(String(t.id_tarea).trim().toUpperCase(), pCod);
+        const codLegado = leerCampoStr(t, 'codigo_legado').toUpperCase();
+        const idStr = leerCampoStr(t, 'id').toUpperCase();
+        const idTareaMay = leerCampoStr(t, 'ID_Tarea').toUpperCase();
+        const idTareaMin = leerCampoStr(t, 'id_tarea').toUpperCase();
+        if (codLegado) tMap.set(codLegado, pCod);
+        if (idStr) tMap.set(idStr, pCod);
+        if (idTareaMay) tMap.set(idTareaMay, pCod);
+        if (idTareaMin) tMap.set(idTareaMin, pCod);
       }
     });
 
@@ -165,13 +210,13 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
   return (
     <div id="vista-fin-tab-presupuesto" className="tab-fin-view p-4 md:p-6 space-y-5 flex-1 animate-in fade-in duration-150">
       {/* HEADER PRESUPUESTOS */}
-      <div className="p-4 rounded-xl bg-[#0D1526]/90 border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="portal-surface p-4 rounded-xl bg-[#0D1526]/90 border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h3 className="font-bold text-slate-100 text-sm flex items-center gap-2">
-            <Target className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
+            <Target className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <span>Techos de Gasto Presupuestal por Categoría</span>
           </h3>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-slate-400 mt-0.5">
             Compara la ejecución real de tus gastos versus el límite mensual fijado para evitar sobrecostos.
           </p>
         </div>
@@ -179,8 +224,9 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
           type="button"
           id="btn-configurar-techos-presupuesto"
           onClick={onConfigurarTechos}
-          className="h-10 px-4 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+          className="h-9 px-3.5 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 self-start sm:self-auto cursor-pointer shrink-0"
         >
+          <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
           <span>Configurar Techos</span>
         </button>
       </div>
@@ -191,32 +237,59 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
           <h4 className="font-bold text-xs text-slate-300 uppercase tracking-wider">
             Categorías de Vida & Gastos Corrientes
           </h4>
-          <span className="text-xs text-slate-400" id="label-periodo-presupuesto">Mes Actual</span>
+          <span
+            id="label-periodo-presupuesto"
+            className="text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-md bg-[#040711]/70 border border-slate-800/80 text-slate-300"
+          >
+            Mes Actual
+          </span>
         </div>
         <div id="lista-presupuestos-categorias" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {categoriasCalculadas.map((pItem) => {
-            const excede = pItem.pct >= 90;
+            const tokens = getBurnRateTokens(pItem.pct);
+            const disponible = pItem.asignado - pItem.consumido;
 
             return (
               <div
                 key={pItem.cat}
-                className="p-4 rounded-xl bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 space-y-2.5 transition-colors"
+                className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-4.5 relative group space-y-2.5 transition-colors duration-200"
               >
-                <div className="flex justify-between items-start text-xs">
-                  <span className="font-bold text-slate-200">{pItem.cat}</span>
-                  <span className={`text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.2 rounded border ${excede ? 'bg-rose-500/10 text-rose-400 border-rose-500/30' : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'}`}>
+                {/* Barra lateral absoluta según burn-rate */}
+                <div
+                  className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-xl ${tokens.barra} pointer-events-none`}
+                />
+
+                <div className="flex justify-between items-start gap-2 text-xs">
+                  <span className="font-bold text-slate-100 truncate">{pItem.cat}</span>
+                  <span className={`text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded border shrink-0 ${tokens.badge}`}>
                     {pItem.pct}%
                   </span>
                 </div>
-                <div className="w-full bg-slate-900 h-2 rounded-full overflow-hidden shadow-inner">
-                  <div
-                    className={`h-full rounded-full transition-[width] duration-500 ease-out ${excede ? 'bg-rose-500' : 'bg-emerald-500'}`}
-                    style={{ width: `${Math.min(pItem.pct, 100)}%` }}
-                  />
-                </div>
-                <div className="flex justify-between text-[11px] text-slate-400 font-mono tabular-nums">
-                  <span>Ejecutado: S/ {pItem.consumido.toFixed(2)}</span>
-                  <span>Tope: S/ {pItem.asignado.toFixed(2)}</span>
+
+                {/* Sub-caja Financiera Interna (Tope vs Gastado vs Disponible) */}
+                <div className="bg-[#040711]/60 border border-slate-800/80 rounded-xl p-2.5 font-mono tabular-nums space-y-2">
+                  <div className="w-full bg-slate-800/60 h-1.5 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-[width] duration-500 ease-out ${tokens.progreso}`}
+                      style={{ width: `${Math.min(pItem.pct, 100)}%` }}
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 text-[10.5px]">
+                    <div>
+                      <span className="text-[9.5px] font-sans text-slate-400 block">Tope</span>
+                      <span className="text-slate-200 font-semibold">S/ {pItem.asignado.toFixed(0)}</span>
+                    </div>
+                    <div className="text-center">
+                      <span className="text-[9.5px] font-sans text-slate-400 block">Gastado</span>
+                      <span className="text-slate-100 font-bold">S/ {pItem.consumido.toFixed(2)}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[9.5px] font-sans text-slate-400 block">Disponible</span>
+                      <span className={`font-semibold ${disponible < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                        S/ {disponible.toFixed(0)}
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
             );
@@ -225,11 +298,11 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
       </div>
 
       {/* SECCIÓN 4.2: PRESUPUESTO POR TIPO DE HÁBITO (INVERSIÓN BIENESTAR & LIFE OS) */}
-      <div className="pt-4 border-t border-slate-800">
+      <div className="pt-4 border-t border-slate-800/80">
         <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
           <div>
             <h4 className="font-bold text-xs text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-              <Flame className="w-4 h-4 text-teal-400 shrink-0" strokeWidth={1.75} />
+              <Flame className="w-4 h-4 text-teal-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span>Presupuesto por Tipo de Hábito (Inversión Bienestar)</span>
             </h4>
             <p className="text-[11px] text-slate-400">
@@ -239,111 +312,156 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
         </div>
         <div id="lista-presupuestos-habitos" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {habitosPresupuestos.length === 0 ? (
-            <div className="col-span-full min-h-[120px] flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-700/50 bg-slate-900/30 text-slate-400 p-6 text-center space-y-2">
-              <div className="w-9 h-9 rounded-xl bg-teal-950/40 flex items-center justify-center text-teal-400">
-                <Flame className="w-4 h-4" strokeWidth={1.75} />
-              </div>
-              <div className="text-xs font-semibold text-slate-300">
+            <div className="col-span-full portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-8 px-6 text-center max-w-md mx-auto w-full">
+              <Flame className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
+              <div className="text-xs font-semibold text-slate-200 mb-1">
                 Sin presupuestos de hábitos vinculados
               </div>
-              <p className="text-[11px] text-slate-500 max-w-sm">
+              <p className="text-[11px] text-slate-400 leading-relaxed">
                 Asigna costo estimado a tus hábitos en el módulo correspondiente para monitorear su inversión.
               </p>
             </div>
           ) : (
-            habitosPresupuestos.map((act) => (
-              <div
-                key={act.id}
-                className="p-3.5 rounded-xl border border-slate-800/80 hover:border-sky-500/40 bg-[#0D1526]/90 space-y-2 transition-colors"
-              >
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-slate-200 truncate pr-2">
-                    {act.nombre}
-                  </span>
-                  <span className="font-mono tabular-nums text-[10px] text-teal-400 font-bold">
-                    {act.codigo}
-                  </span>
-                </div>
-                <div className="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden shadow-inner">
+            habitosPresupuestos.map((act) => {
+              const tokens = getBurnRateTokens(act.pct);
+              const disponible = act.costoEstimado - act.costoReal;
+
+              return (
+                <div
+                  key={act.id}
+                  className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-4.5 relative group space-y-2.5 transition-colors duration-200"
+                >
                   <div
-                    className="bg-teal-500 h-full rounded-full transition-[width] duration-500 ease-out"
-                    style={{ width: `${Math.min(act.pct, 100)}%` }}
+                    className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-xl ${tokens.barra} pointer-events-none`}
                   />
+
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-mono tabular-nums text-[10px] font-bold px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30 shrink-0">
+                        {act.codigo}
+                      </span>
+                      <span className="font-bold text-slate-100 truncate">
+                        {act.nombre}
+                      </span>
+                    </div>
+                    <span className={`text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.5 rounded border shrink-0 ${tokens.badge}`}>
+                      {act.pct}%
+                    </span>
+                  </div>
+
+                  <div className="bg-[#040711]/60 border border-slate-800/80 rounded-xl p-2.5 font-mono tabular-nums space-y-2">
+                    <div className="w-full bg-slate-800/60 h-1.5 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-[width] duration-500 ease-out ${tokens.progreso}`}
+                        style={{ width: `${Math.min(act.pct, 100)}%` }}
+                      />
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 text-[10px]">
+                      <div>
+                        <span className="text-[9.5px] font-sans text-slate-400 block">Tope</span>
+                        <span className="text-slate-200 font-semibold">S/ {act.costoEstimado.toFixed(0)}</span>
+                      </div>
+                      <div className="text-center">
+                        <span className="text-[9.5px] font-sans text-slate-400 block">Gastado</span>
+                        <span className="text-slate-100 font-bold">S/ {act.costoReal.toFixed(2)}</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[9.5px] font-sans text-slate-400 block">Disponible</span>
+                        <span className={`font-semibold ${disponible < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                          S/ {disponible.toFixed(0)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
-                <div className="flex justify-between text-[10px] text-slate-400 font-mono tabular-nums">
-                  <span>Gasto: S/ {act.costoReal.toFixed(2)}</span>
-                  <span>Asignado: S/ {act.costoEstimado.toFixed(2)}</span>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>
 
       {/* SECCIÓN 4.3: MATRIZ DE PRESUPUESTO POR PROYECTO (BURN RATE MATRIX) */}
-      <div className="pt-4 border-t border-slate-800">
-        <div className="flex items-center justify-between mb-3">
+      <div className="pt-4 border-t border-slate-800/80">
+        <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
           <h4 className="font-bold text-xs text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-            <Building className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={1.75} />
+            <Building className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <span>Control Presupuestario por Proyecto (Burn Rate Matrix)</span>
           </h4>
-          <span className="text-xs text-slate-400">Presupuesto Tope (BAC) vs Costo Real Imputado (AC)</span>
+          <span className="text-[11px] font-mono tabular-nums text-slate-400">
+            Presupuesto Tope (BAC) vs Costo Real Imputado (AC)
+          </span>
         </div>
         <div id="lista-fin-presupuesto-proyectos" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-8">
           {proyectosBurnRate.length === 0 ? (
-            <div className="col-span-full min-h-[120px] flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-700/50 bg-slate-900/30 text-slate-400 p-6 text-center space-y-2">
-              <div className="w-9 h-9 rounded-xl bg-sky-950/40 flex items-center justify-center text-sky-400">
-                <Building className="w-4 h-4" strokeWidth={1.75} />
-              </div>
-              <div className="text-xs font-semibold text-slate-300">
+            <div className="col-span-full portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-8 px-6 text-center max-w-md mx-auto w-full">
+              <Building className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
+              <div className="text-xs font-semibold text-slate-200 mb-1">
                 No hay proyectos registrados
               </div>
-              <p className="text-[11px] text-slate-500 max-w-sm">
+              <p className="text-[11px] text-slate-400 leading-relaxed">
                 Crea proyectos con presupuesto tope (BAC) para monitorear la tasa de consumo de fondos.
               </p>
             </div>
           ) : (
-            proyectosBurnRate.map((p) => (
-              <div
-                key={p.id}
-                className="p-4 rounded-xl bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 space-y-3 transition-colors"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="min-w-0 flex-1 pr-2">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-mono tabular-nums font-bold text-sky-400">{p.codigo}</span>
-                      {p.cantidadGastos > 0 && (
-                        <span className="text-[10px] text-slate-400 font-mono tabular-nums">
-                          • {p.cantidadGastos} {p.cantidadGastos === 1 ? 'gasto' : 'gastos'}
-                        </span>
-                      )}
-                    </div>
-                    <h5 className="text-xs font-bold text-slate-100 line-clamp-1">{p.nombre}</h5>
-                  </div>
-                  <span className={`text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded-full border shrink-0 ${p.burnRate > 80 ? 'bg-rose-500/10 text-rose-400 border-rose-500/20' : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'}`}>
-                    {p.burnRate}% BAC
-                  </span>
-                </div>
+            proyectosBurnRate.map((p) => {
+              const tokens = getBurnRateTokens(p.burnRate);
 
-                <div className="w-full bg-slate-900 h-2 rounded-full overflow-hidden shadow-inner">
+              return (
+                <div
+                  key={p.id}
+                  className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-4.5 relative group space-y-3 transition-colors duration-200"
+                >
                   <div
-                    className={`h-full rounded-full transition-[width] duration-500 ease-out ${p.burnRate > 80 ? 'bg-rose-500' : 'bg-sky-500'}`}
-                    style={{ width: `${Math.min(p.burnRate, 100)}%` }}
+                    className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-xl ${tokens.barra} pointer-events-none`}
                   />
-                </div>
 
-                <div className="grid grid-cols-2 gap-2 text-[11px] font-mono tabular-nums pt-1 border-t border-slate-800">
-                  <div>
-                    <span className="text-slate-400 block text-[10px]">Costo Real (AC):</span>
-                    <strong className="text-slate-100">S/ {p.ac.toFixed(2)}</strong>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30 shrink-0">
+                          {p.codigo}
+                        </span>
+                        {p.cantidadGastos > 0 && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#040711]/70 border border-slate-800/80 text-slate-400 font-mono tabular-nums">
+                            {p.cantidadGastos} {p.cantidadGastos === 1 ? 'gasto' : 'gastos'}
+                          </span>
+                        )}
+                      </div>
+                      <h5 className="text-xs font-bold text-slate-100 line-clamp-1">{p.nombre}</h5>
+                    </div>
+                    <span className={`text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded border shrink-0 ${tokens.badge}`}>
+                      {p.burnRate}% BAC
+                    </span>
                   </div>
-                  <div className="text-right">
-                    <span className="text-slate-400 block text-[10px]">Remanente:</span>
-                    <strong className="text-emerald-400">S/ {p.remanente.toFixed(2)}</strong>
+
+                  {/* Sub-caja Financiera Interna (Tope BAC vs Gastado AC vs Disponible) */}
+                  <div className="bg-[#040711]/60 border border-slate-800/80 rounded-xl p-2.5 font-mono tabular-nums space-y-2">
+                    <div className="w-full bg-slate-800/60 h-1.5 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-[width] duration-500 ease-out ${tokens.progreso}`}
+                        style={{ width: `${Math.min(p.burnRate, 100)}%` }}
+                      />
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-[10.5px]">
+                      <div>
+                        <span className="text-slate-400 font-sans block text-[9.5px]">Tope (BAC)</span>
+                        <strong className="text-slate-200 font-semibold">S/ {p.bac.toFixed(0)}</strong>
+                      </div>
+                      <div className="text-center">
+                        <span className="text-slate-400 font-sans block text-[9.5px]">Gastado (AC)</span>
+                        <strong className="text-slate-100 font-bold">S/ {p.ac.toFixed(2)}</strong>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-slate-400 font-sans block text-[9.5px]">Disponible</span>
+                        <strong className={p.burnRate > 100 ? 'text-rose-400' : 'text-emerald-400'}>
+                          S/ {p.remanente.toFixed(0)}
+                        </strong>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>

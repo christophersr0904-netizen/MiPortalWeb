@@ -12031,3 +12031,78 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewHabitos-*.js` en **204.63 kB** gzip 46.76 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-FINANZAS-01: Refinamiento Quirúrgico de Toolbar y Controles de Filtro en Vista Finanzas (Paridad Editorial con Preservación 100% de Funciones)] (Fase 8.60)
+
+#### 1. Toolbar Ejecutiva Unificada de 1 Línea (`src/components/Views/ViewFinanzas.tsx`)
+- **Consolidación Estructural:** Reemplazadas las 3 barras apiladas previas (header financiero + sub-barra de tabs/segmento/periodo + caja de búsqueda/filtros dentro de Transacciones) por una única barra ejecutiva fija (`min-h-[44px] sm:h-12 sticky top-0 z-30 overflow-visible bg-[#040711] border-b border-white/[0.06]`) con semántica `role="toolbar"`, `role="group"`, `role="separator"` (`w-px h-4 bg-white/[0.07]`), iconos Lucide uniformes (`w-3.5 h-3.5`, `strokeWidth={1.75}`) y `font-mono tabular-nums` en contadores, periodos y tipo de cambio.
+- **Controles Directos Siempre Accesibles:** Identidad minimalista (`Finanzas`), switcher segmentado deslizable de las 4 subpestañas (`#tab-btn-fin-transacciones`, `#tab-btn-fin-cuotas`, `#tab-btn-fin-presupuesto`, `#tab-btn-fin-general`) con badges tabulares (`#tab-count-transacciones`, `#tab-count-cuotas`), buscador compacto Ghost `h-7` (`#input-busqueda-transacciones`) con botón `X`, selector de periodo global (`#filtro-mes-finanzas`), utilidad Ghost TC SUNAT (`#icon-refresh-tc`, `#btn-label-tc`), acción secundaria Ghost `+ Gasto` y acción primaria única en Cobalt `+ Ingreso`.
+- **Popover Unificado de Filtros (`#popover-filtros-unificados-finanzas`):** Disparado desde `#btn-filtros-finanzas` (`SlidersHorizontal` con punto Cobalt `bg-sky-400` y contador tabular cuando hay filtros activos), con superficie `bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl p-3.5`, cierre LIFO con `Escape` y clic fuera, botón `"Limpiar"` (enlazado también al atajo global `'pmo:clear-filters'` / `X` y botón rápido `RotateCcw`), agrupando sin pérdida los 3 filtros secundarios: **Segmento Global** (`Todos | Proyectos | Personal`), **Tipo de Flujo** (`Todos | Ingresos | Gastos`) y **Estado de Ejecución** (`Todos | Conciliados | Programados`).
+- **Erradicación de `any`:** Eliminadas las 7 coerciones `any` preexistentes en `ViewFinanzas.tsx` mediante tipos explícitos (`CuotaRecord | GastoRecord`, `IngresoRecord | GastoRecord`) y helper puro `leerCampoTextoExtra`.
+
+#### 2. Certificación QA y Preservación de Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en `ViewFinanzas.tsx` (`ZERO_ANY_OK`, 0 coincidencias).
+- **Límite de Alcance:** Intactas las tarjetas KPI (`#finanzas-resumen-kpi`), tarjetas transaccionales (`TarjetaTransaccion`), `TabControlCuotas`, `TabPresupuestos`, `DashboardFinanciero`, modales y lógica de cálculo/sync.
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewFinanzas-*.js` en **89.86 kB** gzip 20.49 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-FINANZAS-02: Refinamiento Visual de KPIs Resumen, TabControlCuotas y TabPresupuestos bajo Estándar .portal-surface (Preservación 100% de Funciones)] (Fase 8.61)
+
+#### 1. Tarjetas KPI Resumen (`src/components/Views/ViewFinanzas.tsx`)
+- Elevación de las 4 tarjetas superiores (`#resumen-fin-ingresos`, `#resumen-fin-gastos`, `#resumen-fin-balance`, `#resumen-fin-ahorro`) a `portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 transition-colors duration-200`, incorporando micro-iconos semánticos (`ArrowUpRight`, `ArrowDownRight`, `Wallet`, `TrendingUp`) y cifras en `font-mono tabular-nums`, sin tocar la toolbar de `[REQ-UX-FINANZAS-01]`.
+
+#### 2. Control de Cuotas (`src/components/Finanzas/TabControlCuotas.tsx`)
+- **ADN `.portal-surface` y Barra Lateral Semántica (`w-1`):** Migración de cabecera, KPIs rápidos y tarjetas de cuota a `portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-4.5 relative group` con barra lateral absoluta `w-1 rounded-l-xl` (`bg-emerald-400` liquidada, `bg-rose-500` vencida, `bg-amber-500` próxima a vencer $\le 7$ días, `bg-sky-500` al día).
+- **Sub-Caja Financiera y Chips Oscuros:** Pill violeta canónica para `codigo_legado` y `Cuota X/Y`, sub-caja financiera `bg-[#040711]/60 border border-slate-800/80 rounded-xl p-2.5 font-mono tabular-nums` con cuota mensual, saldo restante y barra `h-1.5 bg-slate-800/60`, chips `bg-[#040711]/70 border-slate-800/80` para vencimiento y cuotas restantes, CTA permanente `Liquidar Cuota` / `Liquidada`, estado vacío editorial y tipado estricto `CuotaRecord[]` (0 `any`).
+
+#### 3. Presupuestos y Matriz Burn-Rate (`src/components/Finanzas/TabPresupuestos.tsx`)
+- **ADN `.portal-surface` con Barra Lateral Burn-Rate (`w-1`):** Unificación de las 3 secciones (`#lista-presupuestos-categorias`, `#lista-presupuestos-habitos`, `#lista-fin-presupuesto-proyectos`) bajo `portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-4.5 relative group` con barra lateral `w-1` según tasa de consumo (`emerald-400` $<85\%$, `amber-500` $85\%$–$100\%$, `rose-500` $>100\%$).
+- **Sub-Caja Financiera Uniforme y Erradicación de `any`:** Sub-caja `bg-[#040711]/60 border border-slate-800/80 rounded-xl p-2.5 font-mono tabular-nums` con desglose en 3 columnas (**Tope / Gastado / Disponible**) y barra `h-1.5 bg-slate-800/60`, pill violeta de código, estados vacíos editoriales y eliminación de las 5 coerciones `any` preexistentes mediante `ActividadPersonal[]`, `ProyectoRecord[]`, `GastoRecord[]` y helper puro `leerCampoStr`.
+
+#### 4. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en `ViewFinanzas.tsx`, `TabControlCuotas.tsx` y `TabPresupuestos.tsx` (`ZERO_ANY_OK`, 0 coincidencias).
+- **Límite de Alcance:** Intactos la toolbar de `[REQ-UX-FINANZAS-01]`, `TarjetaTransaccion.tsx`, `DashboardFinanciero.tsx` y todos los modales.
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewFinanzas-*.js` en **96.44 kB** gzip 21.34 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-FINANZAS-03: Refinamiento Visual de TarjetaTransaccion.tsx y DashboardFinanciero.tsx bajo Estándar .portal-surface (Preservación 100% de Funciones y Gráficos)] (Fase 8.62)
+
+#### 1. Tarjetas de Transacción (`src/components/PMO/TarjetaTransaccion.tsx`)
+- **Superficie `.portal-surface` y Barra Lateral (`w-1`):** Migración a `portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 pl-4 relative group transition-colors duration-200` con barra lateral absoluta `w-1 rounded-l-xl` (`bg-amber-500` programado/pendiente, `bg-emerald-400` ingreso conciliado, `bg-rose-500` gasto conciliado).
+- **Jerarquía y Chips Oscuros Contrastados:** Código legado (`ING-XXX`/`GAS-XXX`) en pill violeta canónica (`bg-violet-500/15 text-violet-300 border-violet-500/30`), badge de estado, botón Google Calendar preservado, concepto firme (`font-bold text-slate-100 group-hover:text-sky-300`) con monto protagonista a la derecha en `font-mono tabular-nums` (incluyendo sub-cifra `USD` cuando aplica) y metadatos (fecha, categoría, método/cuenta, proyecto/origen) en chips `bg-[#040711]/70 border-slate-800/80`.
+- **Hover Puro Desktop y Tipado Estricto:** Acciones Editar/Eliminar con `opacity-80 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100` y toggle `Conciliar`/`Conciliado` siempre visible. Eliminado `raw: any` mediante `TransaccionRaw = GastoRecord | IngresoRecord | Record<string, unknown>`, helpers puros (`leerTextoRaw`, `leerNumeroRaw`, `tieneCalendarRaw`) y narrowing autorizado de 2 líneas en `handleEditarTrx` (`ViewFinanzas.tsx`).
+
+#### 2. Dashboard Financiero (`src/components/Finanzas/DashboardFinanciero.tsx`)
+- **Envoltorios `.portal-surface` y Sub-Cajas Profundas:** Elevación de las 4 tarjetas top, los 5 KPIs decisionales Bento (incluyendo Radar de Categorías Críticas) y el panel de Próximos Vencimientos (15 días) a `portal-surface bg-[#0D1526]/90 border border-slate-800/80 rounded-xl p-4`, encapsulando todos los desgloses numéricos, barras `h-1.5 bg-slate-800/60`, leyendas y vencimientos en sub-cajas `bg-[#040711]/60 border border-slate-800/80 rounded-xl font-mono tabular-nums`, con `pb-24 md:pb-8 overscroll-contain` y tipado `raw: CuotaRecord | GastoRecord` (0 `any`).
+
+#### 3. Certificación QA y Desempeño
+- **Cero Coerciones `any`:** Verificado estáticamente en `TarjetaTransaccion.tsx`, `DashboardFinanciero.tsx` y `ViewFinanzas.tsx` (`ZERO_ANY_OK`, 0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewFinanzas-*.js` en **99.86 kB** gzip 21.67 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-FINANZAS-04: Paridad Móvil Táctil (FAB Speed-Dial Cobalt + Gasto/+ Ingreso, Aire Inferior sobre BottomNavMobile) y Estados Vacíos Editoriales en Finanzas] (Fase 8.63)
+
+#### 1. Paridad Móvil Táctil (`src/components/Views/ViewFinanzas.tsx`)
+- **FAB Flotante Cobalt con Speed-Dial (`#fab-nuevo-movimiento-movil`, `md:hidden`):** Implementado disparador `fixed bottom-20 right-4 z-30 md:hidden` (`w-11 h-11 rounded-full bg-sky-500/90 hover:bg-sky-400 text-white shadow-lg shadow-sky-500/25`, `aria-label="Registrar movimiento"`) que despliega encima 2 micro-botones táctiles (`+ Gasto` en acento `rose` y `+ Ingreso` en acento `emerald`, ambos sobre `bg-[#0B1221]/95 backdrop-blur-xl border border-slate-800/80 shadow-xl rounded-xl px-3 py-2 text-xs font-medium`), con cierre automático al seleccionar una opción, hacer clic fuera o pulsar `Escape` (LIFO).
+- **Aire Inferior Móvil:** Normalizado `#vista-financiero-wrapper` con `pb-24 md:pb-8 overscroll-contain` para que las tarjetas inferiores de Transacciones, Cuotas o Presupuestos nunca queden tapadas por `BottomNavMobile` ni por el FAB.
+
+#### 2. Estado Vacío Editorial en Pestaña Transacciones (`#empty-state-transacciones`)
+- Unificado bajo el chasis sobrio `portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-10 px-6 text-center max-w-md mx-auto`, icono discreto `w-6 h-6 text-slate-500 mx-auto mb-2.5` (`Search` con filtros activos, `Receipt` con periodo vacío, `strokeWidth={1.75}`), mensaje contextual y acciones directas (`Limpiar filtros` cuando hay filtros activos, o `+ Gasto` y `+ Ingreso` cuando el periodo está vacío, preservando `#btn-ver-todos-periodos` si existen movimientos en otros periodos).
+
+#### 3. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en `ViewFinanzas.tsx` (`ZERO_ANY_OK`, 0 coincidencias).
+- **Límite de Alcance:** Intactos la toolbar de `[REQ-UX-FINANZAS-01]`, los 4 KPIs de `[REQ-UX-FINANZAS-02]`, `TarjetaTransaccion.tsx`, `TabControlCuotas.tsx`, `TabPresupuestos.tsx`, `DashboardFinanciero.tsx` y todos los modales.
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewFinanzas-*.js` en **103.48 kB** gzip 22.10 kB; `main-*.js` en **447.73 kB** < 500 kB).

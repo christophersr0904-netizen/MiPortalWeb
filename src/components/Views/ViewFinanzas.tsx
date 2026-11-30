@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useDeferredValue, useEffect, useTransition } from 'react';
+import React, { useState, useMemo, useDeferredValue, useEffect, useTransition, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { SPRING_SNAPPY } from '../../constants/motionPresets';
 import { eliminarGasto } from '../../services/gastosService';
@@ -17,7 +17,10 @@ import {
   CheckCircle2,
   Clock,
   Receipt,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Plus,
+  RotateCcw,
+  Filter
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
@@ -31,7 +34,13 @@ import { DashboardFinanciero } from '../Finanzas/DashboardFinanciero';
 import { TabControlCuotas } from '../Finanzas/TabControlCuotas';
 import { TabPresupuestos } from '../Finanzas/TabPresupuestos';
 import { useUndoDelete } from '../../hooks/useUndoDelete';
-import type { GastoRecord, IngresoRecord } from '../../types';
+import type { GastoRecord, IngresoRecord, CuotaRecord } from '../../types';
+
+function leerCampoTextoExtra(obj: unknown, key: string): string {
+  if (!obj || typeof obj !== 'object') return '';
+  const val = (obj as Record<string, unknown>)[key];
+  return typeof val === 'string' ? val : '';
+}
 
 import {
   type SegmentoFinanzas,
@@ -60,28 +69,76 @@ export const ViewFinanzas: React.FC = () => {
   // UI Optimista de Conciliación instantánea (0ms de latencia)
   const [optimisticConciliados, setOptimisticConciliados] = useState<Record<string, boolean>>({});
 
-  // Filtros Tab Transacciones
+  // Filtros Unificados (Segmento, Tipo Flujo, Estado y Búsqueda)
   const [tipoFlujo, setTipoFlujo] = useState<TipoFlujo>('TODOS');
   const [estadoFlujo, setEstadoFlujo] = useState<EstadoFlujo>('TODOS');
   const [busquedaTrx, setBusquedaTrx] = useState<string>('');
-  const [filtrosTrxAbiertos, setFiltrosTrxAbiertos] = useState(false);
+  const [filtrosPopoverAbierto, setFiltrosPopoverAbierto] = useState(false);
+  const filtrosPopoverRef = useRef<HTMLDivElement>(null);
+  const [fabSpeedDialAbierto, setFabSpeedDialAbierto] = useState(false);
+  const fabSpeedDialRef = useRef<HTMLDivElement>(null);
   const deferredBusquedaTrx = useDeferredValue(busquedaTrx);
+
+  const limpiarFiltros = useCallback(() => {
+    setBusquedaTrx('');
+    setTipoFlujo('TODOS');
+    setEstadoFlujo('TODOS');
+    setSegmento('TODOS');
+    setPeriodo('MES_ACTUAL');
+    setFiltrosPopoverAbierto(false);
+  }, []);
+
+  // Cierre LIFO con Escape y clic fuera del Speed-Dial móvil
+  useEffect(() => {
+    if (!fabSpeedDialAbierto) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setFabSpeedDialAbierto(false);
+      }
+    };
+    const handleClickOutside = (e: MouseEvent) => {
+      if (fabSpeedDialRef.current && !fabSpeedDialRef.current.contains(e.target as Node)) {
+        setFabSpeedDialAbierto(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [fabSpeedDialAbierto]);
+
+  // Cierre LIFO con Escape y clic fuera del Popover Unificado de Filtros
+  useEffect(() => {
+    if (!filtrosPopoverAbierto) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setFiltrosPopoverAbierto(false);
+      }
+    };
+    const handleClickOutside = (e: MouseEvent) => {
+      if (filtrosPopoverRef.current && !filtrosPopoverRef.current.contains(e.target as Node)) {
+        setFiltrosPopoverAbierto(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [filtrosPopoverAbierto]);
 
   // Listener para evento custom global 'pmo:clear-filters' (tecla X) (REQ-UI-UX-16-FEAT)
   useEffect(() => {
-    const handleClearFilters = () => {
-      setBusquedaTrx('');
-      setTipoFlujo('TODOS');
-      setEstadoFlujo('TODOS');
-      setSegmento('TODOS');
-      setPeriodo('MES_ACTUAL');
-      setFiltrosTrxAbiertos(false);
-    };
-    window.addEventListener('pmo:clear-filters', handleClearFilters);
+    window.addEventListener('pmo:clear-filters', limpiarFiltros);
     return () => {
-      window.removeEventListener('pmo:clear-filters', handleClearFilters);
+      window.removeEventListener('pmo:clear-filters', limpiarFiltros);
     };
-  }, []);
+  }, [limpiarFiltros]);
 
   // Modales de Nueva Transacción & Edición
   const [modalGastoAbierto, setModalGastoAbierto] = useState(false);
@@ -109,11 +166,22 @@ export const ViewFinanzas: React.FC = () => {
   const rawProyectosLive = useLiveQuery(() => db.proyectos.toArray(), []) ?? [];
   const rawActividadesLive = useLiveQuery(() => db.actividades_personales.toArray(), []) ?? [];
 
-  const gastosRaw = useMemo(() => rawGastosLive.filter((g: any) => !hiddenIdsSet.has(g.id) && !hiddenIdsSet.has(g.codigo_legado) && !estaOculto(g.id) && !estaOculto(g.codigo_legado) && !estaOculto(g.id_origen_vinculado) && !estaOculto(g.ID_Proyecto)), [rawGastosLive, hiddenIdsSet, estaOculto]);
-  const ingresosRaw = useMemo(() => rawIngresosLive.filter((i: any) => !hiddenIdsSet.has(i.id) && !hiddenIdsSet.has(i.codigo_legado) && !estaOculto(i.id) && !estaOculto(i.codigo_legado)), [rawIngresosLive, hiddenIdsSet, estaOculto]);
-  const cuotasRaw = useMemo(() => rawCuotasLive.filter((c: any) => !hiddenIdsSet.has(c.id) && !hiddenIdsSet.has(c.codigo_legado) && !estaOculto(c.id) && !estaOculto(c.codigo_legado)), [rawCuotasLive, hiddenIdsSet, estaOculto]);
-  const proyectosRaw = useMemo(() => rawProyectosLive.filter((p: any) => !hiddenIdsSet.has(p.id) && !hiddenIdsSet.has(p.codigo_legado) && !estaOculto(p.id) && !estaOculto(p.codigo_legado)), [rawProyectosLive, hiddenIdsSet, estaOculto]);
-  const actividadesRaw = useMemo(() => rawActividadesLive.filter((a: any) => !hiddenIdsSet.has(a.id) && !hiddenIdsSet.has(a.codigo_legado) && !estaOculto(a.id) && !estaOculto(a.codigo_legado)), [rawActividadesLive, hiddenIdsSet, estaOculto]);
+  const gastosRaw = useMemo(() => rawGastosLive.filter((g) => {
+    const idOrigen = g.id_origen_vinculado || '';
+    const idProyectoLegado = leerCampoTextoExtra(g, 'ID_Proyecto');
+    return (
+      !hiddenIdsSet.has(g.id) &&
+      (!g.codigo_legado || !hiddenIdsSet.has(g.codigo_legado)) &&
+      !estaOculto(g.id) &&
+      (!g.codigo_legado || !estaOculto(g.codigo_legado)) &&
+      (!idOrigen || !estaOculto(idOrigen)) &&
+      (!idProyectoLegado || !estaOculto(idProyectoLegado))
+    );
+  }), [rawGastosLive, hiddenIdsSet, estaOculto]);
+  const ingresosRaw = useMemo(() => rawIngresosLive.filter((i) => !hiddenIdsSet.has(i.id) && (!i.codigo_legado || !hiddenIdsSet.has(i.codigo_legado)) && !estaOculto(i.id) && (!i.codigo_legado || !estaOculto(i.codigo_legado))), [rawIngresosLive, hiddenIdsSet, estaOculto]);
+  const cuotasRaw = useMemo(() => rawCuotasLive.filter((c) => !hiddenIdsSet.has(c.id) && (!c.codigo_legado || !hiddenIdsSet.has(c.codigo_legado)) && !estaOculto(c.id) && (!c.codigo_legado || !estaOculto(c.codigo_legado))), [rawCuotasLive, hiddenIdsSet, estaOculto]);
+  const proyectosRaw = useMemo(() => rawProyectosLive.filter((p) => !hiddenIdsSet.has(p.id) && (!p.codigo_legado || !hiddenIdsSet.has(p.codigo_legado)) && !estaOculto(p.id) && (!p.codigo_legado || !estaOculto(p.codigo_legado))), [rawProyectosLive, hiddenIdsSet, estaOculto]);
+  const actividadesRaw = useMemo(() => rawActividadesLive.filter((a) => !hiddenIdsSet.has(a.id) && (!a.codigo_legado || !hiddenIdsSet.has(a.codigo_legado)) && !estaOculto(a.id) && (!a.codigo_legado || !estaOculto(a.codigo_legado))), [rawActividadesLive, hiddenIdsSet, estaOculto]);
 
   // Actualización manual de TC SUNAT
   const handleRefreshTC = () => {
@@ -376,7 +444,7 @@ export const ViewFinanzas: React.FC = () => {
       fecha: string;
       diasRestantes: number;
       montoPen: number;
-      raw: any;
+      raw: CuotaRecord | GastoRecord;
     }> = [];
 
     // Cuotas
@@ -447,7 +515,7 @@ export const ViewFinanzas: React.FC = () => {
       montoPen: number;
       estado: string;
       esConciliado: boolean;
-      raw: any;
+      raw: IngresoRecord | GastoRecord;
     }> = [];
 
     if (tipoFlujo === 'TODOS' || tipoFlujo === 'INGRESO') {
@@ -622,10 +690,10 @@ export const ViewFinanzas: React.FC = () => {
   // Edición de transacciones
   const handleEditarTrx = (trx: TransaccionUnificada) => {
     if (trx.tipo === 'GASTO') {
-      setGastoAEditar(trx.raw);
+      setGastoAEditar(trx.raw as GastoRecord);
       setModalGastoAbierto(true);
     } else {
-      setIngresoAEditar(trx.raw);
+      setIngresoAEditar(trx.raw as IngresoRecord);
       setModalIngresoAbierto(true);
     }
   };
@@ -666,6 +734,7 @@ export const ViewFinanzas: React.FC = () => {
   const PESTANAS_FINANZAS = useMemo<Array<{
     id: TabFinanzas;
     etiqueta: string;
+    tituloCompleto: string;
     icono: React.ComponentType<{ className?: string; strokeWidth?: number }>;
     badge?: number;
     colorBadge?: string;
@@ -673,182 +742,460 @@ export const ViewFinanzas: React.FC = () => {
     {
       id: 'transacciones',
       etiqueta: 'Transacciones',
+      tituloCompleto: 'Transacciones y Movimientos',
       icono: Layers,
       badge: gastosFiltrados.length + ingresosFiltrados.length,
-      colorBadge: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/30'
+      colorBadge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
     },
     {
       id: 'cuotas',
-      etiqueta: 'Cuotas / Deudas',
+      etiqueta: 'Cuotas',
+      tituloCompleto: 'Cuotas / Deudas Bancarias',
       icono: CreditCard,
       badge: cuotasRaw.length,
-      colorBadge: 'bg-violet-950/80 text-violet-300 border-violet-500/30'
+      colorBadge: 'bg-violet-500/15 text-violet-300 border-violet-500/30'
     },
     {
       id: 'presupuesto',
       etiqueta: 'Presupuestos',
+      tituloCompleto: 'Presupuestos y Techos',
       icono: PieChart
     },
     {
       id: 'general',
-      etiqueta: 'Vista General',
+      etiqueta: 'General',
+      tituloCompleto: 'Vista General y KPIs',
       icono: TrendingUp
     }
   ], [gastosFiltrados.length, ingresosFiltrados.length, cuotasRaw.length]);
 
+  const filtrosSecundariosActivosCount =
+    (segmento !== 'TODOS' ? 1 : 0) +
+    (tipoFlujo !== 'TODOS' ? 1 : 0) +
+    (estadoFlujo !== 'TODOS' ? 1 : 0);
+
+  const hayFiltrosActivos =
+    Boolean(busquedaTrx.trim()) ||
+    periodo !== 'MES_ACTUAL' ||
+    filtrosSecundariosActivosCount > 0;
+
   return (
     <div
       id="vista-financiero-wrapper"
-      className="flex-1 bg-[#040711] flex flex-col w-full h-full overflow-y-auto overscroll-contain pb-28 md:pb-8 transition-colors duration-200 custom-scrollbar select-none"
+      className="flex-1 bg-[#040711] flex flex-col w-full h-full overflow-y-auto overscroll-contain pb-24 md:pb-8 transition-colors duration-200 custom-scrollbar select-none"
     >
-      {/* 1. HEADER FINANCIERO */}
-      <header className="bg-[#0D1526]/90 backdrop-blur-md border-b border-slate-800/80 px-3 md:px-6 py-2 md:py-3 shrink-0 flex items-center justify-between gap-2 sm:gap-3 sticky top-0 z-20 transition-colors duration-200">
-        <div className="flex items-center gap-2.5 sm:gap-3">
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#0B132B] border border-slate-800/80 flex items-center justify-center text-sky-400 shrink-0">
-            <Wallet className="w-4 h-4 sm:w-5 sm:h-5 text-sky-400" strokeWidth={1.75} />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="font-black text-slate-100 text-sm sm:text-lg tracking-tight">
-                Finanzas & Gobernanza
-              </h2>
-              <span className="hidden sm:inline-flex items-center gap-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-800/60">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                En Tiempo Real
-              </span>
-            </div>
-            <p className="hidden sm:block text-xs text-slate-400">
-              Coexistencia Real / Proyectado, Cuotas Bancarias, Calendarios Sincronizados y Presupuestos
-            </p>
-          </div>
-        </div>
-
-        {/* Indicador de Tipo de Cambio (TC) con paridad cambiaria oficial */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleRefreshTC}
-            title={`Actualizar tipo de cambio oficial SUNAT / SBS. Última cotización: ${fechaCotizacion}`}
-            className="h-9 px-3 rounded-xl border border-slate-800/80 bg-[#0D1526] text-slate-300 hover:bg-slate-800/60 hover:text-white hover:border-sky-500/40 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+      {/* ================================================================= */}
+      {/* TOOLBAR EJECUTIVA UNIFICADA DE FINANZAS (REQ-UX-FINANZAS-01)      */}
+      {/* ================================================================= */}
+      <header className="shrink-0 sticky top-0 z-30 overflow-visible bg-[#040711] border-b border-white/[0.06]">
+        <div
+          role="toolbar"
+          aria-label="Barra de herramientas de Finanzas y Gobernanza"
+          className="min-h-[44px] sm:h-12 px-3 sm:px-5 py-1.5 sm:py-0 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 overflow-visible relative"
+        >
+          {/* Zona Izquierda: Identidad Minimalista + Separador + Subpestañas Segmentadas */}
+          <div
+            role="group"
+            aria-label="Identidad y navegación financiera"
+            className="flex items-center gap-2 min-w-0 max-w-full"
           >
-            <span id="icon-refresh-tc" className="transition-transform duration-300 flex items-center">
-              <RefreshCw className={`w-3.5 h-3.5 text-slate-400 ${actualizandoTC ? 'animate-spin text-amber-500' : ''}`} strokeWidth={1.75} />
-            </span>
-            <span className="hidden sm:inline">TC SUNAT:</span>
-            <span id="btn-label-tc" className="font-mono tabular-nums text-amber-400 font-bold">
-              {tipoCambioSunat.toFixed(3)}
-            </span>
-          </button>
+            <div className="flex items-center gap-2 shrink-0" title="Finanzas & Gobernanza">
+              <Wallet className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <h2 className="text-sm font-semibold tracking-tight text-slate-100 truncate">
+                Finanzas
+              </h2>
+            </div>
+
+            <span
+              role="separator"
+              aria-orientation="vertical"
+              className="hidden sm:block w-px h-4 bg-white/[0.07] shrink-0"
+            />
+
+            {/* Switcher Compacto de 4 Subpestañas */}
+            <div
+              role="tablist"
+              aria-label="Pestañas de Gestión Financiera"
+              className="h-7 inline-flex items-center p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.06] gap-0.5 overflow-x-auto max-w-full flex-nowrap scrollbar-none"
+            >
+              {PESTANAS_FINANZAS.map((tab) => {
+                const estaActiva = tabActiva === tab.id;
+                const IconoTab = tab.icono;
+
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    id={`tab-btn-fin-${tab.id}`}
+                    role="tab"
+                    aria-selected={estaActiva}
+                    title={tab.tituloCompleto}
+                    onClick={() => startTabTransition(() => setTabActiva(tab.id))}
+                    className={`relative h-6 px-2 rounded-md text-xs font-medium transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer select-none shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                      estaActiva
+                        ? 'text-sky-200'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    {estaActiva && (
+                      <motion.div
+                        layoutId="tab-finanzas-indicator"
+                        className="absolute inset-0 rounded-md bg-sky-500/15 border border-sky-500/30 shadow-sm"
+                        transition={SPRING_SNAPPY}
+                      />
+                    )}
+                    <span className="relative z-10 inline-flex items-center gap-1.5">
+                      <IconoTab className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                      <span>{tab.etiqueta}</span>
+                      {tab.badge !== undefined && (
+                        <span
+                          id={`tab-count-${tab.id}`}
+                          className={`text-[10px] px-1 py-0 rounded font-mono tabular-nums font-medium border leading-tight ${tab.colorBadge}`}
+                        >
+                          {tab.badge}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Zona Derecha: Buscador + Periodo + Popover Filtros + Reset + TC SUNAT + Separador + Gasto/Ingreso */}
+          <div
+            role="group"
+            aria-label="Búsqueda, periodo, filtros y acciones financieras"
+            className="flex items-center gap-1.5 flex-1 xl:flex-initial justify-end flex-wrap sm:flex-nowrap min-w-0 overflow-visible"
+          >
+            {/* Buscador Compacto Ghost (visible en Transacciones) */}
+            {tabActiva === 'transacciones' && (
+              <div className="relative flex-1 sm:flex-initial sm:w-36 lg:w-44 min-w-[120px] flex items-center bg-white/[0.03] border border-white/[0.07] focus-within:border-sky-500/40 rounded-lg h-7 transition-colors">
+                <Search
+                  className="w-3.5 h-3.5 text-slate-500 absolute left-2 pointer-events-none shrink-0"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  id="input-busqueda-transacciones"
+                  value={busquedaTrx}
+                  onChange={(e) => setBusquedaTrx(e.target.value)}
+                  placeholder="Buscar..."
+                  className="w-full h-full bg-transparent text-slate-200 placeholder-slate-500 text-xs pl-7 pr-6 outline-none"
+                />
+                {busquedaTrx && (
+                  <button
+                    type="button"
+                    onClick={() => setBusquedaTrx('')}
+                    aria-label="Limpiar búsqueda"
+                    title="Limpiar búsqueda"
+                    className="h-5 w-5 rounded flex items-center justify-center absolute right-1 text-slate-500 hover:text-slate-200 hover:bg-white/[0.06] transition cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Selector de Periodo Global Compacto */}
+            <div className="relative inline-flex items-center shrink-0">
+              <select
+                id="filtro-mes-finanzas"
+                aria-label="Periodo financiero"
+                value={periodo}
+                onChange={(e) => setPeriodo(e.target.value as PeriodoFinanzas)}
+                className="h-7 pl-2 pr-6 text-xs bg-white/[0.03] border border-white/[0.07] hover:border-white/[0.14] focus:border-sky-500/40 rounded-lg outline-none text-slate-200 font-medium cursor-pointer transition-colors font-mono tabular-nums"
+              >
+                <option value="MES_ACTUAL" className="bg-[#0B1221] text-slate-200">Mes Actual</option>
+                <option value="MES_ANTERIOR" className="bg-[#0B1221] text-slate-200">Mes Anterior</option>
+                <option value="ULTIMOS_3_MESES" className="bg-[#0B1221] text-slate-200">Últimos 3 Meses</option>
+                <option value="ANIO_ACTUAL" className="bg-[#0B1221] text-slate-200">Año Actual</option>
+                <option value="TODOS" className="bg-[#0B1221] text-slate-200">Todos los Periodos</option>
+              </select>
+            </div>
+
+            {/* Popover Unificado de Filtros (Segmento, Tipo de Flujo y Estado de Ejecución) */}
+            <div ref={filtrosPopoverRef} className="relative shrink-0">
+              <button
+                type="button"
+                id="btn-filtros-finanzas"
+                onClick={() => setFiltrosPopoverAbierto((prev) => !prev)}
+                aria-expanded={filtrosPopoverAbierto}
+                aria-label="Filtros financieros"
+                title="Filtros (Segmento, Tipo de Flujo y Estado)"
+                className={`h-7 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                  filtrosSecundariosActivosCount > 0 ? 'px-2' : 'w-7'
+                } ${
+                  filtrosPopoverAbierto || filtrosSecundariosActivosCount > 0
+                    ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                    : 'text-slate-400 hover:text-slate-200 bg-transparent hover:bg-white/[0.06] border-transparent'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                {filtrosSecundariosActivosCount > 0 && (
+                  <>
+                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" aria-hidden="true" />
+                    <span className="font-mono tabular-nums text-[10px] font-medium leading-none">
+                      {filtrosSecundariosActivosCount}
+                    </span>
+                  </>
+                )}
+              </button>
+
+              {filtrosPopoverAbierto && (
+                <div
+                  id="popover-filtros-unificados-finanzas"
+                  role="dialog"
+                  aria-label="Filtros de finanzas"
+                  className="absolute right-0 top-full mt-1.5 z-[9990] w-[340px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
+                >
+                  {/* Cabecera del Popover */}
+                  <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="text-xs font-semibold text-slate-100">Filtros Financieros</span>
+                      <span className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-white/[0.05] text-slate-400 leading-none">
+                        {transaccionesUnificadas.length}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {hayFiltrosActivos && (
+                        <button
+                          type="button"
+                          onClick={limpiarFiltros}
+                          className="h-6 px-2 rounded-md text-[11px] font-medium text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 inline-flex items-center gap-1 transition cursor-pointer"
+                          title="Limpiar todos los filtros (Atajo: X)"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Limpiar</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setFiltrosPopoverAbierto(false)}
+                        className="h-6 w-6 rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+                        aria-label="Cerrar filtros"
+                        title="Cerrar (Esc)"
+                      >
+                        <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    {/* 1. Segmentación Global */}
+                    <div className="space-y-1.5">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <Filter className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                        <span>Segmento Global</span>
+                      </span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['TODOS', 'PROYECTOS', 'PERSONAL'] as SegmentoFinanzas[]).map((seg) => {
+                          const activo = segmento === seg;
+                          const etiquetas: Record<SegmentoFinanzas, string> = {
+                            TODOS: 'Todos',
+                            PROYECTOS: 'Proyectos',
+                            PERSONAL: 'Personal'
+                          };
+                          return (
+                            <button
+                              key={seg}
+                              type="button"
+                              id={`btn-seg-fin-${seg.toLowerCase()}`}
+                              onClick={() => setSegmento(seg)}
+                              className={`h-7 px-2 rounded-lg text-[11px] font-medium flex items-center justify-center transition cursor-pointer border ${
+                                activo
+                                  ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                  : 'bg-white/[0.02] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] border-white/[0.06]'
+                              }`}
+                            >
+                              <span>{etiquetas[seg]}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 2. Tipo de Flujo */}
+                    <div className="space-y-1.5 pt-2.5 border-t border-white/[0.06]">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                        <span>Tipo de Flujo</span>
+                      </span>
+                      <div className="grid grid-cols-3 gap-1">
+                        <button
+                          type="button"
+                          id="pill-tipo-todos"
+                          onClick={() => setTipoFlujo('TODOS')}
+                          className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center justify-center transition cursor-pointer border ${
+                            tipoFlujo === 'TODOS'
+                              ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                              : 'bg-white/[0.02] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] border-white/[0.06]'
+                          }`}
+                        >
+                          Todos
+                        </button>
+                        <button
+                          type="button"
+                          id="pill-tipo-ingreso"
+                          onClick={() => setTipoFlujo('INGRESO')}
+                          className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer border ${
+                            tipoFlujo === 'INGRESO'
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : 'bg-white/[0.02] text-slate-400 hover:text-emerald-300 hover:bg-white/[0.06] border-white/[0.06]'
+                          }`}
+                        >
+                          <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Ingresos</span>
+                        </button>
+                        <button
+                          type="button"
+                          id="pill-tipo-gasto"
+                          onClick={() => setTipoFlujo('GASTO')}
+                          className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer border ${
+                            tipoFlujo === 'GASTO'
+                              ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                              : 'bg-white/[0.02] text-slate-400 hover:text-rose-300 hover:bg-white/[0.06] border-white/[0.06]'
+                          }`}
+                        >
+                          <ArrowDownRight className="w-3.5 h-3.5 text-rose-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Gastos</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* 3. Estado de Ejecución */}
+                    <div className="space-y-1.5 pt-2.5 border-t border-white/[0.06]">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                        <span>Estado de Ejecución</span>
+                      </span>
+                      <div className="grid grid-cols-3 gap-1">
+                        <button
+                          type="button"
+                          id="pill-estado-todos"
+                          onClick={() => setEstadoFlujo('TODOS')}
+                          className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center justify-center transition cursor-pointer border ${
+                            estadoFlujo === 'TODOS'
+                              ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                              : 'bg-white/[0.02] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] border-white/[0.06]'
+                          }`}
+                        >
+                          Todos
+                        </button>
+                        <button
+                          type="button"
+                          id="pill-estado-real"
+                          onClick={() => setEstadoFlujo('REAL')}
+                          className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer border ${
+                            estadoFlujo === 'REAL'
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : 'bg-white/[0.02] text-slate-400 hover:text-emerald-300 hover:bg-white/[0.06] border-white/[0.06]'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Conciliados</span>
+                        </button>
+                        <button
+                          type="button"
+                          id="pill-estado-programado"
+                          onClick={() => setEstadoFlujo('PROGRAMADO')}
+                          className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer border ${
+                            estadoFlujo === 'PROGRAMADO'
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              : 'bg-white/[0.02] text-slate-400 hover:text-amber-300 hover:bg-white/[0.06] border-white/[0.06]'
+                          }`}
+                        >
+                          <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Programados</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Reset Rápido Condicional */}
+            {hayFiltrosActivos && (
+              <button
+                type="button"
+                onClick={limpiarFiltros}
+                className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-300 bg-transparent hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+                title="Restablecer filtros (Atajo: X)"
+                aria-label="Restablecer todos los filtros"
+              >
+                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            )}
+
+            {/* Utilidad Secundaria Ghost: Tipo de Cambio SUNAT */}
+            <button
+              type="button"
+              onClick={handleRefreshTC}
+              title={`Actualizar tipo de cambio oficial SUNAT / SBS. Última cotización: ${fechaCotizacion}`}
+              aria-label={`Tipo de cambio SUNAT ${tipoCambioSunat.toFixed(3)}`}
+              className="h-7 px-2 rounded-lg text-slate-400 hover:text-slate-200 bg-transparent hover:bg-white/[0.06] text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+            >
+              <span id="icon-refresh-tc" className="transition-transform duration-300 flex items-center">
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${actualizandoTC ? 'animate-spin text-amber-400' : 'text-slate-400'}`}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              </span>
+              <span id="btn-label-tc" className="font-mono tabular-nums text-[11px] text-amber-400 font-semibold">
+                {tipoCambioSunat.toFixed(3)}
+              </span>
+            </button>
+
+            <span
+              role="separator"
+              aria-orientation="vertical"
+              className="w-px h-4 bg-white/[0.07] mx-0.5 shrink-0"
+            />
+
+            {/* Utilidad Secundaria Ghost: + Gasto */}
+            <button
+              type="button"
+              id="btn-nuevo-gasto-toolbar"
+              onClick={() => setModalGastoAbierto(true)}
+              title="Registrar nuevo gasto o compromiso"
+              className="h-7 px-2 rounded-lg text-rose-300/90 hover:text-rose-200 bg-transparent hover:bg-rose-500/10 border border-transparent hover:border-rose-500/25 text-xs font-medium inline-flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>Gasto</span>
+            </button>
+
+            {/* Acción Primaria Única en Cobalt: + Ingreso */}
+            <button
+              type="button"
+              id="btn-nuevo-ingreso-toolbar"
+              onClick={() => setModalIngresoAbierto(true)}
+              title="Registrar nuevo ingreso"
+              className="h-7 px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>Ingreso</span>
+            </button>
+          </div>
         </div>
       </header>
-
-      {/* 2. BARRA DE NAVEGACIÓN PRINCIPAL (REORDENADA: TRANSACCIONES -> CUOTAS -> PRESUPUESTO -> GENERAL) */}
-      <div className="px-2.5 sm:px-4 md:px-6 pt-2 pb-2 sm:pt-3 sm:pb-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3 border-b border-slate-800/80 bg-[#0D1526]/80 backdrop-blur-md sticky top-[57px] z-30 shrink-0">
-        {/* Segmented Control Flotante */}
-        <div
-          role="tablist"
-          aria-label="Pestañas de Gestión Financiera"
-          className="bg-[#040711]/80 backdrop-blur-md p-1 rounded-2xl border border-slate-800/80 inline-flex items-center gap-1 overflow-x-auto [&::-webkit-scrollbar]:hidden shrink-0 shadow-inner"
-        >
-          {PESTANAS_FINANZAS.map((tab) => {
-            const estaActiva = tabActiva === tab.id;
-            const IconoTab = tab.icono;
-
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                id={`tab-btn-fin-${tab.id}`}
-                role="tab"
-                aria-selected={estaActiva}
-                onClick={() => startTabTransition(() => setTabActiva(tab.id))}
-                className={`relative h-9 px-3.5 rounded-xl text-xs font-semibold active:scale-[0.97] transition-[transform,colors] duration-150 flex items-center gap-2 cursor-pointer select-none shrink-0 ${estaActiva
-                    ? 'text-sky-300 font-bold'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/30'
-                  }`}
-              >
-                {estaActiva && (
-                  <motion.div
-                    layoutId="tab-finanzas-indicator"
-                    className="absolute inset-0 rounded-xl bg-sky-500/15 border border-sky-500/40 shadow-[0_0_15px_rgba(56,189,248,0.22)]"
-                    transition={SPRING_SNAPPY}
-                  />
-                )}
-                <span className="relative z-10 flex items-center gap-2">
-                  <IconoTab className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                  <span>{tab.etiqueta}</span>
-                  {tab.badge !== undefined && (
-                    <span
-                      id={`tab-count-${tab.id}`}
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono tabular-nums font-bold border ${tab.colorBadge}`}
-                    >
-                      {tab.badge}
-                    </span>
-                  )}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Controles de Segmentación y Periodo */}
-        <div className="flex items-center gap-2 flex-nowrap overflow-x-auto [&::-webkit-scrollbar]:hidden py-0.5">
-          {/* Segmentación: [ Todos | Proyectos | Personal ] */}
-          <div className="inline-flex p-1 bg-[#040711]/80 backdrop-blur-md rounded-xl border border-slate-800/80 gap-1 text-xs shrink-0 shadow-inner">
-            {(['TODOS', 'PROYECTOS', 'PERSONAL'] as SegmentoFinanzas[]).map((seg) => {
-              const activo = segmento === seg;
-              const etiquetas: Record<SegmentoFinanzas, string> = {
-                TODOS: 'Todos',
-                PROYECTOS: 'Proyectos',
-                PERSONAL: 'Personal'
-              };
-
-              return (
-                <button
-                  key={seg}
-                  type="button"
-                  id={`btn-seg-fin-${seg.toLowerCase()}`}
-                  onClick={() => setSegmento(seg)}
-                  className={`h-7 px-2.5 rounded-lg text-xs font-semibold transition-colors duration-150 flex items-center cursor-pointer ${activo
-                      ? 'bg-sky-950/60 text-sky-300 border border-sky-500/50 shadow-[0_0_10px_rgba(56,189,248,0.15)] font-bold'
-                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
-                    }`}
-                >
-                  <span>{etiquetas[seg]}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Selector de Periodo Global */}
-          <div className="relative inline-flex items-center shrink-0">
-            <select
-              id="filtro-mes-finanzas"
-              value={periodo}
-              onChange={(e) => setPeriodo(e.target.value as PeriodoFinanzas)}
-              className="h-9 pl-3 pr-8 text-xs bg-[#0D1526] border border-slate-800/80 hover:border-slate-700 focus:border-sky-500/80 rounded-xl outline-none text-slate-200 font-semibold cursor-pointer transition-colors font-mono tabular-nums"
-            >
-              <option value="MES_ACTUAL">Mes Actual</option>
-              <option value="MES_ANTERIOR">Mes Anterior</option>
-              <option value="ULTIMOS_3_MESES">Últimos 3 Meses</option>
-              <option value="ANIO_ACTUAL">Año Actual</option>
-              <option value="TODOS">Todos los Periodos</option>
-            </select>
-          </div>
-        </div>
-      </div>
 
       {/* ================================================================= */}
       {/* RESUMEN FINANCIERO 2X2 EN MÓVIL (< md) / 4 COLUMNAS EN DESKTOP    */}
       {/* ================================================================= */}
       <div id="finanzas-resumen-kpi" className="px-2 sm:px-6 pt-2 sm:pt-4 shrink-0">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 p-2 sm:p-0">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 p-2 sm:p-0">
           {[
             {
               id: 'resumen-fin-ingresos',
               label: 'Ingresos',
               valor: realIngresos,
               colorClass: 'text-emerald-400',
+              iconBg: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400',
+              Icono: ArrowUpRight,
               subtexto: 'Ingresos cobrados en el periodo'
             },
             {
@@ -856,6 +1203,8 @@ export const ViewFinanzas: React.FC = () => {
               label: 'Gastos',
               valor: realGastos,
               colorClass: 'text-rose-400',
+              iconBg: 'bg-rose-500/10 border-rose-500/30 text-rose-400',
+              Icono: ArrowDownRight,
               subtexto: 'Egresos liquidados en el periodo'
             },
             {
@@ -863,6 +1212,11 @@ export const ViewFinanzas: React.FC = () => {
               label: 'Balance',
               valor: saldoEnManoReal,
               colorClass: saldoEnManoReal >= 0 ? 'text-sky-400' : 'text-rose-400',
+              iconBg:
+                saldoEnManoReal >= 0
+                  ? 'bg-sky-500/10 border-sky-500/30 text-sky-400'
+                  : 'bg-rose-500/10 border-rose-500/30 text-rose-400',
+              Icono: Wallet,
               subtexto: 'Saldo neto real en mano hoy'
             },
             {
@@ -870,25 +1224,35 @@ export const ViewFinanzas: React.FC = () => {
               label: 'Ahorro',
               valor: capacidadAhorro,
               colorClass: 'text-amber-300',
+              iconBg: 'bg-amber-500/10 border-amber-500/30 text-amber-400',
+              Icono: TrendingUp,
               subtexto: `Superávit estimado (${ratioAhorroPct}%)`
             }
-          ].map((kpi) => (
-            <div
-              key={kpi.id}
-              id={kpi.id}
-              className="bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-2.5 sm:p-3.5 transition-colors flex flex-col justify-between"
-            >
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                {kpi.label}
-              </span>
-              <div className={`text-sm sm:text-lg font-mono tabular-nums font-bold truncate mt-1 ${kpi.colorClass}`}>
-                S/ {kpi.valor.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          ].map((kpi) => {
+            const IconoKpi = kpi.Icono;
+            return (
+              <div
+                key={kpi.id}
+                id={kpi.id}
+                className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 transition-colors duration-200 flex flex-col justify-between"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {kpi.label}
+                  </span>
+                  <span className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${kpi.iconBg}`}>
+                    <IconoKpi className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </span>
+                </div>
+                <div className={`text-sm sm:text-lg font-mono tabular-nums font-bold truncate mt-1.5 ${kpi.colorClass}`}>
+                  S/ {kpi.valor.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </div>
+                <p className="hidden sm:block text-[10px] text-slate-400 mt-1 truncate font-mono tabular-nums">
+                  {kpi.subtexto}
+                </p>
               </div>
-              <p className="hidden sm:block text-[10px] text-slate-400 mt-1 truncate font-mono tabular-nums">
-                {kpi.subtexto}
-              </p>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -897,197 +1261,83 @@ export const ViewFinanzas: React.FC = () => {
       {/* ================================================================= */}
       {tabActiva === 'transacciones' && (
         <div id="vista-fin-tab-transacciones" className="tab-fin-view p-2.5 sm:p-4 md:p-6 space-y-3 sm:space-y-4 flex-1">
-          {/* CABECERA Y FILTROS RÁPIDOS ERGONÓMICOS */}
-          <div className="portal-surface p-3 sm:p-4 rounded-xl bg-[#0D1526]/90 border border-slate-800/80 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Layers className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={1.75} />
-                <div>
-                  <h3 className="font-bold text-slate-100 text-xs sm:text-sm">
-                    Registro de Movimientos
-                  </h3>
-                  <p className="hidden sm:block text-[11px] text-slate-400">
-                    Movimientos reales conviven con compromisos programados.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setModalIngresoAbierto(true)}
-                  className="h-10 px-4 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center"
-                >
-                  + Ingreso
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setModalGastoAbierto(true)}
-                  className="h-10 px-4 bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/40 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center"
-                >
-                  + Gasto
-                </button>
-              </div>
-            </div>
-
-            {/* FILA DE BÚSQUEDA Y BOTÓN DE FILTROS DESPLEGABLE (ESTILO KANBAN) */}
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" strokeWidth={1.75} />
-                <input
-                  type="text"
-                  id="input-busqueda-transacciones"
-                  value={busquedaTrx}
-                  onChange={(e) => setBusquedaTrx(e.target.value)}
-                  placeholder="Buscar movimientos..."
-                  className="w-full h-9 pl-8 pr-9 text-xs bg-[#040711]/70 border border-slate-800/80 rounded-xl outline-none focus:border-sky-500/50 text-slate-100 placeholder:text-slate-500 transition-colors"
-                />
-                {busquedaTrx && (
-                  <button
-                    type="button"
-                    onClick={() => setBusquedaTrx('')}
-                    aria-label="Limpiar búsqueda"
-                    className="w-7 h-7 flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  </button>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setFiltrosTrxAbiertos(!filtrosTrxAbiertos)}
-                className={`h-9 px-3 rounded-xl border flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer shrink-0 md:hidden ${(tipoFlujo !== 'TODOS' || estadoFlujo !== 'TODOS') || filtrosTrxAbiertos
-                    ? 'bg-sky-950/40 border-sky-500/40 text-sky-300'
-                    : 'bg-[#040711]/70 border-slate-800/80 text-slate-300 hover:text-white'
-                  }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Filtros</span>
-                {(tipoFlujo !== 'TODOS' || estadoFlujo !== 'TODOS') && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
-                )}
-              </button>
-            </div>
-
-            {/* BARRAS DE FILTROS TIPO PÍLDORA: DESPLEGABLE EN MÓVIL, VISIBLE EN DESKTOP */}
-            <div className={`${filtrosTrxAbiertos ? 'grid' : 'hidden md:grid'} grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-800/80`}>
-              {/* Filtro 1: Selector Tipo de Movimiento */}
-              <div>
-                <span className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Tipo de Flujo</span>
-                <div className="inline-flex p-0.5 bg-[#040711]/70 rounded-xl gap-1 text-xs border border-slate-800/80">
-                  <button
-                    type="button"
-                    id="pill-tipo-todos"
-                    onClick={() => setTipoFlujo('TODOS')}
-                    className={`h-8 px-2.5 rounded-lg font-semibold transition-colors cursor-pointer ${tipoFlujo === 'TODOS'
-                        ? 'bg-sky-950/40 text-sky-300 border border-sky-500/40'
-                        : 'text-slate-400 hover:text-white border border-transparent'
-                      }`}
-                  >
-                    Todos
-                  </button>
-                  <button
-                    type="button"
-                    id="pill-tipo-ingreso"
-                    onClick={() => setTipoFlujo('INGRESO')}
-                    className={`h-8 px-2.5 rounded-lg font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${tipoFlujo === 'INGRESO'
-                        ? 'bg-emerald-950/40 text-emerald-300 border border-emerald-500/40'
-                        : 'text-slate-400 hover:text-emerald-400 border border-transparent'
-                      }`}
-                  >
-                    <ArrowUpRight className="w-3.5 h-3.5 text-emerald-500 shrink-0" strokeWidth={1.75} />
-                    <span>Ingresos</span>
-                  </button>
-                  <button
-                    type="button"
-                    id="pill-tipo-gasto"
-                    onClick={() => setTipoFlujo('GASTO')}
-                    className={`h-8 px-2.5 rounded-lg font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${tipoFlujo === 'GASTO'
-                        ? 'bg-rose-950/40 text-rose-300 border border-rose-500/40'
-                        : 'text-slate-400 hover:text-rose-400 border border-transparent'
-                      }`}
-                  >
-                    <ArrowDownRight className="w-3.5 h-3.5 text-rose-500 shrink-0" strokeWidth={1.75} />
-                    <span>Gastos</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Filtro 2: Estado (Real/Conciliado vs Programado/Pendiente) */}
-              <div>
-                <span className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Estado de Ejecución</span>
-                <div className="inline-flex p-0.5 bg-[#040711]/70 rounded-xl gap-1 text-xs border border-slate-800/80">
-                  <button
-                    type="button"
-                    id="pill-estado-todos"
-                    onClick={() => setEstadoFlujo('TODOS')}
-                    className={`h-8 px-2.5 rounded-lg font-semibold transition-colors cursor-pointer ${estadoFlujo === 'TODOS'
-                        ? 'bg-sky-950/40 text-sky-300 border border-sky-500/40'
-                        : 'text-slate-400 hover:text-white border border-transparent'
-                      }`}
-                  >
-                    Todos
-                  </button>
-                  <button
-                    type="button"
-                    id="pill-estado-real"
-                    onClick={() => setEstadoFlujo('REAL')}
-                    className={`h-8 px-2.5 rounded-lg font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${estadoFlujo === 'REAL'
-                        ? 'bg-emerald-950/40 text-emerald-300 border border-emerald-500/40'
-                        : 'text-slate-400 hover:text-emerald-400 border border-transparent'
-                      }`}
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" strokeWidth={1.75} />
-                    <span>Conciliados</span>
-                  </button>
-                  <button
-                    type="button"
-                    id="pill-estado-programado"
-                    onClick={() => setEstadoFlujo('PROGRAMADO')}
-                    className={`h-8 px-2.5 rounded-lg font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${estadoFlujo === 'PROGRAMADO'
-                        ? 'bg-amber-950/40 text-amber-300 border border-amber-500/40'
-                        : 'text-slate-400 hover:text-amber-400 border border-transparent'
-                      }`}
-                  >
-                    <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" strokeWidth={1.75} />
-                    <span>Programados</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
           {/* CONTENEDOR DE TARJETAS TRANSACCIONALES */}
           <div id="lista-transacciones-unificada" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 pb-8">
             {transaccionesUnificadas.length === 0 ? (
-              <div id="empty-state-transacciones" className="col-span-full min-h-[160px] flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-700/50 bg-slate-900/30 text-slate-400 p-8 text-center space-y-3">
-                <div className="w-10 h-10 rounded-xl bg-slate-800/60 flex items-center justify-center text-slate-400">
-                  <Receipt className="w-5 h-5 text-slate-400" strokeWidth={1.75} />
-                </div>
-                <div className="text-xs font-semibold text-slate-300">
-                  No se encontraron transacciones en {periodo === 'MES_ACTUAL' ? 'el Mes Actual' : 'este periodo'}
-                </div>
-                {totalTransaccionesOtrosPeriodos > 0 ? (
-                  <>
-                    <p className="text-[11px] text-slate-400 max-w-sm">
-                      Existen <span className="text-sky-300 font-bold font-mono tabular-nums">{totalTransaccionesOtrosPeriodos}</span> movimientos registrados en otros periodos {segmento === 'PROYECTOS' ? 'de proyectos' : segmento === 'PERSONAL' ? 'personales' : ''}.
-                    </p>
+              <div
+                id="empty-state-transacciones"
+                className="col-span-full portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-10 px-6 text-center max-w-md mx-auto w-full my-4"
+              >
+                {hayFiltrosActivos ? (
+                  <Search className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Receipt className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
+                )}
+                <h4 className="text-sm font-semibold text-slate-200 mb-1">
+                  {hayFiltrosActivos
+                    ? 'Sin resultados con los filtros activos'
+                    : `Sin movimientos en ${periodo === 'MES_ACTUAL' ? 'el Mes Actual' : 'este periodo'}`}
+                </h4>
+                <p className="text-xs text-slate-400 leading-relaxed mb-4">
+                  {hayFiltrosActivos ? (
+                    'No se encontraron transacciones que coincidan con tu búsqueda o filtros aplicados.'
+                  ) : totalTransaccionesOtrosPeriodos > 0 ? (
+                    <>
+                      Existen{' '}
+                      <span className="text-sky-300 font-bold font-mono tabular-nums">
+                        {totalTransaccionesOtrosPeriodos}
+                      </span>{' '}
+                      movimientos registrados en otros periodos{' '}
+                      {segmento === 'PROYECTOS' ? 'de proyectos' : segmento === 'PERSONAL' ? 'personales' : ''}.
+                    </>
+                  ) : (
+                    'Registra tu primer ingreso o gasto para iniciar el seguimiento financiero del periodo.'
+                  )}
+                </p>
+
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  {hayFiltrosActivos ? (
+                    <button
+                      type="button"
+                      onClick={limpiarFiltros}
+                      className="h-8 px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span>Limpiar filtros</span>
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setModalGastoAbierto(true)}
+                        className="h-8 px-3.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        <span>Gasto</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setModalIngresoAbierto(true)}
+                        className="h-8 px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        <span>Ingreso</span>
+                      </button>
+                    </>
+                  )}
+
+                  {totalTransaccionesOtrosPeriodos > 0 && (
                     <button
                       type="button"
                       id="btn-ver-todos-periodos"
                       onClick={() => setPeriodo('TODOS')}
-                      className="px-3.5 py-2 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 rounded-xl text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5 shadow-sm"
+                      className="h-8 px-3 rounded-lg bg-[#040711]/70 hover:bg-slate-800/70 border border-slate-800/80 hover:border-sky-500/40 text-slate-300 hover:text-sky-300 text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5 font-mono tabular-nums"
                     >
-                      <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      <span>Ver todos los periodos ({totalTransaccionesOtrosPeriodos})</span>
+                      <Layers className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="font-sans">Ver todos ({totalTransaccionesOtrosPeriodos})</span>
                     </button>
-                  </>
-                ) : (
-                  <p className="text-[11px] text-slate-500 max-w-sm">
-                    Ajusta los filtros de segmento, periodo o término de búsqueda para visualizar otros movimientos.
-                  </p>
-                )}
+                  )}
+                </div>
               </div>
             ) : (
               <AnimatePresence mode="popLayout" initial={false}>
@@ -1191,6 +1441,62 @@ export const ViewFinanzas: React.FC = () => {
           onToggleConciliarGasto={handleToggleConciliarGasto}
         />
       )}
+
+      {/* FAB Flotante Cobalt con Speed-Dial Exclusivo Móvil (REQ-UX-FINANZAS-04) */}
+      <div
+        ref={fabSpeedDialRef}
+        className="fixed bottom-20 right-4 z-30 flex flex-col items-end gap-2 md:hidden"
+      >
+        {fabSpeedDialAbierto && (
+          <div
+            role="menu"
+            aria-label="Opciones de registro financiero"
+            className="flex flex-col items-end gap-1.5 animate-in fade-in slide-in-from-bottom-2 duration-150"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setFabSpeedDialAbierto(false);
+                setModalGastoAbierto(true);
+              }}
+              className="bg-[#0B1221]/95 backdrop-blur-xl border border-slate-800/80 hover:border-rose-500/40 text-rose-300 shadow-xl rounded-xl px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
+            >
+              <ArrowDownRight className="w-3.5 h-3.5 text-rose-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>+ Gasto</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setFabSpeedDialAbierto(false);
+                setModalIngresoAbierto(true);
+              }}
+              className="bg-[#0B1221]/95 backdrop-blur-xl border border-slate-800/80 hover:border-emerald-500/40 text-emerald-300 shadow-xl rounded-xl px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
+            >
+              <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>+ Ingreso</span>
+            </button>
+          </div>
+        )}
+
+        <button
+          type="button"
+          id="fab-nuevo-movimiento-movil"
+          onClick={() => setFabSpeedDialAbierto((prev) => !prev)}
+          aria-label="Registrar movimiento"
+          aria-expanded={fabSpeedDialAbierto}
+          aria-haspopup="menu"
+          title="Registrar movimiento financiero"
+          className="w-11 h-11 rounded-full bg-sky-500/90 hover:bg-sky-400 text-white shadow-lg shadow-sky-500/25 flex items-center justify-center transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/80"
+        >
+          <Plus
+            className={`w-5 h-5 transition-transform duration-150 ${fabSpeedDialAbierto ? 'rotate-45' : ''}`}
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+        </button>
+      </div>
 
       {/* MODAL CANÓNICO REGISTRAR INGRESO */}
       <ModalIngreso
