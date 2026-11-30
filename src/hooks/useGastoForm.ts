@@ -13,7 +13,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
 import { useBodyScrollLock } from './useBodyScrollLock';
 import { useUndoDelete } from './useUndoDelete';
-import { crearGasto, actualizarGasto, eliminarGasto } from '../services/gastosService';
+import { crearGastoDetallado, actualizarGasto, eliminarGasto } from '../services/gastosService';
+import { mostrarToastCobalt } from '../utils/toastCobalt';
 import { formatFechaIsoLocal } from '../utils/timeFormatters';
 import { FolderKanban, Milestone, CheckSquare } from 'lucide-react';
 import type { GastoRecord, HitoWbsRecord, TareaRecord } from '../types';
@@ -327,7 +328,21 @@ export function useGastoForm({
     if (gastoEditar) {
       resultado = await actualizarGasto(gastoEditar.id, payloadDatos);
     } else {
-      resultado = await crearGasto(payloadDatos);
+      const { gasto, calendarResult } = await crearGastoDetallado(payloadDatos);
+      resultado = gasto;
+      if (agendarCalendar && calendarResult) {
+        if (calendarResult.success && calendarResult.mode === 'API_V3') {
+          mostrarToastCobalt('Gasto sincronizado en Google Calendar', 'success');
+        } else if (calendarResult.requiereAuth) {
+          mostrarToastCobalt(
+            'Gasto guardado · Reconecta Google Calendar para sincronizar',
+            'warning',
+            4000
+          );
+        } else if (!calendarResult.success && calendarResult.error) {
+          mostrarToastCobalt(`Gasto guardado · ${calendarResult.error}`, 'warning', 4000);
+        }
+      }
     }
 
     if (onGuardadoExitoso) onGuardadoExitoso(resultado);

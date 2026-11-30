@@ -571,29 +571,26 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
       if (!slotNuevo || !tituloNuevoEvento.trim() || creandoEvento) return;
       setCreandoEvento(true);
 
-      let ok = false;
-      if (tipoNuevoEvento === 'tarea' || tipoNuevoEvento === 'actividad') {
-        ok = await crearEventoRapido({
-          tipo: tipoNuevoEvento,
-          titulo: tituloNuevoEvento,
-          fecha: slotNuevo.fecha,
-          horaInicio: slotNuevo.horaInicio,
-          duracionMinutos: slotNuevo.duracionMinutos
-        });
-      } else {
-        const montoNum = parseFloat(montoNuevoEvento.replace(',', '.')) || 0;
-        ok = await crearEventoRapido({
-          tipo: tipoNuevoEvento,
-          titulo: tituloNuevoEvento,
-          fecha: slotNuevo.fecha,
-          horaInicio: slotNuevo.horaInicio,
-          monto: montoNum,
-          moneda: 'PEN'
-        });
-      }
+      const res =
+        tipoNuevoEvento === 'tarea' || tipoNuevoEvento === 'actividad'
+          ? await crearEventoRapido({
+              tipo: tipoNuevoEvento,
+              titulo: tituloNuevoEvento,
+              fecha: slotNuevo.fecha,
+              horaInicio: slotNuevo.horaInicio,
+              duracionMinutos: slotNuevo.duracionMinutos
+            })
+          : await crearEventoRapido({
+              tipo: tipoNuevoEvento,
+              titulo: tituloNuevoEvento,
+              fecha: slotNuevo.fecha,
+              horaInicio: slotNuevo.horaInicio,
+              monto: parseFloat(montoNuevoEvento.replace(',', '.')) || 0,
+              moneda: 'PEN'
+            });
 
       setCreandoEvento(false);
-      if (ok) {
+      if (res.ok) {
         const label =
           tipoNuevoEvento === 'tarea'
             ? 'Tarea agendada'
@@ -605,8 +602,28 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
         const detalle =
           tipoNuevoEvento === 'tarea' || tipoNuevoEvento === 'actividad'
             ? ` (${slotNuevo.horaInicio}–${slotNuevo.horaFin})`
-            : ` (${formatearFechaCortaEs(slotNuevo.fecha)})`;
-        mostrarToastCobalt(`${label}${detalle}`, 'success');
+            : ` (${formatearFechaCortaEs(slotNuevo.fecha)} · ${slotNuevo.horaInicio})`;
+
+        const calRes = res.calendarResult;
+        if (calRes?.success && calRes.mode === 'API_V3') {
+          mostrarToastCobalt(`${label}${detalle} · Sincronizado en Google Calendar`, 'success');
+        } else if (calRes?.requiereConfigClientId) {
+          mostrarToastCobalt(
+            `${label} local · Google Calendar no configurado (falta VITE_GOOGLE_CLIENT_ID)`,
+            'warning',
+            4500
+          );
+        } else if (calRes?.requiereAuth) {
+          mostrarToastCobalt(
+            `${label} local · Reconecta Google Calendar en el menú superior para sincronizar`,
+            'warning',
+            4500
+          );
+        } else if (calRes && !calRes.success && calRes.error) {
+          mostrarToastCobalt(`${label} local · Google Calendar: ${calRes.error}`, 'warning', 4500);
+        } else {
+          mostrarToastCobalt(`${label}${detalle}`, 'success');
+        }
         setSlotNuevo(null);
         setTituloNuevoEvento('');
         setMontoNuevoEvento('');

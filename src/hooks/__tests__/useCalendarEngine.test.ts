@@ -16,6 +16,7 @@ import {
   propagarCambioAGoogleCalendar,
   proyectarFinanzaEnCalendario,
   reprogramarFinanzaLocal,
+  crearEventoRapidoLocal,
   type CalendarEventItem,
   type CalendarUndoEntry
 } from '../useCalendarEngine';
@@ -689,5 +690,151 @@ describe('REQ-FEAT-CAL-01: Motor Unificado useCalendarEngine', () => {
     updateSpy.mockRestore();
     syncSpy.mockRestore();
     delGcalSpy.mockRestore();
+  });
+
+  it('crearEventoRapidoLocal sincroniza las 4 entidades (actividad, tarea, gasto, ingreso) hacia Google Calendar con payload válido y retorna calendarResult (REQ-FIX-CAL-INTERNO-GCAL-01)', async () => {
+    const tareasAddSpy = vi.spyOn(db.tareas, 'add').mockResolvedValue('tar-quick-1');
+    const tareasToArrSpy = vi.spyOn(db.tareas, 'toArray').mockResolvedValue([]);
+    const actPutSpy = vi.spyOn(db.actividades_personales, 'put').mockResolvedValue('act-quick-1');
+    const actToArrSpy = vi.spyOn(db.actividades_personales, 'toArray').mockResolvedValue([]);
+    const gastoPutSpy = vi.spyOn(db.gastos, 'put').mockResolvedValue('gas-quick-1');
+    const gastoToArrSpy = vi.spyOn(db.gastos, 'toArray').mockResolvedValue([]);
+    const ingPutSpy = vi.spyOn(db.ingresos, 'put').mockResolvedValue('ing-quick-1');
+    const ingToArrSpy = vi.spyOn(db.ingresos, 'toArray').mockResolvedValue([]);
+    const syncTodoSpy = vi.spyOn(syncManager, 'sincronizarTodo').mockResolvedValue(undefined);
+    const syncPendingSpy = vi.spyOn(syncManager, 'syncPendingRecords').mockResolvedValue(undefined);
+
+    const gcalActSpy = vi
+      .spyOn(calendarSyncService, 'sincronizarCreacionCalendar')
+      .mockResolvedValue({ success: true, mode: 'API_V3', eventId: 'gcal-act-1' });
+    const gcalTareaSpy = vi
+      .spyOn(calendarSyncService, 'sincronizarTareaCalendar')
+      .mockResolvedValue({ success: true, mode: 'API_V3', eventId: 'gcal-tar-1' });
+    const gcalGastoSpy = vi
+      .spyOn(calendarSyncService, 'sincronizarGastoCalendar')
+      .mockResolvedValue({ success: true, mode: 'API_V3', eventId: 'gcal-gas-1' });
+    const gcalIngresoSpy = vi
+      .spyOn(calendarSyncService, 'sincronizarIngresoCalendar')
+      .mockResolvedValue({ success: true, mode: 'API_V3', eventId: 'gcal-ing-1' });
+
+    // 1. Actividad puntual rápida
+    const resAct = await crearEventoRapidoLocal({
+      tipo: 'actividad',
+      titulo: 'Entrenamiento Zona 2',
+      fecha: '2026-11-30',
+      horaInicio: '07:00',
+      duracionMinutos: 45
+    });
+    expect(resAct.ok).toBe(true);
+    expect(resAct.calendarResult?.eventId).toBe('gcal-act-1');
+    expect(gcalActSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nombre_actividad: 'Entrenamiento Zona 2',
+        fecha_programada: '2026-11-30',
+        hora_inicio: '07:00',
+        duracion_horas: 0.75,
+        agendado_calendar: 'Sí',
+        frecuencia_ciclo: 'NINGUNA',
+        tipo_compromiso: 'PUNTUAL'
+      })
+    );
+
+    // 2. Tarea rápida
+    const resTarea = await crearEventoRapidoLocal({
+      tipo: 'tarea',
+      titulo: 'Preparar comité',
+      fecha: '2026-11-30',
+      horaInicio: '10:30',
+      duracionMinutos: 60
+    });
+    expect(resTarea.ok).toBe(true);
+    expect(resTarea.calendarResult?.eventId).toBe('gcal-tar-1');
+    expect(gcalTareaSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nombre_tarea_actividad: 'Preparar comité',
+        fecha_programada: '2026-11-30',
+        hora_inicio: '10:30',
+        horas_estimadas: 1,
+        agendado_calendar: 'Sí'
+      }),
+      'UPSERT'
+    );
+
+    // 3. Gasto rápido
+    const resGasto = await crearEventoRapidoLocal({
+      tipo: 'gasto',
+      titulo: 'Pago luz',
+      fecha: '2026-11-30',
+      horaInicio: '14:00',
+      monto: 185,
+      moneda: 'PEN'
+    });
+    expect(resGasto.ok).toBe(true);
+    expect(resGasto.calendarResult?.eventId).toBe('gcal-gas-1');
+    expect(gcalGastoSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        descripcion_gasto: 'Pago luz',
+        fecha_gasto: '2026-11-30',
+        hora_inicio: '14:00',
+        agendado_calendar: 'Sí',
+        agendar_calendar: true
+      }),
+      'UPSERT'
+    );
+
+    // 4. Ingreso rápido
+    const resIngreso = await crearEventoRapidoLocal({
+      tipo: 'ingreso',
+      titulo: 'Cobro asesoría',
+      fecha: '2026-11-30',
+      horaInicio: '16:30',
+      monto: 950,
+      moneda: 'PEN'
+    });
+    expect(resIngreso.ok).toBe(true);
+    expect(resIngreso.calendarResult?.eventId).toBe('gcal-ing-1');
+    expect(gcalIngresoSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        descripcion_ingreso: 'Cobro asesoría',
+        fecha_ingreso: '2026-11-30',
+        hora_inicio: '16:30',
+        agendado_calendar: 'Sí',
+        agendar_calendar: true
+      }),
+      'UPSERT'
+    );
+
+    // 5. Propagación explícita de AUTH_REQUIRED cuando falta sesión GCal (no silencioso)
+    gcalActSpy.mockResolvedValueOnce({
+      success: false,
+      mode: 'AUTH_REQUIRED',
+      requiereAuth: true,
+      message: 'Conecta tu cuenta Google Calendar'
+    });
+    const resAuth = await crearEventoRapidoLocal({
+      tipo: 'actividad',
+      titulo: 'Llamada sin token',
+      fecha: '2026-11-30',
+      horaInicio: '18:00',
+      duracionMinutos: 30
+    });
+    expect(resAuth.ok).toBe(true);
+    expect(resAuth.calendarResult?.requiereAuth).toBe(true);
+    expect(resAuth.calendarResult?.mode).toBe('AUTH_REQUIRED');
+
+    tareasAddSpy.mockRestore();
+    tareasToArrSpy.mockRestore();
+    actPutSpy.mockRestore();
+    actToArrSpy.mockRestore();
+    gastoPutSpy.mockRestore();
+    gastoToArrSpy.mockRestore();
+    ingPutSpy.mockRestore();
+    ingToArrSpy.mockRestore();
+    syncTodoSpy.mockRestore();
+    syncPendingSpy.mockRestore();
+    gcalActSpy.mockRestore();
+    gcalTareaSpy.mockRestore();
+    gcalGastoSpy.mockRestore();
+    gcalIngresoSpy.mockRestore();
   });
 });

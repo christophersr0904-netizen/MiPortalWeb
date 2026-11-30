@@ -17,8 +17,8 @@ import { syncManager } from '../services/syncManager';
 import { completarActividadPersonalLocal } from '../services/habitosService';
 import { conmutarHitoPlanLocal } from '../services/metasService';
 import { crearTarea } from '../services/tareasService';
-import { crearGasto } from '../services/gastosService';
-import { crearIngreso } from '../services/ingresosService';
+import { crearGastoDetallado } from '../services/gastosService';
+import { crearIngresoDetallado } from '../services/ingresosService';
 import {
   listarEventosExternosGoogleCalendar,
   obtenerEstadoConexionGoogleCalendar,
@@ -31,7 +31,8 @@ import {
   sincronizarIngresoCalendar,
   sincronizarTareaCalendar,
   suscribirEstadoGoogleCalendar,
-  type GoogleCalendarExternalEvent
+  type GoogleCalendarExternalEvent,
+  type ResultadoCalendarSync
 } from '../services/calendarSyncService';
 import { esElementoArchivado, generarCodigoCorrelativoSeguro } from '../utils/entityNormalizer';
 import { generateSafeUUID } from '../utils/uuidGenerator';
@@ -116,6 +117,11 @@ export type QuickCreateCalendarParams =
       monto: number;
       moneda?: 'PEN' | 'USD' | 'EUR';
     };
+
+export interface QuickCreateCalendarResult {
+  ok: boolean;
+  calendarResult?: ResultadoCalendarSync;
+}
 
 export interface TareaUndoSnapshot {
   fecha_programada?: string;
@@ -690,6 +696,120 @@ export async function reprogramarFinanzaLocal(
   } catch (err) {
     console.error(`[useCalendarEngine] Error al reprogramar ${tipo}:`, err);
     return false;
+  }
+}
+
+/**
+ * Creación rápida unificada de las 4 entidades desde el Calendario Interno
+ * (REQ-FIX-CAL-INTERNO-GCAL-01).
+ * Aguarda la sincronización hacia Google Calendar API v3 antes de empujar a Supabase
+ * para garantizar que `id_evento_calendar` persista sin race conditions y retornar el
+ * diagnóstico exacto (`calendarResult`) a la UI.
+ */
+export async function crearEventoRapidoLocal(
+  params: QuickCreateCalendarParams
+): Promise<QuickCreateCalendarResult> {
+  const tituloLimpio = params.titulo.trim();
+  const fechaNorm = normalizarFechaIso(params.fecha);
+  if (!tituloLimpio || !fechaNorm) return { ok: false };
+
+  try {
+    let calendarResult: ResultadoCalendarSync | undefined;
+
+    if (params.tipo === 'tarea') {
+      const rangoCalc = calcularRangoReprogramado(
+        horaAMinutos(params.horaInicio),
+        params.duracionMinutos
+      );
+      const resTarea = await crearTarea({
+        nombre_tarea_actividad: tituloLimpio,
+        fecha_programada: fechaNorm,
+        hora_inicio: rangoCalc.horaInicio,
+        horas_estimadas: rangoCalc.horasDecimal,
+        estado_tarea: '02_Por_Hacer',
+        agendado_calendar: 'Sí'
+      });
+      calendarResult = resTarea.calendarResult;
+    } else if (params.tipo === 'actividad') {
+      const rangoCalc = calcularRangoReprogramado(
+        horaAMinutos(params.horaInicio),
+        params.duracionMinutos
+      );
+      const nowIso = new Date().toISOString();
+      const codigoLegado = await generarCodigoCorrelativoSeguro(
+        db.actividades_personales,
+        'ACT',
+        3
+      );
+      const nuevaActividad: ActividadPersonal = {
+        id: generateSafeUUID(),
+        user_id: '00000000-0000-0000-0000-000000000001',
+        codigo_legado: codigoLegado,
+        nombre_actividad: tituloLimpio,
+        tipo_compromiso: 'PUNTUAL',
+        categoria_vida: 'PERSONAL_DESCANSO',
+        estado: '02_Por_Hacer',
+        racha_actual: 0,
+        fecha_programada: fechaNorm,
+        hora_inicio: rangoCalc.horaInicio,
+        duracion_horas: rangoCalc.horasDecimal,
+        agendado_calendar: 'Sí',
+        frecuencia_ciclo: 'NINGUNA',
+        created_at: nowIso,
+        updated_at: nowIso,
+        version: 1,
+        sync_status: 'pending'
+      };
+      await db.actividades_personales.put(nuevaActividad);
+      calendarResult = await sincronizarCreacionCalendar(nuevaActividad).catch((err) => {
+        console.warn('[useCalendarEngine] Error al sincronizar actividad rápida con Google Calendar:', err);
+        return undefined;
+      });
+      void syncManager.sincronizarTodo().catch(() => {});
+    } else if (params.tipo === 'gasto') {
+      const montoSeguro = Math.max(0, Number(params.monto) || 0);
+      const horaNorm = normalizarHora24(params.horaInicio, '09:00');
+      const resGasto = await crearGastoDetallado({
+        descripcion_gasto: tituloLimpio,
+        fecha_gasto: fechaNorm,
+        hora_inicio: horaNorm,
+        monto_original: montoSeguro,
+        monto_pen: montoSeguro,
+        moneda_original: params.moneda || 'PEN',
+        tipo_cambio: 1,
+        estado_pago: 'PENDIENTE',
+        tipo_origen: 'Personal',
+        categoria_gasto: 'General',
+        agendar_calendar: true,
+        agendado_calendar: 'Sí'
+      });
+      calendarResult = resGasto.calendarResult;
+      void syncManager.sincronizarTodo().catch(() => {});
+    } else if (params.tipo === 'ingreso') {
+      const montoSeguro = Math.max(0, Number(params.monto) || 0);
+      const horaNorm = normalizarHora24(params.horaInicio, '09:00');
+      const resIngreso = await crearIngresoDetallado({
+        descripcion_ingreso: tituloLimpio,
+        fecha_ingreso: fechaNorm,
+        hora_inicio: horaNorm,
+        monto_original: montoSeguro,
+        monto_pen: montoSeguro,
+        moneda_original: params.moneda || 'PEN',
+        tipo_cambio: 1,
+        estado_cobro: 'PENDIENTE',
+        tipo_origen: 'Honorario',
+        categoria_ingreso: 'Principal',
+        agendar_calendar: true,
+        agendado_calendar: 'Sí'
+      });
+      calendarResult = resIngreso.calendarResult;
+      void syncManager.sincronizarTodo().catch(() => {});
+    }
+
+    return { ok: true, calendarResult };
+  } catch (err) {
+    console.error('[useCalendarEngine] Error al crear evento rápido:', err);
+    return { ok: false };
   }
 }
 
@@ -1843,6 +1963,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
           fecha_programada: fechaNorm,
           hora_inicio: rangoCalc.horaInicio,
           horas_estimadas: rangoCalc.horasDecimal,
+          agendado_calendar: 'Sí',
           updated_at: nowIso,
           sync_status: 'pending'
         });
@@ -1852,6 +1973,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
           fecha_programada: fechaNorm,
           hora_inicio: rangoCalc.horaInicio,
           horas_estimadas: rangoCalc.horasDecimal,
+          agendado_calendar: 'Sí',
           updated_at: nowIso,
           sync_status: 'pending'
         };
@@ -1866,100 +1988,10 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     [pushUndoEntry]
   );
 
-  // Creación rápida de las 4 entidades desde el Calendario (REQ-FEAT-CAL-02 / REQ-FIX-CAL-06)
+  // Creación rápida de las 4 entidades desde el Calendario (REQ-FEAT-CAL-02 / REQ-FIX-CAL-INTERNO-GCAL-01)
   const crearEventoRapido = useCallback(
-    async (params: QuickCreateCalendarParams): Promise<boolean> => {
-      const tituloLimpio = params.titulo.trim();
-      const fechaNorm = normalizarFechaIso(params.fecha);
-      if (!tituloLimpio || !fechaNorm) return false;
-
-      try {
-        if (params.tipo === 'tarea') {
-          const rangoCalc = calcularRangoReprogramado(
-            horaAMinutos(params.horaInicio),
-            params.duracionMinutos
-          );
-          await crearTarea({
-            nombre_tarea_actividad: tituloLimpio,
-            fecha_programada: fechaNorm,
-            hora_inicio: rangoCalc.horaInicio,
-            horas_estimadas: rangoCalc.horasDecimal,
-            estado_tarea: '02_Por_Hacer',
-            agendado_calendar: 'Sí'
-          });
-        } else if (params.tipo === 'actividad') {
-          const rangoCalc = calcularRangoReprogramado(
-            horaAMinutos(params.horaInicio),
-            params.duracionMinutos
-          );
-          const nowIso = new Date().toISOString();
-          const codigoLegado = await generarCodigoCorrelativoSeguro(
-            db.actividades_personales,
-            'ACT',
-            3
-          );
-          const nuevaActividad: ActividadPersonal = {
-            id: generateSafeUUID(),
-            user_id: '00000000-0000-0000-0000-000000000001',
-            codigo_legado: codigoLegado,
-            nombre_actividad: tituloLimpio,
-            tipo_compromiso: 'PUNTUAL',
-            categoria_vida: 'PERSONAL_DESCANSO',
-            estado: '02_Por_Hacer',
-            racha_actual: 0,
-            fecha_programada: fechaNorm,
-            hora_inicio: rangoCalc.horaInicio,
-            duracion_horas: rangoCalc.horasDecimal,
-            agendado_calendar: 'Sí',
-            frecuencia_ciclo: 'NINGUNA',
-            created_at: nowIso,
-            updated_at: nowIso,
-            version: 1,
-            sync_status: 'pending'
-          };
-          await db.actividades_personales.put(nuevaActividad);
-          void sincronizarCreacionCalendar(nuevaActividad).catch(() => {});
-          void syncManager.sincronizarTodo().catch(() => {});
-        } else if (params.tipo === 'gasto') {
-          const montoSeguro = Math.max(0, Number(params.monto) || 0);
-          await crearGasto({
-            descripcion_gasto: tituloLimpio,
-            fecha_gasto: fechaNorm,
-            hora_inicio: params.horaInicio || '09:00',
-            monto_original: montoSeguro,
-            monto_pen: montoSeguro,
-            moneda_original: params.moneda || 'PEN',
-            tipo_cambio: 1,
-            estado_pago: 'PENDIENTE',
-            tipo_origen: 'Personal',
-            categoria_gasto: 'General',
-            agendar_calendar: true,
-            agendado_calendar: 'Sí'
-          });
-          void syncManager.sincronizarTodo().catch(() => {});
-        } else if (params.tipo === 'ingreso') {
-          const montoSeguro = Math.max(0, Number(params.monto) || 0);
-          await crearIngreso({
-            descripcion_ingreso: tituloLimpio,
-            fecha_ingreso: fechaNorm,
-            hora_inicio: params.horaInicio || '09:00',
-            monto_original: montoSeguro,
-            monto_pen: montoSeguro,
-            moneda_original: params.moneda || 'PEN',
-            tipo_cambio: 1,
-            estado_cobro: 'PENDIENTE',
-            tipo_origen: 'Honorario',
-            categoria_ingreso: 'Principal',
-            agendar_calendar: true,
-            agendado_calendar: 'Sí'
-          });
-          void syncManager.sincronizarTodo().catch(() => {});
-        }
-        return true;
-      } catch (err) {
-        console.error('[useCalendarEngine] Error al crear evento rápido:', err);
-        return false;
-      }
+    async (params: QuickCreateCalendarParams): Promise<QuickCreateCalendarResult> => {
+      return crearEventoRapidoLocal(params);
     },
     []
   );

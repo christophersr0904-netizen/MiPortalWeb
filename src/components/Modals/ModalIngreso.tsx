@@ -24,7 +24,8 @@ import {
   FolderKanban
 } from 'lucide-react';
 import { useUndoDelete } from '../../hooks/useUndoDelete';
-import { crearIngreso, actualizarIngreso, eliminarIngreso } from '../../services/ingresosService';
+import { crearIngresoDetallado, actualizarIngreso, eliminarIngreso } from '../../services/ingresosService';
+import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import { formatFechaIsoLocal } from '../../utils/timeFormatters';
 import { SwitchCobalt } from '../UI/SwitchCobalt';
 import { SelectIconicoCobalt } from '../UI/SelectIconicoCobalt';
@@ -167,7 +168,21 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
     if (ingresoEditar) {
       resultado = await actualizarIngreso(ingresoEditar.id, payloadDatos);
     } else {
-      resultado = await crearIngreso(payloadDatos);
+      const { ingreso, calendarResult } = await crearIngresoDetallado(payloadDatos);
+      resultado = ingreso;
+      if (agendarCalendar && calendarResult) {
+        if (calendarResult.success && calendarResult.mode === 'API_V3') {
+          mostrarToastCobalt('Ingreso sincronizado en Google Calendar', 'success');
+        } else if (calendarResult.requiereAuth) {
+          mostrarToastCobalt(
+            'Ingreso guardado · Reconecta Google Calendar para sincronizar',
+            'warning',
+            4000
+          );
+        } else if (!calendarResult.success && calendarResult.error) {
+          mostrarToastCobalt(`Ingreso guardado · ${calendarResult.error}`, 'warning', 4000);
+        }
+      }
     }
 
     if (onGuardadoExitoso) onGuardadoExitoso(resultado);

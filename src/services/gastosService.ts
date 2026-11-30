@@ -12,12 +12,20 @@ import type { GastoRecord } from '../types';
 import { syncManager } from './syncManager';
 import { generarCodigoCorrelativoSeguro } from '../utils/entityNormalizer';
 import { generateSafeUUID } from '../utils/uuidGenerator';
-import { sincronizarGastoCalendar } from './calendarSyncService';
+import {
+  sincronizarGastoCalendar,
+  type ResultadoCalendarSync
+} from './calendarSyncService';
 import { formatFechaIsoLocal } from '../utils/timeFormatters';
 
-export async function crearGasto(
+export interface ResultadoOperacionGasto {
+  gasto: GastoRecord;
+  calendarResult?: ResultadoCalendarSync;
+}
+
+export async function crearGastoDetallado(
   datos: Partial<GastoRecord> & { hora_inicio?: string }
-): Promise<GastoRecord> {
+): Promise<ResultadoOperacionGasto> {
   const nowIso = new Date().toISOString();
   const codigoLegado = datos.codigo_legado || (await generarCodigoCorrelativoSeguro(db.gastos, 'GAS', 3));
   const idFinal = datos.id || generateSafeUUID();
@@ -52,8 +60,9 @@ export async function crearGasto(
 
   await db.gastos.put(payload);
 
+  let calendarResult: ResultadoCalendarSync | undefined;
   if (datos.agendar_calendar !== false && datos.agendado_calendar !== 'No') {
-    sincronizarGastoCalendar(
+    calendarResult = await sincronizarGastoCalendar(
       {
         ...payload,
         hora_inicio: datos.hora_inicio || '09:00',
@@ -62,14 +71,25 @@ export async function crearGasto(
       'UPSERT'
     ).catch((err) => {
       console.warn('[gastosService] Error al sincronizar gasto con Google Calendar:', err);
+      return undefined;
     });
+    if (calendarResult?.eventId) {
+      payload.id_evento_calendar = calendarResult.eventId;
+    }
   }
 
   syncManager.syncPendingRecords().catch((err) => {
     console.warn('[gastosService] Error en syncManager.syncPendingRecords tras crear gasto:', err);
   });
 
-  return payload;
+  return { gasto: payload, calendarResult };
+}
+
+export async function crearGasto(
+  datos: Partial<GastoRecord> & { hora_inicio?: string }
+): Promise<GastoRecord> {
+  const { gasto } = await crearGastoDetallado(datos);
+  return gasto;
 }
 
 export async function actualizarGasto(

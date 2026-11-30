@@ -28,6 +28,7 @@ export const GCAL_EVENT_MAP_KEY = 'pmo_gcal_event_map';
 export const GCAL_TOKEN_STORAGE_KEY = 'pmo_gcal_access_token';
 export const GCAL_EXPIRES_STORAGE_KEY = 'pmo_gcal_expires_at';
 export const GCAL_HINT_STORAGE_KEY = 'pmo_gcal_user_hint';
+export const GCAL_BACKEND_LINKED_KEY = 'pmo_gcal_backend_linked';
 export const GCAL_SCOPE = 'https://www.googleapis.com/auth/calendar';
 
 export interface EntidadAgendable {
@@ -326,10 +327,25 @@ export function setGoogleCalendarAccessToken(token: string | null, expiresInSeco
   emitirCambioEstado();
 }
 
+function resolverExpiresInSegundos(data: { expires_in?: unknown; expires_at?: unknown }): number {
+  const rawIn = Number(data?.expires_in);
+  if (Number.isFinite(rawIn) && rawIn > 0) {
+    return rawIn;
+  }
+  if (typeof data?.expires_at === 'string' && data.expires_at.trim()) {
+    const msRestantes = new Date(data.expires_at).getTime() - Date.now();
+    if (Number.isFinite(msRestantes) && msRestantes > 0) {
+      return Math.max(60, Math.floor(msRestantes / 1000));
+    }
+  }
+  return 3500;
+}
+
 export function limpiarTokenGoogleCalendar(limpiarHint = false): void {
   setGoogleCalendarAccessToken(null);
   if (limpiarHint) {
     escribirLocalStorage(GCAL_HINT_STORAGE_KEY, null);
+    escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, null);
   }
 }
 
@@ -395,17 +411,22 @@ export async function consultarEstadoGoogleCalendarBackend(): Promise<{ conectad
     if (res.ok) {
       const data = await res.json();
       if (data?.connected) {
+        escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, '1');
         if (data.email) {
           escribirLocalStorage(GCAL_HINT_STORAGE_KEY, data.email);
         }
-        const tokenLocal = obtenerTokenSincrono();
+        let tokenLocal = obtenerTokenSincrono();
         if (!tokenLocal) {
-          await obtenerTokenGoogleCalendar();
+          tokenLocal = await obtenerTokenGoogleCalendar({ forzarBackend: true });
         } else {
           emitirCambioEstado();
         }
-        return { conectado: true, email: data.email || leerLocalStorage(GCAL_HINT_STORAGE_KEY) };
+        if (tokenLocal && !leerLocalStorage(GCAL_HINT_STORAGE_KEY)) {
+          void resolverYGuardarHint(tokenLocal);
+        }
+        return { conectado: Boolean(tokenLocal), email: data.email || leerLocalStorage(GCAL_HINT_STORAGE_KEY) };
       } else {
+        escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, null);
         const tokenLocal = obtenerTokenSincrono();
         if (!tokenLocal) {
           limpiarTokenGoogleCalendar(false);
@@ -476,7 +497,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
  * Prioriza token en memoria/localStorage. Si ha vencido o expira en menos de 5 min,
  * solicita silenciosamente uno nuevo a la Edge Function usando el refresh_token persistido (CERO popups).
  */
-export async function obtenerTokenGoogleCalendar(): Promise<string | null> {
+export async function obtenerTokenGoogleCalendar(
+  opciones?: { forzarBackend?: boolean }
+): Promise<string | null> {
   const tokenLocal = obtenerTokenSincrono();
   const expRaw = leerLocalStorage(GCAL_EXPIRES_STORAGE_KEY);
   const expStorage = expRaw ? parseInt(expRaw, 10) : 0;
@@ -490,7 +513,8 @@ export async function obtenerTokenGoogleCalendar(): Promise<string | null> {
   // 2. Intentar renovación silenciosa contra Edge Function con refresh_token si existe cuenta vinculada
   const url = obtenerUrlGcalAuth();
   const hintStorage = leerLocalStorage(GCAL_HINT_STORAGE_KEY);
-  if (url && (tokenLocal || hintStorage || expStorage)) {
+  const backendVinculado = leerLocalStorage(GCAL_BACKEND_LINKED_KEY) === '1';
+  if (url && (opciones?.forzarBackend || backendVinculado || tokenLocal || hintStorage || expStorage)) {
     try {
       const headers = await obtenerHeadersGcalAuth();
       const res = await fetch(url, {
@@ -502,12 +526,18 @@ export async function obtenerTokenGoogleCalendar(): Promise<string | null> {
       if (res && res.ok) {
         const data = await res.json();
         if (data?.access_token) {
-          const expiresIn = Number(data.expires_in) || 3500;
+          escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, '1');
+          const expiresIn = resolverExpiresInSegundos(data);
           setGoogleCalendarAccessToken(data.access_token, expiresIn);
           if (data.email) {
             escribirLocalStorage(GCAL_HINT_STORAGE_KEY, data.email);
+          } else if (!hintStorage) {
+            void resolverYGuardarHint(data.access_token);
           }
           return data.access_token;
+        }
+        if (data?.connected === false) {
+          escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, null);
         }
       }
     } catch (err) {
@@ -675,10 +705,13 @@ export async function autorizarGoogleCalendarOAuth(silencioso = false): Promise<
 
                 const data = await exchangeRes.json();
                 if (data?.access_token) {
-                  const expiresIn = Number(data.expires_in) || 3500;
+                  escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, '1');
+                  const expiresIn = resolverExpiresInSegundos(data);
                   setGoogleCalendarAccessToken(data.access_token, expiresIn);
                   if (data.email) {
                     escribirLocalStorage(GCAL_HINT_STORAGE_KEY, data.email);
+                  } else {
+                    void resolverYGuardarHint(data.access_token);
                   }
                   emitirCambioEstado();
                   resolve({ success: true, token: data.access_token });
@@ -1004,17 +1037,32 @@ export async function sincronizarCreacionCalendar(
     const eventsUrl = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`;
 
     try {
-      const response = await fetch(eventsUrl, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(eventoV3)
-      });
+      let tokenActivo = token;
+      const ejecutarPost = (bearer: string) =>
+        fetch(eventsUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${bearer}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(eventoV3)
+        });
+
+      let response = await ejecutarPost(tokenActivo);
+
+      // Si el access_token caducó (401) y existe vínculo persistido en backend, reintentar 1 vez con renovación silenciosa
+      if (response.status === 401 && leerLocalStorage(GCAL_BACKEND_LINKED_KEY) === '1') {
+        limpiarTokenGoogleCalendar(false);
+        const tokenRenovado = await obtenerTokenGoogleCalendar({ forzarBackend: true });
+        if (tokenRenovado && tokenRenovado !== tokenActivo) {
+          tokenActivo = tokenRenovado;
+          response = await ejecutarPost(tokenActivo);
+        }
+      }
 
       if (response.status === 401) {
-        limpiarTokenGoogleCalendar();
+        limpiarTokenGoogleCalendar(false);
+        console.warn('[CalendarSync] HTTP 401 al crear evento en Google Calendar; sesión expirada.');
         return {
           ...construirResultadoAuthRequerida(actividad, rrule, eventoV3),
           error: 'Sesión de Google Calendar expirada. Vuelve a conectar.'
@@ -1023,6 +1071,7 @@ export async function sincronizarCreacionCalendar(
 
       if (!response.ok) {
         const errBody = await response.text().catch(() => '');
+        console.warn(`[CalendarSync] HTTP ${response.status} al crear evento en Google Calendar:`, errBody.slice(0, 200));
         return {
           success: false,
           mode: 'API_V3',
@@ -1110,17 +1159,31 @@ async function ejecutarActualizacionSinLock(
   const eventsUrl = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`;
 
   try {
-    const response = await fetch(`${eventsUrl}/${encodeURIComponent(eventId)}`, {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(eventoV3)
-    });
+    let tokenActivo = token;
+    const ejecutarPatch = (bearer: string) =>
+      fetch(`${eventsUrl}/${encodeURIComponent(eventId)}`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(eventoV3)
+      });
+
+    let response = await ejecutarPatch(tokenActivo);
+
+    if (response.status === 401 && leerLocalStorage(GCAL_BACKEND_LINKED_KEY) === '1') {
+      limpiarTokenGoogleCalendar(false);
+      const tokenRenovado = await obtenerTokenGoogleCalendar({ forzarBackend: true });
+      if (tokenRenovado && tokenRenovado !== tokenActivo) {
+        tokenActivo = tokenRenovado;
+        response = await ejecutarPatch(tokenActivo);
+      }
+    }
 
     if (response.status === 401) {
-      limpiarTokenGoogleCalendar();
+      limpiarTokenGoogleCalendar(false);
+      console.warn('[CalendarSync] HTTP 401 al actualizar evento en Google Calendar; sesión expirada.');
       return {
         ...construirResultadoAuthRequerida(actividad, rrule, eventoV3),
         error: 'Sesión de Google Calendar expirada. Vuelve a conectar.'
@@ -1129,7 +1192,7 @@ async function ejecutarActualizacionSinLock(
 
     if (response.status === 404 || response.status === 410) {
       // Limpiar defensivamente posibles clones en subcalendarios legacy cacheados antes de recrear en primary
-      await limpiarEventoEnSubcalendariosLegacy(eventId, token);
+      await limpiarEventoEnSubcalendariosLegacy(eventId, tokenActivo);
       eliminarGoogleEventId(actividad);
       await persistirEventIdEnDexie(actividad, null);
       const actSinId: EntidadAgendable = {
@@ -1139,7 +1202,7 @@ async function ejecutarActualizacionSinLock(
       const postRes = await fetch(eventsUrl, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${tokenActivo}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify(eventoV3)

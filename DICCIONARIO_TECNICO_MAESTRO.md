@@ -12290,3 +12290,23 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **38/38 suites aprobadas (398/398 tests al 100% verde)**, sumando tests unitarios en `useCalendarEngine.test.ts` (proyección horaria + reprogramación 3 vías de Gasto/Ingreso y desagendado de Tarea en GCal) y `cuotasService.test.ts` (`DELETE` y `PATCH` condicional de Cuotas en GCal).
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewCalendario-*.js` en **83.92 kB**, `useCalendarEngine-*.js` en **67.24 kB**, `main-*.js` en **450.69 kB** < 500 kB).
+
+---
+
+### [REQ-FIX-CAL-INTERNO-GCAL-01: Garantizar Sincronización hacia Google Calendar de Todas las Entidades Creadas desde el Calendario Interno (Creación Rápida y Más Detalles)] (Fase 8.73)
+
+#### 1. Causas Raíz Identificadas y Corregidas (`calendarSyncService.ts`)
+- **Bloqueo de Renovación de Token cuando `email` es `null`:** La Edge Function `gcal-auth` (`action: 'status'` / `'exchange'` / `'token'`) retorna `email: null` cuando el scope OAuth es estrictamente `calendar` (sin `userinfo.email`). Sin token local ni `pmo_gcal_user_hint` en `localStorage`, `obtenerTokenGoogleCalendar()` omitía la llamada `{ action: 'token' }` y devolvía `null`, mientras `consultarEstadoGoogleCalendarBackend()` igualmente informaba `conectado: true` (falso positivo verde en UI).
+  - **Fix:** Se incorporó la marca persistente `GCAL_BACKEND_LINKED_KEY = 'pmo_gcal_backend_linked'` (actualizada en `consultarEstadoGoogleCalendarBackend` y `autorizarGoogleCalendarOAuth`, y preservada ante `401` mientras no medie desconexión explícita) + opción `{ forzarBackend: true }` en `obtenerTokenGoogleCalendar()` + resolución de `email` desde `/calendars/primary` (`resolverYGuardarHint`) + estado `conectado` veraz (`Boolean(tokenLocal)`).
+- **TTL Real desde `expires_at` y Reintento Único tras HTTP `401`:** `gcal-auth` retorna `expires_at` (ISO) y no `expires_in`; se añadió `resolverExpiresInSegundos` para evitar asumir 3500s sobre tokens próximos a caducar. En `sincronizarCreacionCalendar` y `ejecutarActualizacionSinLock`, un `401` con backend vinculado ejecuta 1 renovación silenciosa y reintenta el `POST`/`PATCH`, registrando `console.warn` trazable en errores HTTP.
+
+#### 2. Sincronización Aguardada, Ordenada y con Feedback Real (`gastosService.ts`, `ingresosService.ts`, `useCalendarEngine.ts`, `ViewCalendario.tsx`, `useGastoForm.ts`, `ModalIngreso.tsx`)
+- **Sin Fire-and-Forget ni Race Conditions:** `crearGastoDetallado` y `crearIngresoDetallado` aguardan `sincronizarGastoCalendar` / `sincronizarIngresoCalendar` (adjuntando `id_evento_calendar`) antes de disparar `syncManager.syncPendingRecords()`.
+- **Creación Rápida Unificada (`crearEventoRapidoLocal`):** Las 4 ramas (`actividad`, `tarea`, `gasto`, `ingreso`) aguardan la sincronización con Google Calendar antes de empujar a Supabase y retornan `{ ok, calendarResult }`. `agendarTareaDesdeBacklog` restablece `agendado_calendar: 'Sí'` al reprogramar tareas devueltas desde *Por Agendar*.
+- **Feedback Explícito en UI:** `ViewCalendario.tsx`, `useGastoForm.ts` y `ModalIngreso.tsx` muestran un toast de advertencia claro si Google Calendar requiere reconexión (`AUTH_REQUIRED`) o devuelve un error HTTP, eliminando los fallos mudos.
+
+#### 3. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en los 9 archivos intervenidos (`ZERO_ANY_OK`, 0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **38/38 suites aprobadas (400/400 tests al 100% verde)** (+2 nuevos tests en `useCalendarEngine.test.ts` y `calendarSyncService.test.ts` cubriendo `crearEventoRapidoLocal` en las 4 entidades, propagación de `AUTH_REQUIRED`, hidratación con `email: null` y reintento único tras `401`).
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewCalendario-*.js` en **84.37 kB**, `useCalendarEngine-*.js` en **67.53 kB**, `main-*.js` en **451.76 kB** < 500 kB).

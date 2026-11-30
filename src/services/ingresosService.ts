@@ -12,12 +12,20 @@ import type { IngresoRecord } from '../types';
 import { syncManager } from './syncManager';
 import { generarCodigoCorrelativoSeguro } from '../utils/entityNormalizer';
 import { generateSafeUUID } from '../utils/uuidGenerator';
-import { sincronizarIngresoCalendar } from './calendarSyncService';
+import {
+  sincronizarIngresoCalendar,
+  type ResultadoCalendarSync
+} from './calendarSyncService';
 import { formatFechaIsoLocal } from '../utils/timeFormatters';
 
-export async function crearIngreso(
+export interface ResultadoOperacionIngreso {
+  ingreso: IngresoRecord;
+  calendarResult?: ResultadoCalendarSync;
+}
+
+export async function crearIngresoDetallado(
   datos: Partial<IngresoRecord> & { hora_inicio?: string }
-): Promise<IngresoRecord> {
+): Promise<ResultadoOperacionIngreso> {
   const nowIso = new Date().toISOString();
   const codigoLegado = datos.codigo_legado || (await generarCodigoCorrelativoSeguro(db.ingresos, 'ING', 3));
   const idFinal = datos.id || generateSafeUUID();
@@ -49,8 +57,9 @@ export async function crearIngreso(
 
   await db.ingresos.put(payload);
 
+  let calendarResult: ResultadoCalendarSync | undefined;
   if (datos.agendar_calendar !== false && datos.agendado_calendar !== 'No') {
-    sincronizarIngresoCalendar(
+    calendarResult = await sincronizarIngresoCalendar(
       {
         ...payload,
         hora_inicio: datos.hora_inicio || '09:00',
@@ -59,14 +68,25 @@ export async function crearIngreso(
       'UPSERT'
     ).catch((err) => {
       console.warn('[ingresosService] Error al sincronizar ingreso con Google Calendar:', err);
+      return undefined;
     });
+    if (calendarResult?.eventId) {
+      payload.id_evento_calendar = calendarResult.eventId;
+    }
   }
 
   syncManager.syncPendingRecords().catch((err) => {
     console.warn('[ingresosService] Error en syncManager.syncPendingRecords tras crear ingreso:', err);
   });
 
-  return payload;
+  return { ingreso: payload, calendarResult };
+}
+
+export async function crearIngreso(
+  datos: Partial<IngresoRecord> & { hora_inicio?: string }
+): Promise<IngresoRecord> {
+  const { ingreso } = await crearIngresoDetallado(datos);
+  return ingreso;
 }
 
 export async function actualizarIngreso(

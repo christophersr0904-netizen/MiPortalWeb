@@ -3,9 +3,12 @@ import {
   GOOGLE_CALENDAR_API_BASE,
   GCAL_EVENT_MAP_KEY,
   GCAL_HINT_STORAGE_KEY,
+  GCAL_BACKEND_LINKED_KEY,
   setGoogleCalendarAccessToken,
   limpiarTokenGoogleCalendar,
   obtenerMapaEventosGoogleCalendar,
+  consultarEstadoGoogleCalendarBackend,
+  obtenerEstadoConexionGoogleCalendar,
   autorizarGoogleCalendarOAuth,
   sincronizarCreacionCalendar,
   sincronizarActualizacionCalendar,
@@ -447,6 +450,75 @@ describe('Google Calendar REST API v3 Real Sync [REQ-UI-39-GCAL-REAL-SYNC]', () 
     expect(fetchMock.mock.calls[3][1].method).toBe('DELETE');
     expect(fetchMock.mock.calls[4][0]).toBe(GOOGLE_CALENDAR_API_BASE);
     expect(fetchMock.mock.calls[4][1].method).toBe('POST');
+  });
+
+  it('12. consultarEstadoGoogleCalendarBackend hidrata token incluso cuando email es null y sincronizarCreacionCalendar reintenta 1 vez tras HTTP 401 (REQ-FIX-CAL-INTERNO-GCAL-01)', async () => {
+    const expFutura = new Date(Date.now() + 25 * 60 * 1000).toISOString();
+    const fetchMock = vi
+      .fn()
+      // 1. action: 'status' -> connected: true pero email: null
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ connected: true, email: null })
+      })
+      // 2. action: 'token' -> entrega access_token con expires_at (sin expires_in)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          connected: true,
+          access_token: 'ya29.hydrated-token-1',
+          expires_at: expFutura,
+          email: null
+        })
+      })
+      // 3. resolverYGuardarHint -> /calendars/primary
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 'christopher@gmail.com' })
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const estado = await consultarEstadoGoogleCalendarBackend();
+    expect(estado.conectado).toBe(true);
+    expect(localStorage.getItem(GCAL_BACKEND_LINKED_KEY)).toBe('1');
+    expect(obtenerEstadoConexionGoogleCalendar().conectado).toBe(true);
+
+    // Ahora simular que el access_token caduca con HTTP 401 en POST /events:
+    // debe renovar silenciosamente desde gcal-auth y reintentar 1 vez con éxito
+    fetchMock.mockReset();
+    fetchMock
+      .mockResolvedValueOnce({ ok: false, status: 401, text: async () => 'Invalid Credentials' })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          connected: true,
+          access_token: 'ya29.refreshed-token-2',
+          expires_at: expFutura,
+          email: 'christopher@gmail.com'
+        })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 'gcal_retry_after_401_ok' })
+      });
+
+    const actRetry: ActividadPersonal = {
+      ...actividadPuntual,
+      id: 'act-retry-401',
+      codigo_legado: 'ACT-909'
+    };
+    const resRetry = await sincronizarCreacionCalendar(actRetry);
+    expect(resRetry.success).toBe(true);
+    expect(resRetry.mode).toBe('API_V3');
+    expect(resRetry.eventId).toBe('gcal_retry_after_401_ok');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[2][0]).toBe(GOOGLE_CALENDAR_API_BASE);
+    expect(fetchMock.mock.calls[2][1].headers.Authorization).toBe('Bearer ya29.refreshed-token-2');
   });
 });
 
