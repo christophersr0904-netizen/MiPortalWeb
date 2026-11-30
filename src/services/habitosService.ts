@@ -4,7 +4,6 @@ import { generarCodigoCorrelativoSeguro } from '../utils/entityNormalizer';
 import { generateSafeUUID } from '../utils/uuid';
 import { calcularDesfaseDias } from '../utils/metricasEjecucionHelpers';
 import {
-  sincronizarActividadCalendar,
   sincronizarCreacionCalendar,
   sincronizarActualizacionCalendar,
   sincronizarEliminacionCalendar,
@@ -320,13 +319,8 @@ export async function completarActividadPersonalLocal(
     console.warn('[habitosService] Error gestionando habito_cumplimiento_logs:', errLog);
   }
 
-  // Notificar al servicio puente de Calendar de forma reactiva no bloqueante
-  if (actividadBase.agendado_calendar === 'Sí') {
-    sincronizarActividadCalendar(actividadActualizada, 'UPSERT', {
-      alcance: 'ALL',
-      fechaRef: actividadActualizada.fecha_programada
-    }).catch((e) => console.warn('[habitosService] Fallo en sincronización Calendar (COMPLETE):', e));
-  }
+  // REQ-FIX-CALENDARIO-GCAL-02: Marcar como completado es una operación exclusiva de MiPortalWeb
+  // y no debe mutar DTSTART ni disparar PATCH/POST en Google Calendar.
 
   return {
     actividadActualizada,
@@ -860,11 +854,17 @@ export async function autoHidratarVinculosHabitosActividades(): Promise<{
       if (h.codigo_legado) mapaHabitosPorCodigo.set(h.codigo_legado, h);
     }
 
+    type TareaConHabitoVinculado = TareaRecord & {
+      habito_id?: string;
+      habitoId?: string;
+      habito_codigo?: string;
+    };
     const tareasActualizadas: TareaRecord[] = [];
 
     for (const tar of tareas) {
+      const tarExt = tar as TareaConHabitoVinculado;
       // Si la tarea ya tiene habito_id, verificar si es válido
-      if ((tar as any).habito_id || (tar as any).habitoId) continue;
+      if (tarExt.habito_id || tarExt.habitoId) continue;
 
       let habitoAsignado: ActividadPersonal | undefined;
 
@@ -898,9 +898,9 @@ export async function autoHidratarVinculosHabitosActividades(): Promise<{
       }
 
       if (habitoAsignado) {
-        (tar as any).habito_id = habitoAsignado.id;
-        (tar as any).habitoId = habitoAsignado.id;
-        (tar as any).habito_codigo = habitoAsignado.codigo_legado;
+        tarExt.habito_id = habitoAsignado.id;
+        tarExt.habitoId = habitoAsignado.id;
+        tarExt.habito_codigo = habitoAsignado.codigo_legado;
         tar.updated_at = new Date().toISOString();
         tar.sync_status = 'pending';
         tareasActualizadas.push(tar);

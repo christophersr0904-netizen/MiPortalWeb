@@ -850,7 +850,9 @@ export function useActividadForm({
           tipo_cambio: tc,
           monto_pen: Number((montoGastoFinal * tc).toFixed(2)),
           metodo_pago: 'Efectivo',
-          estado_pago: 'PAGADO'
+          estado_pago: 'PAGADO',
+          agendar_calendar: false,
+          agendado_calendar: 'No'
         });
       } else if (mostrarGasto && tabGasto === 'VINCULAR' && gastoVinculadoId && codigoLegado) {
         const gastoExistente = await db.gastos.where('codigo_legado').equals(gastoVinculadoId).first();

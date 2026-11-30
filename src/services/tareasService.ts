@@ -111,10 +111,24 @@ export async function crearTarea(
   return { tarea: tareaPayload, calendarResult };
 }
 
+const CAMPOS_SOLO_ESTADO_CIERRE = new Set<string>([
+  'estado_tarea',
+  'fecha_completado',
+  'sync_status',
+  'updated_at',
+  'version'
+]);
+
+type WhereClauseConAnyOf<T> = {
+  anyOf?: (keys: string[]) => { toArray: () => Promise<T[]> };
+  equals: (key: string) => { toArray: () => Promise<T[]> };
+};
+
 /**
  * 2. ACTUALIZAR TAREA
  * Persiste cambios en Dexie forzando `sync_status = 'pending'`, incrementa versión,
- * sincroniza Google Calendar si corresponde y dispara `syncPendingRecords()`.
+ * sincroniza Google Calendar solo si hay cambios de agenda/contenido (nunca al solo
+ * marcar como completada) y dispara `syncPendingRecords()`.
  */
 export async function actualizarTarea(
   tareaId: string,
@@ -122,7 +136,7 @@ export async function actualizarTarea(
 ): Promise<ResultadoOperacionTarea> {
   const tareaActual = await db.tareas.get(tareaId);
   const nowIso = new Date().toISOString();
-  const versionActual = Math.max(1, Number((tareaActual as any)?.version) || 1);
+  const versionActual = Math.max(1, Number((tareaActual as (TareaRecord & { version?: number }) | undefined)?.version) || 1);
 
   const updates: Partial<TareaRecord> & { version: number; sync_status: 'pending'; updated_at: string } = {
     ...cambios,
@@ -142,18 +156,25 @@ export async function actualizarTarea(
     }
   }
 
-  await db.tareas.update(tareaId, updates as any);
+  await db.tareas.update(tareaId, updates as Partial<TareaRecord>);
 
   const tareaActualizada: TareaRecord = {
     ...(tareaActual || {}),
     ...updates
   } as TareaRecord;
 
+  // REQ-FIX-CALENDARIO-GCAL-02: Omitir UPSERT en Google Calendar cuando solo cambia estado/cierre
+  const clavesCambio = Object.keys(cambios).filter(
+    (k) => (cambios as Record<string, unknown>)[k] !== undefined
+  );
+  const esSoloCambioEstadoOCierre =
+    clavesCambio.length > 0 && clavesCambio.every((k) => CAMPOS_SOLO_ESTADO_CIERRE.has(k));
+
   // Sincronización polimórfica en Google Calendar (Actualizar o Eliminar si desmarcó Calendar)
   let calendarResult: ResultadoCalendarSync | undefined;
   if (
-    tareaActualizada.agendado_calendar === 'Sí' ||
-    Boolean((tareaActual as any)?.id_evento_calendar)
+    !esSoloCambioEstadoOCierre &&
+    (tareaActualizada.agendado_calendar === 'Sí' || Boolean(tareaActual?.id_evento_calendar))
   ) {
     calendarResult = await sincronizarTareaCalendar(tareaActualizada, 'UPSERT').catch((err) => {
       console.warn('[tareasService] Error al sincronizar actualización en Google Calendar:', err);
@@ -184,7 +205,7 @@ export async function eliminarTarea(
   // Limpiar subtareas vinculadas (soporta búsqueda por código legado y por UUID)
   if (padresRef.length > 0 && db.subtareas_pasos && typeof db.subtareas_pasos.where === 'function') {
     try {
-      const whereClause: any = db.subtareas_pasos.where('id_padre_vinculado');
+      const whereClause = db.subtareas_pasos.where('id_padre_vinculado') as unknown as WhereClauseConAnyOf<SubtareaPaso>;
       const subs = await (typeof whereClause.anyOf === 'function'
         ? whereClause.anyOf(padresRef)
         : whereClause.equals(codLegado || tareaId)
@@ -203,7 +224,7 @@ export async function eliminarTarea(
   // Desvincular gastos vinculados a la tarea (en paridad con Postgres ON DELETE SET NULL)
   if (padresRef.length > 0 && db.gastos && typeof db.gastos.where === 'function') {
     try {
-      const whereClauseGasto: any = db.gastos.where('id_origen_vinculado');
+      const whereClauseGasto = db.gastos.where('id_origen_vinculado') as unknown as WhereClauseConAnyOf<{ id: string; tipo_origen?: string }>;
       const gastosVinculados = await (typeof whereClauseGasto.anyOf === 'function'
         ? whereClauseGasto.anyOf(padresRef)
         : whereClauseGasto.equals(codLegado || tareaId)
@@ -235,7 +256,7 @@ export async function eliminarTarea(
   let calendarResult: ResultadoCalendarSync | undefined;
   if (
     tareaActual &&
-    (tareaActual.agendado_calendar === 'Sí' || Boolean((tareaActual as any).id_evento_calendar))
+    (tareaActual.agendado_calendar === 'Sí' || Boolean(tareaActual.id_evento_calendar))
   ) {
     calendarResult = await sincronizarTareaCalendar(tareaActual, 'DELETE').catch((err) => {
       console.warn('[tareasService] Error al sincronizar eliminación en Google Calendar:', err);

@@ -357,6 +357,43 @@ export function normalizarRangoSeleccionCalendario(
 }
 
 /**
+ * Evalúa si una actividad o hábito debe proyectarse en `fechaIso` dentro del Calendario Interno.
+ * REQ-FIX-CALENDARIO-GCAL-02: Para hábitos/actividades recurrentes ya completados hoy (cuya
+ * `fecha_programada` avanzó al siguiente ciclo), preserva la visibilidad histórica en las fechas
+ * registradas en `mapaLogsCumplimiento`, `historial_fechas` o `ultima_fecha_completado`.
+ */
+export function evaluarProyeccionActividadEnCalendario(
+  act: ActividadPersonal,
+  fechaIso: string,
+  mapaLogsCumplimiento: ReadonlySet<string>,
+  historialSet: ReadonlySet<string>,
+  ultimaCompIso: string
+): { visible: boolean; completadoEnFecha: boolean } {
+  const esHabito =
+    act.tipo_compromiso === 'HABITUAL' ||
+    (Boolean(act.frecuencia_ciclo) && act.frecuencia_ciclo !== 'NINGUNA');
+
+  const tieneRegistroCompletadoEnFecha =
+    mapaLogsCumplimiento.has(`${act.id}::${fechaIso}`) ||
+    historialSet.has(fechaIso) ||
+    ultimaCompIso === fechaIso;
+
+  const ocurrePorRegla = evaluarOcurrenciaEnFecha(act, fechaIso);
+
+  if (esHabito) {
+    return {
+      visible: ocurrePorRegla || tieneRegistroCompletadoEnFecha,
+      completadoEnFecha: tieneRegistroCompletadoEnFecha
+    };
+  }
+
+  return {
+    visible: ocurrePorRegla,
+    completadoEnFecha: act.estado === '04_Completado' || tieneRegistroCompletadoEnFecha
+  };
+}
+
+/**
  * Calcula un rango horario reprogramado con snap de 15 minutos y duración mínima de 15 min.
  */
 export function calcularRangoReprogramado(
@@ -750,18 +787,18 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       db.tareas
         .where('fecha_programada')
         .between(inicioIso, rangoFinUpper, true, true)
-        .filter((t) => !esElementoArchivado(t, 'tareas'))
+        .filter((t) => t.estado_tarea !== '05_Archivado')
         .toArray(),
     [inicioIso, rangoFinUpper],
     []
   );
 
   // Las actividades recurrentes pueden tener fecha_programada anterior al rango visible.
-  // Se filtra sin .where('estado') para no excluir registros cuyo estado llegue indefinido tras sync.
+  // Se filtra sin .where('estado') ni esElementoArchivado (> 10d) para preservar trazabilidad histórica.
   const actividadesActivas = useLiveQuery(
     () =>
       db.actividades_personales
-        .filter((a) => a.estado !== '05_Archivado' && !esElementoArchivado(a, 'actividades'))
+        .filter((a) => a.estado !== '05_Archivado')
         .toArray(),
     [],
     []
@@ -817,7 +854,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       db.gastos
         .where('fecha_gasto')
         .between(inicioIso, rangoFinUpper, true, true)
-        .filter((g) => !esElementoArchivado(g, 'gastos'))
+        .filter((g) => String(g.estado_pago || '').toUpperCase() !== '05_ARCHIVADO')
         .toArray(),
     [inicioIso, rangoFinUpper],
     []
@@ -828,7 +865,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       db.ingresos
         .where('fecha_ingreso')
         .between(inicioIso, rangoFinUpper, true, true)
-        .filter((i) => !esElementoArchivado(i, 'ingresos'))
+        .filter((i) => String(i.estado_cobro || '').toUpperCase() !== '05_ARCHIVADO')
         .toArray(),
     [inicioIso, rangoFinUpper],
     []
@@ -1019,13 +1056,14 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       const ultimaComp = normalizarFechaIso(act.ultima_fecha_completado);
 
       for (const fechaIso of fechas) {
-        if (!evaluarOcurrenciaEnFecha(act, fechaIso)) continue;
-
-        const completadoEnFecha = esHabito
-          ? mapaLogsCumplimiento.has(`${act.id}::${fechaIso}`) ||
-            historialSet.has(fechaIso) ||
-            ultimaComp === fechaIso
-          : act.estado === '04_Completado';
+        const { visible, completadoEnFecha } = evaluarProyeccionActividadEnCalendario(
+          act,
+          fechaIso,
+          mapaLogsCumplimiento,
+          historialSet,
+          ultimaComp
+        );
+        if (!visible) continue;
 
         items.push({
           id: `${entidad}:${act.id}:${fechaIso}`,

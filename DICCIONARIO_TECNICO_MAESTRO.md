@@ -12241,3 +12241,28 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (390/390 tests al 100% verde)**, incluyendo nuevos tests de Actividad puntual vinculada a Meta, Gasto, Ingreso y duración visible de 30 min en `calendarSyncService.test.ts` y `recurrenceEngine.test.ts`.
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewCalendario-*.js` en **82.59 kB**, `useCalendarEngine-*.js` en **62.54 kB**, `main-*.js` en **447.74 kB** < 500 kB).
+
+---
+
+### [REQ-FIX-CALENDARIO-GCAL-02: Eliminación de Duplicados en Google Calendar, Desacoplamiento Total del Estado "Completado" respecto a GCal y Persistencia Visual Atenuada de Tarjetas Completadas en el Calendario Interno] (Fase 8.71)
+
+#### 1. Blindaje Anti-Duplicados en Google Calendar (`calendarSyncService.ts`, `useActividadForm.ts`, `useTareaForm.ts`, `syncPayloadSanitizer.ts`)
+- **Lock Single-Flight y Chequeo Previo de `eventId`:** Se implementó `operacionesCalendarEnVuelo: Map<string, Promise<ResultadoCalendarSync>>` indexado por `${tipoEntidad}:${id}` para colapsar creaciones concurrentes (`POST /events`) y serializar actualizaciones (`PATCH`) en vuelo. Antes de emitir un `POST`, `sincronizarCreacionCalendar` verifica `obtenerGoogleEventId` y `leerEventIdDesdeDexie`; si ya existe vínculo, delega a `PATCH`.
+- **Limpieza de Subcalendarios Legacy ante `404`/`410`:** Al recibir `404`/`410` en `PATCH /calendars/primary/events/{eventId}`, `limpiarEventoEnSubcalendariosLegacy` intenta eliminar defensivamente el `eventId` previo en los subcalendarios cacheados (`MiPortalWeb - Hábitos`, `MiPortalWeb - Finanzas`, `MiPortalWeb - Proyectos`) antes de recrear limpiamente en `'primary'`.
+- **Gastos Embebidos sin Doble Evento:** `useActividadForm.ts` y `useTareaForm.ts` pasan explícitamente `agendar_calendar: false, agendado_calendar: 'No'` al crear gastos embebidos desde una Actividad o Tarea.
+- **Vínculo 1:1 Multi-Dispositivo:** `sanitizarGastoPayload` y `sanitizarIngresoPayload` en `syncPayloadSanitizer.ts` preservan `id_evento_calendar`.
+
+#### 2. Desacoplamiento Total de "Completado" respecto a Google Calendar (`habitosService.ts`, `tareasService.ts`)
+- **Hábitos / Actividades (`completarActividadPersonalLocal`):** Se eliminó el despacho de `sincronizarActividadCalendar(..., 'UPSERT')` al completar; marcar completado ya no desplaza `DTSTART` al día siguiente ni modifica eventos en Google Calendar.
+- **Tareas (`actualizarTarea`):** Se omite el `UPSERT` a Google Calendar cuando los cambios recibidos se limitan exclusivamente a estado/cierre (`estado_tarea`, `fecha_completado`, `sync_status`, `updated_at`, `version`).
+
+#### 3. Persistencia Histórica y Estilo Atenuado de Completados (`useCalendarEngine.ts`, `entityNormalizer.ts`, `CalendarTimeGrid.tsx`, `CalendarMonthGrid.tsx`, `CalendarMobileAgenda.tsx`)
+- **Proyección de Ocurrencias Completadas (`evaluarProyeccionActividadEnCalendario`):** Los hábitos/actividades recurrentes cuya `fecha_programada` avanzó al siguiente ciclo tras completarse siguen proyectándose en todas las fechas registradas en `mapaLogsCumplimiento`, `historial_fechas` y `ultima_fecha_completado`.
+- **Trazabilidad Histórica en Grilla:** Se retiró `esElementoArchivado` (> 10 días) de `tareasRango`, `actividadesActivas`, `gastosRango` e `ingresosRango` (excluyendo solo estado explícito `05_Archivado`) y se añadieron `ultima_fecha_completado` y `fecha_ejecucion_real` a `calcularDiasArchivado` en `entityNormalizer.ts`.
+- **Estándar Visual Ejecutivo Cobalt:** Unificado `ev.completado === true` en las 3 vistas (`CalendarTimeGrid`, `CalendarMonthGrid`, `CalendarMobileAgenda`) con `opacity-45 hover:opacity-80 saturate-50 transition-opacity`, título `line-through decoration-slate-500/70` y micro-check circular esmeralda (`bg-emerald-500/20 border-emerald-400/50 text-emerald-300`).
+
+#### 4. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en los 11 archivos intervenidos (`ZERO_ANY_OK (11 files)`, 0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (394/394 tests al 100% verde)** (+4 nuevos tests cubriendo single-flight/legacy cleanup, desacoplamiento GCal al completar tarea y hábito, y persistencia visual de hábito completado hoy).
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewCalendario-*.js` en **83.74 kB**, `useCalendarEngine-*.js` en **62.85 kB**, `main-*.js` en **450.57 kB** < 500 kB).

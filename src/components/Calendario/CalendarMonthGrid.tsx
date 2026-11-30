@@ -7,7 +7,7 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import type {
   CalendarEventItem,
   PositionedCalendarEvent
@@ -190,10 +190,15 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
                         ev.entidad === 'externo_gcal' ? EXTERNAL_GCAL_STRIPE_STYLE : undefined
                       }
                       className={`w-full h-5 px-1.5 rounded text-left text-[11px] border border-l-2 ${style.bgClass} ${style.hoverBgClass} ${style.borderClass} ${bordeEstado} flex items-center gap-1 min-w-0 cursor-pointer transition ${
-                        ev.completado ? 'opacity-45' : ''
+                        ev.completado ? 'opacity-45 hover:opacity-80 saturate-50 transition-opacity' : ''
                       }`}
                       title={`${!ev.allDay && ev.horaInicio ? `${ev.horaInicio} · ` : ''}${ev.titulo}`}
                     >
+                      {ev.completado && (
+                        <span className="w-3 h-3 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 flex items-center justify-center shrink-0">
+                          <Check className="w-2 h-2" strokeWidth={2.5} aria-hidden="true" />
+                        </span>
+                      )}
                       {!ev.allDay && ev.horaInicio && (
                         <span className="font-mono tabular-nums text-[10px] opacity-70 text-slate-300 shrink-0">
                           {ev.horaInicio}
@@ -201,7 +206,7 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
                       )}
                       <span
                         className={`font-medium truncate leading-none ${style.textClass} ${
-                          ev.completado ? 'line-through' : ''
+                          ev.completado ? 'line-through decoration-slate-500/70' : ''
                         }`}
                       >
                         {ev.titulo}
@@ -292,10 +297,15 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
                     ev.entidad === 'externo_gcal' ? EXTERNAL_GCAL_STRIPE_STYLE : undefined
                   }
                   className={`w-full h-6 px-2 rounded-md text-left text-[11px] border border-l-2 ${style.bgClass} ${style.hoverBgClass} ${style.borderClass} ${bordeEstado} flex items-center gap-1.5 min-w-0 cursor-pointer transition ${
-                    ev.completado ? 'opacity-45' : ''
+                    ev.completado ? 'opacity-45 hover:opacity-80 saturate-50 transition-opacity' : ''
                   }`}
                   title={`${!ev.allDay && ev.horaInicio ? `${ev.horaInicio} · ` : ''}${ev.titulo}`}
                 >
+                  {ev.completado && (
+                    <span className="w-3.5 h-3.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 flex items-center justify-center shrink-0">
+                      <Check className="w-2.5 h-2.5" strokeWidth={2.5} aria-hidden="true" />
+                    </span>
+                  )}
                   {!ev.allDay && ev.horaInicio && (
                     <span className="font-mono tabular-nums text-[10px] opacity-70 text-slate-300 shrink-0">
                       {ev.horaInicio}
@@ -303,7 +313,7 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
                   )}
                   <span
                     className={`font-medium truncate leading-none ${style.textClass} ${
-                      ev.completado ? 'line-through' : ''
+                      ev.completado ? 'line-through decoration-slate-500/70' : ''
                     }`}
                   >
                     {ev.titulo}

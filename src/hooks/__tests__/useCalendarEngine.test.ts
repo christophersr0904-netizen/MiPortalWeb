@@ -6,6 +6,7 @@ import {
   snapMinutos15,
   minutosAHoraStr,
   normalizarRangoSeleccionCalendario,
+  evaluarProyeccionActividadEnCalendario,
   calcularRangoReprogramado,
   pesoPrioridadTarea,
   calcularCargaDiariaPorFecha,
@@ -437,5 +438,73 @@ describe('REQ-FEAT-CAL-01: Motor Unificado useCalendarEngine', () => {
       duracionMinutos: 15,
       duracionHoras: 0.25
     });
+  });
+
+  it('mantiene visible y marcado como completado hoy un hábito recurrente cuya fecha_programada ya avanzó a mañana (REQ-FIX-CALENDARIO-GCAL-02)', () => {
+    const habitoCompletadoHoy = {
+      id: 'hab-diario-1',
+      user_id: 'u1',
+      codigo_legado: 'ACT-101',
+      nombre_actividad: 'Leer 20 páginas',
+      tipo_compromiso: 'HABITUAL' as const,
+      categoria_vida: 'DESARROLLO_ESTUDIO' as const,
+      estado: '02_Por_Hacer' as const,
+      racha_actual: 5,
+      // Tras completarse el 2026-11-25, habitosService avanzó fecha_programada al día siguiente
+      fecha_programada: '2026-11-26',
+      hora_inicio: '08:00',
+      duracion_horas: 0.5,
+      agendado_calendar: 'Sí' as const,
+      frecuencia_ciclo: 'DIARIA' as const,
+      regla_repeticion: 'DIAS:LU,MA,MI,JU,VI,SA,DO',
+      ultima_fecha_completado: '2026-11-25',
+      historial_fechas: ['2026-11-24', '2026-11-25'],
+      updated_at: '2026-11-25T08:30:00Z',
+      version: 2,
+      sync_status: 'pending' as const
+    };
+
+    const mapaLogs = new Set<string>(['hab-diario-1::2026-11-25']);
+    const historialSet = new Set<string>(['2026-11-24', '2026-11-25']);
+
+    // Hoy (2026-11-25): debe seguir visible y marcado como completado
+    const hoy = evaluarProyeccionActividadEnCalendario(
+      habitoCompletadoHoy,
+      '2026-11-25',
+      mapaLogs,
+      historialSet,
+      '2026-11-25'
+    );
+    expect(hoy).toEqual({ visible: true, completadoEnFecha: true });
+
+    // Ayer (2026-11-24, presente en historial_fechas): también visible como completado
+    const ayer = evaluarProyeccionActividadEnCalendario(
+      habitoCompletadoHoy,
+      '2026-11-24',
+      mapaLogs,
+      historialSet,
+      '2026-11-25'
+    );
+    expect(ayer).toEqual({ visible: true, completadoEnFecha: true });
+
+    // Mañana (2026-11-26, siguiente ocurrencia): visible como pendiente
+    const manana = evaluarProyeccionActividadEnCalendario(
+      habitoCompletadoHoy,
+      '2026-11-26',
+      mapaLogs,
+      historialSet,
+      '2026-11-25'
+    );
+    expect(manana).toEqual({ visible: true, completadoEnFecha: false });
+
+    // Día pasado sin log (2026-11-20): no se muestra
+    const sinLog = evaluarProyeccionActividadEnCalendario(
+      habitoCompletadoHoy,
+      '2026-11-20',
+      mapaLogs,
+      historialSet,
+      '2026-11-25'
+    );
+    expect(sinLog).toEqual({ visible: false, completadoEnFecha: false });
   });
 });

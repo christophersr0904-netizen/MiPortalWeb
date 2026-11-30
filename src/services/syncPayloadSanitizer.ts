@@ -897,6 +897,7 @@ export function sanitizarGastoPayload(raw: GastoRecord, userId: string = DEFAULT
     metodo_pago: raw.metodo_pago || 'EFECTIVO',
     estado_pago: raw.estado_pago || 'PAGADO',
     comprobante_url: raw.comprobante_url || null,
+    id_evento_calendar: raw.id_evento_calendar?.trim() || null,
     sync_status: 'synced',
     updated_at: sanitizeTimestamp(raw.updated_at) || new Date().toISOString()
   };
@@ -923,6 +924,7 @@ export function sanitizarIngresoPayload(raw: IngresoRecord, userId: string = DEF
     metodo_cobro: raw.metodo_cobro || 'TRANSFERENCIA',
     cuenta_destino: raw.cuenta_destino || 'Principal',
     estado_cobro: raw.estado_cobro || 'COBRADO',
+    id_evento_calendar: raw.id_evento_calendar?.trim() || null,
     sync_status: 'synced',
     updated_at: sanitizeTimestamp(raw.updated_at) || new Date().toISOString()
   };

@@ -643,6 +643,57 @@ describe('Retención Visual de Hábitos Completados Hoy y Sincronización Calend
       putActSpy.mockRestore();
       putLogSpy.mockRestore();
     });
+
+    it('REQ-FIX-CALENDARIO-GCAL-02: completarActividadPersonalLocal NO llama a Google Calendar (UPSERT/PATCH/DELETE)', async () => {
+      const { completarActividadPersonalLocal } = await import('../habitosService');
+      const { db } = await import('../../db/db');
+      const calendarSync = await import('../calendarSyncService');
+
+      const syncActSpy = vi.spyOn(calendarSync, 'sincronizarActividadCalendar');
+      const syncCreateSpy = vi.spyOn(calendarSync, 'sincronizarCreacionCalendar');
+      const syncUpdateSpy = vi.spyOn(calendarSync, 'sincronizarActualizacionCalendar');
+      const syncDeleteSpy = vi.spyOn(calendarSync, 'sincronizarEliminacionCalendar');
+      const getSpy = vi.spyOn(db.actividades_personales, 'get').mockResolvedValue(undefined);
+      const putActSpy = vi.spyOn(db.actividades_personales, 'put').mockResolvedValue('hab-gcal-decoupled');
+      const putLogSpy = vi.spyOn(db.habito_cumplimiento_logs, 'put').mockResolvedValue('log-1');
+
+      await completarActividadPersonalLocal(
+        {
+          id: 'hab-gcal-decoupled',
+          user_id: 'u1',
+          codigo_legado: 'ACT-888',
+          nombre_actividad: 'Ejercicio Matutino',
+          tipo_compromiso: 'HABITUAL',
+          categoria_vida: 'SALUD_DEPORTE',
+          estado: '02_Por_Hacer',
+          racha_actual: 2,
+          fecha_programada: '2026-11-25',
+          hora_inicio: '07:00',
+          duracion_horas: 1,
+          agendado_calendar: 'Sí',
+          id_evento_calendar: 'gcal_evt_888',
+          frecuencia_ciclo: 'DIARIA',
+          regla_repeticion: 'DIAS:LU,MA,MI,JU,VI,SA,DO',
+          updated_at: '2026-11-25T06:00:00Z',
+          version: 1,
+          sync_status: 'synced'
+        },
+        true
+      );
+
+      expect(syncActSpy).not.toHaveBeenCalled();
+      expect(syncCreateSpy).not.toHaveBeenCalled();
+      expect(syncUpdateSpy).not.toHaveBeenCalled();
+      expect(syncDeleteSpy).not.toHaveBeenCalled();
+
+      syncActSpy.mockRestore();
+      syncCreateSpy.mockRestore();
+      syncUpdateSpy.mockRestore();
+      syncDeleteSpy.mockRestore();
+      getSpy.mockRestore();
+      putActSpy.mockRestore();
+      putLogSpy.mockRestore();
+    });
   });
 });
 

@@ -425,16 +425,18 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                         ev.entidad === 'externo_gcal' ? EXTERNAL_GCAL_STRIPE_STYLE : undefined
                       }
                       className={`w-full text-left px-1.5 py-1 rounded-md border border-l-[3px] ${style.bgClass} ${style.hoverBgClass} ${style.borderClass} ${bordeEstado} transition cursor-pointer flex items-center gap-1 min-w-0 ${
-                        ev.completado ? 'opacity-50' : ''
+                        ev.completado ? 'opacity-45 hover:opacity-80 saturate-50 transition-opacity' : ''
                       }`}
                       title={`${ev.titulo}${ev.subtitulo ? ` — ${ev.subtitulo}` : ''}`}
                     >
                       {ev.completado && (
-                        <Check className="w-2.5 h-2.5 text-emerald-400 shrink-0" strokeWidth={2.5} />
+                        <span className="w-3.5 h-3.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 flex items-center justify-center shrink-0">
+                          <Check className="w-2.5 h-2.5" strokeWidth={2.5} aria-hidden="true" />
+                        </span>
                       )}
                       <span
                         className={`text-[10px] font-semibold truncate ${style.textClass} ${
-                          ev.completado ? 'line-through' : ''
+                          ev.completado ? 'line-through decoration-slate-500/70' : ''
                         }`}
                       >
                         {ev.titulo}
@@ -772,7 +774,7 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                       }}
                       className={`h-3.5 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${
                         ev.completado
-                          ? 'w-3.5 mr-1.5 opacity-100 bg-sky-500/25 border border-sky-400/60 text-sky-300 hover:bg-sky-500/35'
+                          ? 'w-3.5 mr-1.5 opacity-100 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/30'
                           : 'w-0 overflow-hidden mr-0 opacity-0 border-0 group-hover/card:w-3.5 group-hover/card:mr-1.5 group-hover/card:opacity-100 group-hover/card:border focus-visible:w-3.5 focus-visible:mr-1.5 focus-visible:opacity-100 focus-visible:border border-white/40 hover:border-sky-400 hover:bg-sky-500/20 text-transparent'
                       }`}
                     >
@@ -834,7 +836,11 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                           ? 'border-l-sky-400 shadow-[inset_2px_0_8px_-2px_rgba(56,189,248,0.45),0_0_12px_rgba(56,189,248,0.12)]'
                           : bordeEstado
                       } ${editable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} ${
-                        ev.completado ? 'opacity-50' : enCurso ? '' : 'shadow-xs'
+                        ev.completado
+                          ? 'opacity-45 hover:opacity-80 saturate-50 transition-opacity'
+                          : enCurso
+                          ? ''
+                          : 'shadow-xs'
                       }`}
                       title={`${ev.horaInicio}–${horaFinMostrada} · ${ev.titulo}`}
                     >
@@ -857,7 +863,7 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                             {microCheckbox}
                             <span
                               className={`text-[11px] font-semibold truncate ${style.textClass} ${
-                                ev.completado ? 'line-through' : ''
+                                ev.completado ? 'line-through decoration-slate-500/70' : ''
                               }`}
                             >
                               {ev.titulo}
@@ -875,7 +881,7 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                             {microCheckbox}
                             <span
                               className={`text-[11px] font-semibold truncate leading-snug ${style.textClass} ${
-                                ev.completado ? 'line-through' : ''
+                                ev.completado ? 'line-through decoration-slate-500/70' : ''
                               }`}
                             >
                               {ev.titulo}

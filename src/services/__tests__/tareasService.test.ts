@@ -196,4 +196,26 @@ describe('tareasService Omni-Sincronización y Calendar Polimórfico [REQ-SYNC-4
     );
     expect(syncManager.syncPendingRecords).toHaveBeenCalled();
   });
+
+  it('4. REQ-FIX-CALENDARIO-GCAL-02: completar tarea (solo cambio de estado_tarea) NO dispara UPSERT ni DELETE en Google Calendar', async () => {
+    const { tarea: tareaInicial } = await crearTarea({
+      nombre_tarea_actividad: 'Tarea Agendada',
+      proyecto_codigo: 'PRO-001',
+      estado_tarea: '02_Por_Hacer',
+      agendado_calendar: 'Sí'
+    });
+
+    const sincronizarSpy = vi.spyOn(calendarSyncService, 'sincronizarTareaCalendar').mockResolvedValue({
+      success: true
+    });
+
+    const { tarea: tareaCompletada } = await actualizarTarea(tareaInicial.id, {
+      estado_tarea: '04_Completado',
+      updated_at: new Date().toISOString()
+    });
+
+    expect(tareaCompletada.estado_tarea).toBe('04_Completado');
+    expect(tareaCompletada.fecha_completado).toBeDefined();
+    expect(sincronizarSpy).not.toHaveBeenCalled();
+  });
 });

@@ -89,11 +89,10 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
             e.stopPropagation();
           }
         }}
-        className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition active:scale-90 cursor-pointer ${
-          ev.completado
-            ? 'bg-sky-500/25 border-sky-400/60 text-sky-300'
+        className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition active:scale-90 cursor-pointer ${ev.completado
+            ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
             : 'border-white/30 bg-transparent hover:border-sky-400 hover:bg-sky-500/15 text-transparent'
-        }`}
+          }`}
       >
         {ev.completado && (
           <Check className="w-3 h-3" strokeWidth={2.5} aria-hidden="true" />
@@ -121,13 +120,12 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
               key={`mob-${fechaIso}`}
               type="button"
               onClick={() => onSelectDay(fechaIso)}
-              className={`min-h-[56px] py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition cursor-pointer active:scale-95 ${
-                esSeleccionado
+              className={`min-h-[56px] py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition cursor-pointer active:scale-95 ${esSeleccionado
                   ? 'bg-sky-500/20 border border-sky-500/45 text-sky-200'
                   : esHoy
-                  ? 'bg-sky-950/30 border border-sky-800/40 text-sky-300'
-                  : 'border border-transparent text-slate-400 hover:bg-white/[0.03]'
-              }`}
+                    ? 'bg-sky-950/30 border border-sky-800/40 text-sky-300'
+                    : 'border border-transparent text-slate-400 hover:bg-white/[0.03]'
+                }`}
             >
               <span className="text-[10px] font-semibold uppercase tracking-wider">
                 {DIAS_SEMANA_CORTOS[idxLun]}
@@ -197,9 +195,8 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
                       style={
                         ev.entidad === 'externo_gcal' ? EXTERNAL_GCAL_STRIPE_STYLE : undefined
                       }
-                      className={`w-full p-3 rounded-xl border border-l-[3px] ${style.bgClass} ${style.hoverBgClass} ${style.borderClass} ${bordeEstado} flex items-center gap-2.5 text-left active:scale-[0.99] transition cursor-pointer ${
-                        ev.completado ? 'opacity-50' : ''
-                      }`}
+                      className={`w-full p-3 rounded-xl border border-l-[3px] ${style.bgClass} ${style.hoverBgClass} ${style.borderClass} ${bordeEstado} flex items-center gap-2.5 text-left active:scale-[0.99] transition cursor-pointer ${ev.completado ? 'opacity-45 hover:opacity-80 saturate-50 transition-opacity' : ''
+                        }`}
                     >
                       {renderCheckTactil(ev)}
                       <div className="min-w-0 flex-1">
@@ -214,11 +211,10 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
                           </span>
                         </div>
                         <p
-                          className={`text-xs font-semibold truncate ${
-                            ev.completado
-                              ? 'line-through text-slate-400'
+                          className={`text-xs font-semibold truncate ${ev.completado
+                              ? 'line-through decoration-slate-500/70 text-slate-400'
                               : style.textClass
-                          }`}
+                            }`}
                         >
                           {ev.titulo}
                         </p>
@@ -260,9 +256,8 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
                       style={
                         ev.entidad === 'externo_gcal' ? EXTERNAL_GCAL_STRIPE_STYLE : undefined
                       }
-                      className={`w-full p-3 rounded-xl border border-l-[3px] ${style.bgClass} ${style.hoverBgClass} ${style.borderClass} ${bordeEstado} flex items-start gap-2.5 text-left active:scale-[0.99] transition cursor-pointer ${
-                        ev.completado ? 'opacity-50' : ''
-                      }`}
+                      className={`w-full p-3 rounded-xl border border-l-[3px] ${style.bgClass} ${style.hoverBgClass} ${style.borderClass} ${bordeEstado} flex items-start gap-2.5 text-left active:scale-[0.99] transition cursor-pointer ${ev.completado ? 'opacity-45 hover:opacity-80 saturate-50 transition-opacity' : ''
+                        }`}
                     >
                       <div className="flex flex-col items-end shrink-0 w-11 pt-0.5">
                         <span className="font-mono tabular-nums text-xs font-semibold text-sky-300">
@@ -286,11 +281,10 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
                           </span>
                         </div>
                         <p
-                          className={`text-xs font-semibold leading-snug ${
-                            ev.completado
-                              ? 'line-through text-slate-400'
+                          className={`text-xs font-semibold leading-snug ${ev.completado
+                              ? 'line-through decoration-slate-500/70 text-slate-400'
                               : style.textClass
-                          }`}
+                            }`}
                         >
                           {ev.titulo}
                         </p>

@@ -386,5 +386,67 @@ describe('Google Calendar REST API v3 Real Sync [REQ-UI-39-GCAL-REAL-SYNC]', () 
     expect(bodyIngreso.end.dateTime).toBe('2026-11-20T16:30:00-05:00');
     expect(bodyIngreso.recurrence).toBeUndefined();
   });
+
+  it('9. REQ-FIX-CALENDARIO-GCAL-02: Lock single-flight evita POST duplicados concurrentes y limpia subcalendario legacy en 404', async () => {
+    setGoogleCalendarAccessToken('ya29.test-token-singleflight', 3600);
+
+    let resolverPost!: (value: { ok: boolean; status: number; json: () => Promise<{ id: string }> }) => void;
+    const postPromise = new Promise<{ ok: boolean; status: number; json: () => Promise<{ id: string }> }>((res) => {
+      resolverPost = res;
+    });
+
+    const fetchMock = vi.fn().mockImplementationOnce(() => postPromise);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const actConcurrente: ActividadPersonal = {
+      ...actividadPuntual,
+      id: 'act-singleflight-1',
+      codigo_legado: 'ACT-901'
+    };
+
+    // Dos llamadas concurrentes a CREATE para la misma entidad deben colapsar en 1 solo POST
+    const p1 = sincronizarCreacionCalendar(actConcurrente);
+    const p2 = sincronizarCreacionCalendar(actConcurrente);
+
+    resolverPost({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: 'gcal_sf_unique_1' })
+    });
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.success).toBe(true);
+    expect(r2.success).toBe(true);
+    expect(r1.eventId).toBe('gcal_sf_unique_1');
+    expect(r2.eventId).toBe('gcal_sf_unique_1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+
+    // Una 3ra llamada a CREATE cuando ya existe eventId debe delegar a PATCH (no duplicar con POST)
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: 'gcal_sf_unique_1' })
+    });
+    const r3 = await sincronizarCreacionCalendar(actConcurrente);
+    expect(r3.success).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][1].method).toBe('PATCH');
+
+    // 404 en PATCH sobre primary con subcalendario legacy cacheado limpia legacy antes de recrear en primary
+    localStorage.setItem('pmo_cal_id_MiPortalWeb - Hábitos', 'legacy_habitos_cal_id');
+    fetchMock
+      .mockResolvedValueOnce({ ok: false, status: 404, text: async () => 'Not Found' }) // PATCH primary -> 404
+      .mockResolvedValueOnce({ ok: true, status: 204 }) // DELETE legacy
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: 'gcal_primary_migrated_2' }) }); // POST primary
+
+    const rMig = await sincronizarActualizacionCalendar(actConcurrente);
+    expect(rMig.success).toBe(true);
+    expect(rMig.eventId).toBe('gcal_primary_migrated_2');
+    expect(fetchMock.mock.calls[3][0]).toContain('legacy_habitos_cal_id/events/gcal_sf_unique_1');
+    expect(fetchMock.mock.calls[3][1].method).toBe('DELETE');
+    expect(fetchMock.mock.calls[4][0]).toBe(GOOGLE_CALENDAR_API_BASE);
+    expect(fetchMock.mock.calls[4][1].method).toBe('POST');
+  });
 });
 

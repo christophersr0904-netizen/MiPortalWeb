@@ -152,6 +152,93 @@ export interface EstadoConexionGoogleCalendar {
 let accessTokenMemoria: string | null = null;
 let expiresAtMemoria = 0;
 const listenersEstado = new Set<(estado: EstadoConexionGoogleCalendar) => void>();
+const operacionesCalendarEnVuelo = new Map<string, Promise<ResultadoCalendarSync>>();
+
+const CLAVES_SUBCALENDARIOS_LEGACY = [
+  'pmo_cal_id_MiPortalWeb - Hábitos',
+  'pmo_cal_id_MiPortalWeb - Finanzas',
+  'pmo_cal_id_MiPortalWeb - Proyectos'
+] as const;
+
+function resolverTipoEntidadCalendar(act: EntidadAgendable): 'GASTO' | 'INGRESO' | 'CUOTA' | 'TAREA' | 'ACTIVIDAD' {
+  const tipoEntidad = String(act.tipo_entidad || '').toUpperCase();
+  const cod = String(act.codigo_legado || '').toUpperCase();
+  if (tipoEntidad === 'GASTO' || Boolean(act.descripcion_gasto) || cod.startsWith('GAS')) {
+    return 'GASTO';
+  }
+  if (tipoEntidad === 'INGRESO' || Boolean(act.descripcion_ingreso) || cod.startsWith('ING')) {
+    return 'INGRESO';
+  }
+  if (tipoEntidad === 'CUOTA' || Boolean(act.entidad_financiera) || cod.startsWith('CUO')) {
+    return 'CUOTA';
+  }
+  if (
+    tipoEntidad === 'TAREA' ||
+    Boolean(
+      act.nombre_tarea_actividad ||
+        act.proyecto_codigo ||
+        act.hito_codigo ||
+        cod.startsWith('TAR')
+    )
+  ) {
+    return 'TAREA';
+  }
+  return 'ACTIVIDAD';
+}
+
+function resolverClaveSingleFlight(actividad: AgendableCalendarInput): string | null {
+  const act = actividad as unknown as EntidadAgendable;
+  const idBase = String(act.id || act.codigo_legado || '').trim();
+  if (!idBase) return null;
+  return `${resolverTipoEntidadCalendar(act)}:${idBase}`;
+}
+
+async function leerEventIdDesdeDexie(actividad: AgendableCalendarInput): Promise<string | undefined> {
+  const act = actividad as unknown as EntidadAgendable;
+  const actividadId = act?.id;
+  if (!actividadId) return undefined;
+  try {
+    const tipo = resolverTipoEntidadCalendar(act);
+    let rec: { id_evento_calendar?: string } | undefined;
+    if (tipo === 'GASTO' && db.gastos && typeof db.gastos.get === 'function') {
+      rec = (await db.gastos.get(actividadId)) as { id_evento_calendar?: string } | undefined;
+    } else if (tipo === 'INGRESO' && db.ingresos && typeof db.ingresos.get === 'function') {
+      rec = (await db.ingresos.get(actividadId)) as { id_evento_calendar?: string } | undefined;
+    } else if (tipo === 'TAREA' && db.tareas && typeof db.tareas.get === 'function') {
+      rec = (await db.tareas.get(actividadId)) as { id_evento_calendar?: string } | undefined;
+    } else if (tipo === 'ACTIVIDAD' && db.actividades_personales && typeof db.actividades_personales.get === 'function') {
+      rec = (await db.actividades_personales.get(actividadId)) as { id_evento_calendar?: string } | undefined;
+    }
+    const eid = rec?.id_evento_calendar ? String(rec.id_evento_calendar).trim() : '';
+    return eid || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function limpiarEventoEnSubcalendariosLegacy(eventId: string, token: string): Promise<void> {
+  if (!eventId || !token) return;
+  const idsLegacy = new Set<string>();
+  for (const key of CLAVES_SUBCALENDARIOS_LEGACY) {
+    const calId = leerLocalStorage(key);
+    if (calId && calId.trim() && calId.trim() !== 'primary') {
+      idsLegacy.add(calId.trim());
+    }
+  }
+  for (const calId of idsLegacy) {
+    try {
+      await fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(eventId)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` }
+        }
+      );
+    } catch {
+      // Tolerar fallos de red o 404 en limpieza defensiva de subcalendarios legacy
+    }
+  }
+}
 
 export function obtenerUrlGcalAuth(): string | null {
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
@@ -850,6 +937,8 @@ export async function obtenerIdCalendarioParaEntidad(
 
 /**
  * CREATE: Crea un evento puntual o serie recurrente (RRULE RFC-5545) en Google Calendar API v3.
+ * Blindado contra duplicados mediante lock single-flight por `${tipoEntidad}:${id}` y verificación
+ * previa de `id_evento_calendar` en objeto, localStorage y Dexie (REQ-FIX-CALENDARIO-GCAL-02).
  */
 export async function sincronizarCreacionCalendar(
   actividad: AgendableCalendarInput
@@ -860,52 +949,99 @@ export async function sincronizarCreacionCalendar(
     return { success: true, mode: 'SKIPPED' };
   }
 
-  const recInput = actividad as unknown as ActividadRecurrenciaInput;
-  const eventoV3 = construirEventoGoogleCalendarV3(recInput);
-  const rrule = construirRRuleRFC5545(recInput);
-  const googleCalendarUrl = construirUrlGoogleCalendar(recInput);
-  const icsContent = generarArchivoICS(recInput);
-
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return {
-      success: false,
-      mode: 'OFFLINE',
-      rrule,
-      eventoV3,
-      googleCalendarUrl,
-      icsContent,
-      error: 'Dispositivo sin conexión a internet'
-    };
+  const claveLock = resolverClaveSingleFlight(actividad);
+  if (claveLock) {
+    const enVuelo = operacionesCalendarEnVuelo.get(claveLock);
+    if (enVuelo) {
+      return enVuelo;
+    }
   }
 
-  const token = await obtenerTokenGoogleCalendar();
-  if (!token) {
-    return construirResultadoAuthRequerida(actividad, rrule, eventoV3);
-  }
+  const ejecutarCreacion = async (): Promise<ResultadoCalendarSync> => {
+    const existingEventId =
+      obtenerGoogleEventId(actividad) || (await leerEventIdDesdeDexie(actividad));
+    if (existingEventId) {
+      return ejecutarActualizacionSinLock(
+        { ...act, id_evento_calendar: existingEventId },
+        existingEventId
+      );
+    }
 
-  const calendarId = await obtenerIdCalendarioParaEntidad(actividad, token);
-  const eventsUrl = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`;
+    const recInput = actividad as unknown as ActividadRecurrenciaInput;
+    const eventoV3 = construirEventoGoogleCalendarV3(recInput);
+    const rrule = construirRRuleRFC5545(recInput);
+    const googleCalendarUrl = construirUrlGoogleCalendar(recInput);
+    const icsContent = generarArchivoICS(recInput);
 
-  try {
-    const response = await fetch(eventsUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(eventoV3)
-    });
-
-    if (response.status === 401) {
-      limpiarTokenGoogleCalendar();
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
       return {
-        ...construirResultadoAuthRequerida(actividad, rrule, eventoV3),
-        error: 'Sesión de Google Calendar expirada. Vuelve a conectar.'
+        success: false,
+        mode: 'OFFLINE',
+        rrule,
+        eventoV3,
+        googleCalendarUrl,
+        icsContent,
+        error: 'Dispositivo sin conexión a internet'
       };
     }
 
-    if (!response.ok) {
-      const errBody = await response.text().catch(() => '');
+    const token = await obtenerTokenGoogleCalendar();
+    if (!token) {
+      return construirResultadoAuthRequerida(actividad, rrule, eventoV3);
+    }
+
+    const calendarId = await obtenerIdCalendarioParaEntidad(actividad, token);
+    const eventsUrl = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`;
+
+    try {
+      const response = await fetch(eventsUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(eventoV3)
+      });
+
+      if (response.status === 401) {
+        limpiarTokenGoogleCalendar();
+        return {
+          ...construirResultadoAuthRequerida(actividad, rrule, eventoV3),
+          error: 'Sesión de Google Calendar expirada. Vuelve a conectar.'
+        };
+      }
+
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => '');
+        return {
+          success: false,
+          mode: 'API_V3',
+          rrule,
+          eventoV3,
+          googleCalendarUrl,
+          icsContent,
+          error: `Google Calendar HTTP ${response.status}${errBody ? `: ${errBody.slice(0, 140)}` : ''}`
+        };
+      }
+
+      const data = await response.json();
+      const eventId = String(data?.id || '').trim();
+      if (eventId) {
+        guardarGoogleEventId(actividad, eventId);
+        await persistirEventIdEnDexie(actividad, eventId);
+      }
+
+      return {
+        success: true,
+        mode: 'API_V3',
+        eventId: eventId || undefined,
+        rrule,
+        eventoV3,
+        googleCalendarUrl,
+        icsContent,
+        message: 'Sincronizado en Google Calendar'
+      };
+    } catch (err: unknown) {
       return {
         success: false,
         mode: 'API_V3',
@@ -913,61 +1049,29 @@ export async function sincronizarCreacionCalendar(
         eventoV3,
         googleCalendarUrl,
         icsContent,
-        error: `Google Calendar HTTP ${response.status}${errBody ? `: ${errBody.slice(0, 140)}` : ''}`
+        error: err instanceof Error ? err.message : String(err || 'Error de red al crear evento en Google Calendar')
       };
     }
+  };
 
-    const data = await response.json();
-    const eventId = String(data?.id || '').trim();
-    if (eventId) {
-      guardarGoogleEventId(actividad, eventId);
-      await persistirEventIdEnDexie(actividad, eventId);
+  const promesa = ejecutarCreacion();
+  if (claveLock) {
+    operacionesCalendarEnVuelo.set(claveLock, promesa);
+    try {
+      return await promesa;
+    } finally {
+      if (operacionesCalendarEnVuelo.get(claveLock) === promesa) {
+        operacionesCalendarEnVuelo.delete(claveLock);
+      }
     }
-
-    return {
-      success: true,
-      mode: 'API_V3',
-      eventId: eventId || undefined,
-      rrule,
-      eventoV3,
-      googleCalendarUrl,
-      icsContent,
-      message: 'Sincronizado en Google Calendar'
-    };
-  } catch (err: unknown) {
-    return {
-      success: false,
-      mode: 'API_V3',
-      rrule,
-      eventoV3,
-      googleCalendarUrl,
-      icsContent,
-      error: err instanceof Error ? err.message : String(err || 'Error de red al crear evento en Google Calendar')
-    };
   }
+  return promesa;
 }
 
-/**
- * UPDATE: Actualiza un evento existente en Google Calendar (`PATCH /events/{eventId}`) o lo crea si no existía.
- */
-export async function sincronizarActualizacionCalendar(
-  actividad: AgendableCalendarInput
+async function ejecutarActualizacionSinLock(
+  actividad: AgendableCalendarInput,
+  eventId: string
 ): Promise<ResultadoCalendarSync> {
-  const act = actividad as unknown as EntidadAgendable;
-  const eventId = obtenerGoogleEventId(actividad);
-  const agendadoVal = act.agendado_calendar || act.agendado_en_calendar;
-
-  if (agendadoVal !== 'Sí') {
-    if (eventId) {
-      return sincronizarEliminacionCalendar(actividad, 'ALL');
-    }
-    return { success: true, mode: 'SKIPPED' };
-  }
-
-  if (!eventId) {
-    return sincronizarCreacionCalendar(actividad);
-  }
-
   const recInput = actividad as unknown as ActividadRecurrenciaInput;
   const eventoV3 = construirEventoGoogleCalendarV3(recInput);
   const rrule = construirRRuleRFC5545(recInput);
@@ -1014,9 +1118,50 @@ export async function sincronizarActualizacionCalendar(
     }
 
     if (response.status === 404 || response.status === 410) {
-      // El evento ya no existe en Google Calendar: recrearlo limpiamente
+      // Limpiar defensivamente posibles clones en subcalendarios legacy cacheados antes de recrear en primary
+      await limpiarEventoEnSubcalendariosLegacy(eventId, token);
       eliminarGoogleEventId(actividad);
-      return sincronizarCreacionCalendar(actividad);
+      await persistirEventIdEnDexie(actividad, null);
+      const actSinId: EntidadAgendable = {
+        ...(actividad as unknown as EntidadAgendable),
+        id_evento_calendar: undefined
+      };
+      const postRes = await fetch(eventsUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(eventoV3)
+      });
+      if (!postRes.ok) {
+        const errBody = await postRes.text().catch(() => '');
+        return {
+          success: false,
+          mode: 'API_V3',
+          rrule,
+          eventoV3,
+          googleCalendarUrl,
+          icsContent,
+          error: `Google Calendar HTTP ${postRes.status}${errBody ? `: ${errBody.slice(0, 140)}` : ''}`
+        };
+      }
+      const postData = await postRes.json();
+      const newEventId = String(postData?.id || '').trim();
+      if (newEventId) {
+        guardarGoogleEventId(actSinId, newEventId);
+        await persistirEventIdEnDexie(actSinId, newEventId);
+      }
+      return {
+        success: true,
+        mode: 'API_V3',
+        eventId: newEventId || undefined,
+        rrule,
+        eventoV3,
+        googleCalendarUrl,
+        icsContent,
+        message: 'Sincronizado en Google Calendar'
+      };
     }
 
     if (!response.ok) {
@@ -1059,6 +1204,50 @@ export async function sincronizarActualizacionCalendar(
       error: err instanceof Error ? err.message : String(err || 'Error de red al actualizar Google Calendar')
     };
   }
+}
+
+/**
+ * UPDATE: Actualiza un evento existente en Google Calendar (`PATCH /events/{eventId}`) o lo crea si no existía.
+ * Espera operaciones en vuelo del mismo `${tipoEntidad}:${id}` para evitar duplicados por race condition.
+ */
+export async function sincronizarActualizacionCalendar(
+  actividad: AgendableCalendarInput
+): Promise<ResultadoCalendarSync> {
+  const act = actividad as unknown as EntidadAgendable;
+  const claveLock = resolverClaveSingleFlight(actividad);
+  if (claveLock) {
+    const enVuelo = operacionesCalendarEnVuelo.get(claveLock);
+    if (enVuelo) {
+      await enVuelo.catch(() => undefined);
+    }
+  }
+
+  const eventId = obtenerGoogleEventId(actividad) || (await leerEventIdDesdeDexie(actividad));
+  const agendadoVal = act.agendado_calendar || act.agendado_en_calendar;
+
+  if (agendadoVal !== 'Sí') {
+    if (eventId) {
+      return sincronizarEliminacionCalendar(actividad, 'ALL');
+    }
+    return { success: true, mode: 'SKIPPED' };
+  }
+
+  if (!eventId) {
+    return sincronizarCreacionCalendar(actividad);
+  }
+
+  const promesa = ejecutarActualizacionSinLock(actividad, eventId);
+  if (claveLock) {
+    operacionesCalendarEnVuelo.set(claveLock, promesa);
+    try {
+      return await promesa;
+    } finally {
+      if (operacionesCalendarEnVuelo.get(claveLock) === promesa) {
+        operacionesCalendarEnVuelo.delete(claveLock);
+      }
+    }
+  }
+  return promesa;
 }
 
 /**

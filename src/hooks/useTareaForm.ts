@@ -588,7 +588,9 @@ export function useTareaForm({
               tipo_cambio: tc,
               monto_pen: costoPenCalculado,
               estado_pago: 'PAGADO',
-              metodo_pago: 'Efectivo'
+              metodo_pago: 'Efectivo',
+              agendar_calendar: false,
+              agendado_calendar: 'No'
             });
           }
         }
