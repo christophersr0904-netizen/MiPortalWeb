@@ -735,10 +735,16 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
 
                   const topClamped = Math.max(0, ev.startMinutes - minInicioVisible);
                   const endClamped = Math.min(minFinVisible, effectiveEnd);
-                  const heightPx = Math.max(
-                    24,
-                    endClamped - Math.max(minInicioVisible, ev.startMinutes)
-                  );
+                  const esMicroEvento =
+                    !estaRedimensionando &&
+                    ev.duracionMinutos !== undefined &&
+                    ev.duracionMinutos <= 1;
+                  const heightPx = esMicroEvento
+                    ? 22
+                    : Math.max(
+                        24,
+                        endClamped - Math.max(minInicioVisible, ev.startMinutes)
+                      );
 
                   const widthPct = 100 / ev.totalColumns;
                   const leftPct = ev.columnIndex * widthPct;
@@ -881,11 +887,15 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                               {ev.titulo}
                             </span>
                           </div>
-                          {estaRedimensionando && (
+                          {estaRedimensionando ? (
                             <span className="font-mono tabular-nums text-[9px] text-sky-300 shrink-0">
                               {ev.horaInicio}–{horaFinMostrada}
                             </span>
-                          )}
+                          ) : ev.horaInicio ? (
+                            <span className="font-mono tabular-nums text-[9px] text-slate-400/90 shrink-0">
+                              {ev.horaInicio}
+                            </span>
+                          ) : null}
                         </div>
                       ) : (
                         <>

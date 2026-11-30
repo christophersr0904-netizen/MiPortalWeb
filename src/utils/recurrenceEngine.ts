@@ -371,7 +371,8 @@ function calcularFinLocalLima(fechaIso: string, horaInicio: string, duracionHora
 } {
   const [y, m, d] = fechaIso.split('-').map((n) => parseInt(n, 10));
   const [hh, mm] = horaInicio.split(':').map((n) => parseInt(n, 10));
-  const durMinutos = (!duracionHoras || duracionHoras <= 0) ? 30 : Math.max(1, Math.round(duracionHoras * 60));
+  // REQ-FIX-CALENDARIO-DURACION-1MIN: Actividades sin duración (Micro / <= 0) usan 1 min representativo
+  const durMinutos = (!duracionHoras || duracionHoras <= 0) ? 1 : Math.max(1, Math.round(duracionHoras * 60));
 
   const inicioDate = new Date(y, m - 1, d, hh, mm, 0);
   const finDate = new Date(inicioDate.getTime() + durMinutos * 60000);

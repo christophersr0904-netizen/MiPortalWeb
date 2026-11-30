@@ -17,9 +17,11 @@ import {
   proyectarFinanzaEnCalendario,
   reprogramarFinanzaLocal,
   crearEventoRapidoLocal,
+  calcularDuracionActividadMinutos,
   type CalendarEventItem,
   type CalendarUndoEntry
 } from '../useCalendarEngine';
+import { sumarMinutosAHora } from '../useDailySchedule';
 import * as calendarSyncService from '../../services/calendarSyncService';
 import {
   normalizarEventosExternosGoogleCalendar,
@@ -836,5 +838,47 @@ describe('REQ-FEAT-CAL-01: Motor Unificado useCalendarEngine', () => {
     gcalTareaSpy.mockRestore();
     gcalGastoSpy.mockRestore();
     gcalIngresoSpy.mockRestore();
+  });
+
+  it('proyecta actividades sin duración (duracion_horas <= 0 / undefined) con 1 min representativo (08:00–08:01) y preserva duraciones explícitas (REQ-FIX-CALENDARIO-DURACION-1MIN)', async () => {
+    // 1. Duración 0 / undefined / negativa -> 1 minuto representativo
+    expect(calcularDuracionActividadMinutos(0)).toBe(1);
+    expect(calcularDuracionActividadMinutos(undefined)).toBe(1);
+    expect(calcularDuracionActividadMinutos(null)).toBe(1);
+    expect(sumarMinutosAHora('08:00', calcularDuracionActividadMinutos(0))).toBe('08:01');
+
+    // 2. Duraciones explícitas (> 0) se respetan con exactitud
+    expect(calcularDuracionActividadMinutos(0.25)).toBe(15);
+    expect(calcularDuracionActividadMinutos(0.5)).toBe(30);
+    expect(calcularDuracionActividadMinutos(1.5)).toBe(90);
+
+    // 3. crearEventoRapidoLocal con duracionMinutos: 0 conserva duracion_horas: 0 (Micro)
+    const actPutSpy = vi.spyOn(db.actividades_personales, 'put').mockResolvedValue('act-micro-1');
+    const actToArrSpy = vi.spyOn(db.actividades_personales, 'toArray').mockResolvedValue([]);
+    const syncTodoSpy = vi.spyOn(syncManager, 'sincronizarTodo').mockResolvedValue(undefined);
+    const gcalActSpy = vi
+      .spyOn(calendarSyncService, 'sincronizarCreacionCalendar')
+      .mockResolvedValue({ success: true, mode: 'API_V3', eventId: 'gcal-micro-1' });
+
+    const resMicro = await crearEventoRapidoLocal({
+      tipo: 'actividad',
+      titulo: 'Tomar suplemento',
+      fecha: '2026-11-30',
+      horaInicio: '08:00',
+      duracionMinutos: 0
+    });
+    expect(resMicro.ok).toBe(true);
+    expect(gcalActSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nombre_actividad: 'Tomar suplemento',
+        hora_inicio: '08:00',
+        duracion_horas: 0
+      })
+    );
+
+    actPutSpy.mockRestore();
+    actToArrSpy.mockRestore();
+    syncTodoSpy.mockRestore();
+    gcalActSpy.mockRestore();
   });
 });

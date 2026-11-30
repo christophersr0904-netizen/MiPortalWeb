@@ -12310,3 +12310,21 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **38/38 suites aprobadas (400/400 tests al 100% verde)** (+2 nuevos tests en `useCalendarEngine.test.ts` y `calendarSyncService.test.ts` cubriendo `crearEventoRapidoLocal` en las 4 entidades, propagación de `AUTH_REQUIRED`, hidratación con `email: null` y reintento único tras `401`).
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewCalendario-*.js` en **84.37 kB**, `useCalendarEngine-*.js` en **67.53 kB**, `main-*.js` en **451.76 kB** < 500 kB).
+
+---
+
+### [REQ-FIX-CALENDARIO-DURACION-1MIN: Restaurar Duración Representativa de 1 Minuto (Micro) para Actividades sin Duración en Google Calendar y Calendario Interno] (Fase 8.74)
+
+#### 1. Restauración de Duración 1 Minuto en Google Calendar (`recurrenceEngine.ts`)
+- **`calcularFinLocalLima()`:** Restaurado el fallback cuando `duracionHoras <= 0` o no existe de `30` min a **`1` minuto representativo** (`HH:mm` $\rightarrow$ `HH:mm+1`, ej. `08:00`–`08:01`), aplicable a `construirEventoGoogleCalendarV3`, `construirUrlGoogleCalendar` y `generarArchivoICS`. Las actividades con duración explícita (`duracion_horas > 0`), así como Tareas (`1h`), Gastos (`0.5h`) e Ingresos (`0.5h`), preservan intactas sus duraciones.
+
+#### 2. Proyección, Creación Rápida y Reprogramación Micro en Calendario Interno (`useCalendarEngine.ts`, `CalendarTimeGrid.tsx`)
+- **`calcularDuracionActividadMinutos()`:** Extraído y aplicado en la proyección de `db.actividades_personales` dentro de `useCalendarEngine.ts`: retorna `1` minuto si `duracion_horas <= 0` / `undefined`, respetando cualquier duración explícita `> 0`.
+- **Preservación de Micro en `crearEventoRapidoLocal` y `reprogramarEvento`:** Al crear con `duracionMinutos <= 0` o reprogramar por Drag & Drop una actividad Micro (`duracion_horas <= 0`), se preserva `duracion_horas: 0` sin inflarla a 15/30 min (el resize explícito sí permite asignarle nueva duración).
+- **Renderizado Compacto en Grilla (`CalendarTimeGrid.tsx`):** Eventos con `duracionMinutos <= 1` se renderizan a altura compacta clickeable (`22px`, diferenciada visualmente de un bloque de 30 min) mostrando su hora real (`HH:mm`) en línea y el rango `HH:mm–HH:mm+1` en tooltip y `CalendarEventPopover`.
+
+#### 3. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en los 6 archivos intervenidos (`ZERO_ANY_OK`, 0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **38/38 suites aprobadas (401/401 tests al 100% verde)**, actualizando/añadiendo validaciones de `08:00–08:01` (`1 min`) en `recurrenceEngine.test.ts`, `calendarSyncService.test.ts` y `useCalendarEngine.test.ts`.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewCalendario-*.js` en **84.55 kB**, `useCalendarEngine-*.js` en **67.77 kB**, `main-*.js` en **451.76 kB** < 500 kB).

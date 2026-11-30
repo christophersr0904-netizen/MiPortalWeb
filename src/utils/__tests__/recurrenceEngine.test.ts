@@ -176,9 +176,18 @@ describe('Motor Unificado de Recurrencias y Estándar RFC-5545 [REQ-UI-38-EXEC]'
         useDefault: false,
         overrides: [{ method: 'popup', minutes: 15 }]
       });
-      // Duración 0 / omitida usa bloque visible estándar de 30 min (REQ-FIX-CALENDARIO-GCAL-01)
+      // Duración 0 / omitida usa 1 min representativo (REQ-FIX-CALENDARIO-DURACION-1MIN)
       expect(evCustom.start.dateTime).toBe('2026-11-12T08:00:00-05:00');
-      expect(evCustom.end.dateTime).toBe('2026-11-12T08:30:00-05:00');
+      expect(evCustom.end.dateTime).toBe('2026-11-12T08:01:00-05:00');
+
+      const evMicroExplicito = construirEventoGoogleCalendarV3({
+        nombre_actividad: 'Tomar vitaminas',
+        fecha_programada: '2026-11-12',
+        hora_inicio: '08:00',
+        duracion_horas: 0
+      });
+      expect(evMicroExplicito.start.dateTime).toBe('2026-11-12T08:00:00-05:00');
+      expect(evMicroExplicito.end.dateTime).toBe('2026-11-12T08:01:00-05:00');
     });
 
     it('construye URL estándar Google Calendar TEMPLATE y archivo .ics válidos', () => {

@@ -349,7 +349,7 @@ describe('Google Calendar REST API v3 Real Sync [REQ-UI-39-GCAL-REAL-SYNC]', () 
     expect(urlAct).toBe(GOOGLE_CALENDAR_API_BASE);
     const bodyAct = JSON.parse(optsAct.body);
     expect(bodyAct.start.dateTime).toBe('2026-11-12T08:00:00-05:00');
-    expect(bodyAct.end.dateTime).toBe('2026-11-12T08:30:00-05:00');
+    expect(bodyAct.end.dateTime).toBe('2026-11-12T08:01:00-05:00');
     expect(bodyAct.recurrence).toBeUndefined();
     expect(bodyAct.description).toContain('Meta: Certificación PMP');
 

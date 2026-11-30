@@ -525,6 +525,17 @@ export function clasificarTareasBacklog(
 }
 
 /**
+ * Calcula la duración en minutos para proyectar una actividad/hábito en el Calendario Interno
+ * (REQ-FIX-CALENDARIO-DURACION-1MIN). Si `duracion_horas` es `<= 0` o no existe (Micro),
+ * retorna `1` minuto representativo (`HH:mm` -> `HH:mm+1`); si es explícita (`> 0`), la respeta.
+ */
+export function calcularDuracionActividadMinutos(duracionHoras?: number | null): number {
+  const h = Number(duracionHoras);
+  if (!Number.isFinite(h) || h <= 0) return 1;
+  return Math.max(1, Math.round(h * 60));
+}
+
+/**
  * Proyecta un Gasto o Ingreso en la grilla horaria del Calendario Interno (REQ-FIX-SYNC-3WAY-01).
  * Si posee `hora_inicio` explícita, se proyecta como bloque horario estándar de 30 min (`allDay: false`).
  * Si carece de `hora_inicio`, mantiene proyección `allDay: true` en la franja superior.
@@ -731,10 +742,11 @@ export async function crearEventoRapidoLocal(
       });
       calendarResult = resTarea.calendarResult;
     } else if (params.tipo === 'actividad') {
-      const rangoCalc = calcularRangoReprogramado(
-        horaAMinutos(params.horaInicio),
-        params.duracionMinutos
-      );
+      const esMicro = !Number.isFinite(params.duracionMinutos) || params.duracionMinutos <= 0;
+      const inicioSnapMin = snapMinutos15(horaAMinutos(params.horaInicio), 0, 23 * 60 + 45);
+      const rangoCalc = esMicro
+        ? { horaInicio: minutosAHoraStr(inicioSnapMin), horasDecimal: 0 }
+        : calcularRangoReprogramado(horaAMinutos(params.horaInicio), params.duracionMinutos);
       const nowIso = new Date().toISOString();
       const codigoLegado = await generarCodigoCorrelativoSeguro(
         db.actividades_personales,
@@ -1354,7 +1366,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       const entidad: 'habito' | 'actividad' = esHabito ? 'habito' : 'actividad';
       const conHora = tieneHoraExplicita(act.hora_inicio);
       const horaInicio = conHora ? normalizarHora24(act.hora_inicio, '08:00') : undefined;
-      const durMin = Math.max(15, Math.round((Number(act.duracion_horas) || 0.5) * 60));
+      const durMin = calcularDuracionActividadMinutos(act.duracion_horas);
       const horaFin = horaInicio ? sumarMinutosAHora(horaInicio, durMin) : undefined;
       const historialSet = new Set(
         Array.isArray(act.historial_fechas)
@@ -1864,10 +1876,16 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
             }
           });
 
+          const esMicroPreservado =
+            !esSoloResize &&
+            (Number(prevAct.duracion_horas) || 0) <= 0 &&
+            (nuevaDuracionMinutos === undefined || nuevaDuracionMinutos <= 1);
+          const duracionHorasFinal = esMicroPreservado ? 0 : rangoCalc.horasDecimal;
+
           await db.actividades_personales.update(evento.sourceId, {
             fecha_programada: fechaNorm,
             hora_inicio: rangoCalc.horaInicio,
-            duracion_horas: rangoCalc.horasDecimal,
+            duracion_horas: duracionHorasFinal,
             updated_at: nowIso,
             sync_status: 'pending'
           });
@@ -1876,7 +1894,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
             ...prevAct,
             fecha_programada: fechaNorm,
             hora_inicio: rangoCalc.horaInicio,
-            duracion_horas: rangoCalc.horasDecimal,
+            duracion_horas: duracionHorasFinal,
             updated_at: nowIso,
             sync_status: 'pending'
           };
