@@ -28,6 +28,7 @@ import {
   convertirHorasDecimalAString,
   formatFechaIsoLocal
 } from '../utils/timeFormatters';
+import { horaAMinutos, minutosAHoraStr } from './useCalendarEngine';
 import {
   FolderKanban,
   Milestone,
@@ -50,6 +51,9 @@ export interface UseTareaFormProps {
   initialNotas?: string;
   initialFechaProgramada?: string;
   initialHoraInicio?: string;
+  initialHoraFin?: string;
+  initialDuracionMinutos?: number;
+  initialDuracionHoras?: number;
   onGuardado?: () => void;
 }
 
@@ -74,6 +78,8 @@ export function useTareaForm({
   initialNotas = '',
   initialFechaProgramada,
   initialHoraInicio,
+  initialDuracionMinutos,
+  initialDuracionHoras,
   onGuardado
 }: UseTareaFormProps) {
   const estadoBase = estadoInicial || initialColumna || '01_Backlog';
@@ -163,7 +169,7 @@ export function useTareaForm({
     const proyMatch = proyectos.find((p) => p.codigo_legado === proyectoCodigo || p.id === proyectoCodigo);
     const pId = proyMatch?.id || proyectoCodigo;
     const pCod = proyMatch?.codigo_legado || proyectoCodigo;
-    return hitos.filter((h) => h.proyecto_id === pId || h.proyecto_id === pCod || (h as any).proyecto_codigo === pCod);
+    return hitos.filter((h) => h.proyecto_id === pId || h.proyecto_id === pCod || h.proyecto_codigo === pCod);
   }, [hitos, proyectos, proyectoCodigo]);
 
   const opcionesProyectosCobalt = useMemo(() => [
@@ -193,7 +199,7 @@ export function useTareaForm({
       .filter((t) => t.id !== tareaId && t.codigo_legado !== codigoLegado)
       .map((t) => ({
         valor: t.codigo_legado || t.id,
-        etiqueta: `${t.codigo_legado} · ${t.nombre_tarea_actividad || (t as any).nombre || 'Tarea'}`,
+        etiqueta: `${t.codigo_legado} · ${t.nombre_tarea_actividad || (t as TareaRecord & { nombre?: string }).nombre || 'Tarea'}`,
         subtitulo: t.estado_tarea || '',
         badge: t.codigo_legado,
         colorBadge: 'bg-amber-950/60 text-amber-300 border-amber-500/40 font-mono font-bold',
@@ -334,9 +340,15 @@ export function useTareaForm({
       setIdDependencia('');
       setPrioridad('02_P2_Media');
       setNivelEnergia('Media_Operativa');
-      setHorasEstimadas(1);
+      const durHorasInicial =
+        initialDuracionHoras !== undefined && initialDuracionHoras > 0
+          ? Number(initialDuracionHoras.toFixed(2))
+          : initialDuracionMinutos !== undefined && initialDuracionMinutos > 0
+          ? Number((initialDuracionMinutos / 60).toFixed(2))
+          : 1;
+      setHorasEstimadas(durHorasInicial);
       setHorasReales(0);
-      setHorasEstimadasStr('1:00');
+      setHorasEstimadasStr(convertirHorasDecimalAString(durHorasInicial));
       setHorasRealesStr('0:00');
       setFechaProgramada(initialFechaProgramada || formatFechaIsoLocal(now));
       setHoraInicio(initialHoraInicio || '');
@@ -355,7 +367,7 @@ export function useTareaForm({
       setModoGasto('NUEVO');
       setMostrarGasto(false);
     }
-  }, [isOpen, tareaId, tareaExistente, estadoBase, initialColumna, initialProyectoCodigo, initialTitulo, initialNotas, initialFechaProgramada, initialHoraInicio, proyectos]);
+  }, [isOpen, tareaId, tareaExistente, estadoBase, initialColumna, initialProyectoCodigo, initialTitulo, initialNotas, initialFechaProgramada, initialHoraInicio, initialDuracionHoras, initialDuracionMinutos, proyectos]);
 
   // Lista de subtareas activa
   const listaSubtareasActiva = tareaId ? subtareasExistentes : subtareasLocal;
@@ -400,7 +412,10 @@ export function useTareaForm({
     }
   };
 
-  const toggleSubtareaCompletado = async (sub: any, idx: number) => {
+  const toggleSubtareaCompletado = async (
+    sub: { id?: string; completado: boolean },
+    idx: number
+  ) => {
     const estaBloqueado = idx > 0 && !listaSubtareasActiva[idx - 1].completado;
 
     if (!sub.completado && estaBloqueado) {
@@ -450,15 +465,17 @@ export function useTareaForm({
 
     try {
       const nowIso = new Date().toISOString();
-      const hEstFinal = horasEstimadas || convertirStringToHorasDecimal(horasEstimadasStr) || 1;
-      const hRealFinal = horasReales || convertirStringToHorasDecimal(horasRealesStr) || 0;
+      const hEstParsed = convertirStringToHorasDecimal(horasEstimadasStr);
+      const hEstFinal = hEstParsed > 0 ? hEstParsed : (horasEstimadas || 1);
+      const hRealParsed = convertirStringToHorasDecimal(horasRealesStr);
+      const hRealFinal = horasRealesStr.trim() ? hRealParsed : (horasReales || 0);
 
       const montoGastoFinal = parseFloat(gastoMonto) || 0;
       const tc = gastoMoneda === 'USD' ? 3.75 : gastoMoneda === 'EUR' ? 4.10 : 1.0;
       const costoPenCalculado = montoGastoFinal > 0 ? Number((montoGastoFinal * tc).toFixed(2)) : (Number(costoRealPen) || 0);
 
       let codTarFinal = '';
-      let calRes: any = undefined;
+      let calRes: Awaited<ReturnType<typeof crearTarea>>['calendarResult'] = undefined;
 
       if (tareaId && tareaExistente) {
         codTarFinal = tareaExistente.codigo_legado || tareaId;
@@ -628,6 +645,14 @@ export function useTareaForm({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose, handleGuardar]);
 
+  const horaFinCalculada = useMemo(() => {
+    const hEstParsed = convertirStringToHorasDecimal(horasEstimadasStr);
+    const dur = hEstParsed > 0 ? hEstParsed : horasEstimadas;
+    if (!horaInicio || !horaInicio.includes(':') || dur <= 0) return '';
+    const finMin = Math.min(23 * 60 + 59, horaAMinutos(horaInicio) + Math.round(dur * 60));
+    return minutosAHoraStr(finMin);
+  }, [horaInicio, horasEstimadas, horasEstimadasStr]);
+
   return {
     isSaving,
     gcalEstado,
@@ -660,6 +685,7 @@ export function useTareaForm({
     setFechaProgramada,
     horaInicio,
     setHoraInicio,
+    horaFinCalculada,
     agendadoCalendar,
     setAgendadoCalendar,
     esMav,

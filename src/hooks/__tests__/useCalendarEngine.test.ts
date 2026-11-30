@@ -5,6 +5,7 @@ import {
   horaAMinutos,
   snapMinutos15,
   minutosAHoraStr,
+  normalizarRangoSeleccionCalendario,
   calcularRangoReprogramado,
   pesoPrioridadTarea,
   calcularCargaDiariaPorFecha,
@@ -379,5 +380,62 @@ describe('REQ-FEAT-CAL-01: Motor Unificado useCalendarEngine', () => {
     syncSpy.mockRestore();
     tokenSpy.mockRestore();
     gcalSpy.mockRestore();
+  });
+
+  it('normaliza arrastre descendente, ascendente, 15m, clic simple y tope medianoche (REQ-UX-CALENDARIO-06)', () => {
+    // 1. Arrastre descendente 09:00 -> 10:30 (90 min = 1.5 h)
+    const bajada = normalizarRangoSeleccionCalendario(9 * 60, 10 * 60 + 30, true);
+    expect(bajada).toEqual({
+      startMin: 540,
+      endMin: 630,
+      horaInicio: '09:00',
+      horaFin: '10:30',
+      duracionMinutos: 90,
+      duracionHoras: 1.5
+    });
+
+    // 2. Arrastre ascendente (abajo hacia arriba) 11:00 -> 09:30 => 09:30-11:00
+    const subida = normalizarRangoSeleccionCalendario(11 * 60, 9 * 60 + 30, true);
+    expect(subida).toEqual({
+      startMin: 570,
+      endMin: 660,
+      horaInicio: '09:30',
+      horaFin: '11:00',
+      duracionMinutos: 90,
+      duracionHoras: 1.5
+    });
+
+    // 3. Arrastre corto exacto de 15 min (0.25 h)
+    const corto15 = normalizarRangoSeleccionCalendario(14 * 60, 14 * 60 + 15, true);
+    expect(corto15).toEqual({
+      startMin: 840,
+      endMin: 855,
+      horaInicio: '14:00',
+      horaFin: '14:15',
+      duracionMinutos: 15,
+      duracionHoras: 0.25
+    });
+
+    // 4. Clic simple sin arrastre => bloque mínimo válido de 30 min (0.5 h)
+    const clicSimple = normalizarRangoSeleccionCalendario(15 * 60 + 30, 16 * 60, false);
+    expect(clicSimple).toEqual({
+      startMin: 930,
+      endMin: 960,
+      horaInicio: '15:30',
+      horaFin: '16:00',
+      duracionMinutos: 30,
+      duracionHoras: 0.5
+    });
+
+    // 5. Tope cercano a medianoche 23:45 => 23:45-23:59 (15 min = 0.25 h)
+    const medianoche = normalizarRangoSeleccionCalendario(23 * 60 + 45, 24 * 60, false);
+    expect(medianoche).toEqual({
+      startMin: 1425,
+      endMin: 1440,
+      horaInicio: '23:45',
+      horaFin: '23:59',
+      duracionMinutos: 15,
+      duracionHoras: 0.25
+    });
   });
 });

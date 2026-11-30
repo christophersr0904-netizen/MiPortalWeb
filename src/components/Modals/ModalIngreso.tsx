@@ -15,6 +15,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import type { IngresoRecord } from '../../types';
+import type { CalendarSlotPrefill } from '../../hooks/useCalendarEngine';
 import {
   X,
   Clock,
@@ -40,6 +41,7 @@ export interface ModalIngresoProps {
   isOpen: boolean;
   onClose: () => void;
   ingresoEditar?: IngresoRecord | null;
+  initialSlot?: CalendarSlotPrefill | null;
   onGuardadoExitoso?: (ingreso: IngresoRecord) => void;
 }
 
@@ -47,6 +49,7 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
   isOpen,
   onClose,
   ingresoEditar,
+  initialSlot = null,
   onGuardadoExitoso
 }) => {
   useBodyScrollLock(isOpen);
@@ -106,21 +109,22 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
       setCuentaDestino(ingresoEditar.cuenta_destino || 'BCP');
       setModoDual(ingresoEditar.estado_cobro === 'PENDIENTE' ? 'PROGRAMADO' : 'REAL');
     } else {
-      setDescripcion('');
-      setMontoOriginal('');
+      setDescripcion(initialSlot?.titulo?.trim() || '');
+      setMontoOriginal(initialSlot?.monto?.trim() || '');
       setMoneda('PEN');
       setTipoCambio(1.0);
       setCategoriaIngreso('Sueldo_Nomina');
       setProyectoAsociado('PERSONAL');
       const hoy = formatFechaIsoLocal(new Date());
-      setFecha(hoy);
-      setHora('09:00');
+      const fechaInicial = initialSlot?.fecha || hoy;
+      setFecha(fechaInicial);
+      setHora(initialSlot?.horaInicio || '09:00');
       setFrecuencia('UNICA');
       setAgendarCalendar(true);
       setCuentaDestino('BCP');
-      setModoDual('REAL');
+      setModoDual(fechaInicial > hoy ? 'PROGRAMADO' : 'REAL');
     }
-  }, [isOpen, ingresoEditar]);
+  }, [isOpen, ingresoEditar, initialSlot]);
 
   // Autoconmutar a PROGRAMADO si la fecha es futura
   const handleFechaChange = (nuevaFecha: string) => {
@@ -142,10 +146,11 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
     }
     setErrorMsg(null);
 
-    const payloadDatos: Partial<IngresoRecord> = {
+    const payloadDatos: Partial<IngresoRecord> & { hora_inicio?: string } = {
       tipo_origen: proyectoAsociado === 'PERSONAL' ? 'LIBRE_CORRIENTE' : 'PROYECTO',
       categoria_ingreso: categoriaIngreso,
       fecha_ingreso: fecha || formatFechaIsoLocal(new Date()),
+      hora_inicio: hora || '09:00',
       descripcion_ingreso: descripcion.trim(),
       moneda_original: moneda,
       monto_original: montoNum,
@@ -442,7 +447,9 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
                     <SelectIconicoCobalt
                       label="Recurrencia / Frecuencia"
                       valor={frecuencia}
-                      onChange={(nuevaFrec) => setFrecuencia(nuevaFrec as any)}
+                      onChange={(nuevaFrec) =>
+                        setFrecuencia(nuevaFrec as 'UNICA' | 'SEMANAL' | 'QUINCENAL' | 'MENSUAL')
+                      }
                       opciones={OPCIONES_FRECUENCIA_COBALT}
                     />
                   </div>

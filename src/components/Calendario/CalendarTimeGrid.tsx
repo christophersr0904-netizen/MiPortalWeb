@@ -14,6 +14,7 @@ import { ChevronDown, ChevronRight, Check } from 'lucide-react';
 import {
   snapMinutos15,
   minutosAHoraStr,
+  normalizarRangoSeleccionCalendario,
   type CalendarEventItem,
   type PositionedCalendarEvent,
   type CargaDiariaInfo
@@ -42,6 +43,7 @@ export interface EmptySlotSelection {
   horaInicio: string;
   horaFin: string;
   duracionMinutos: number;
+  duracionHoras: number;
   anchor: PopoverAnchorPosition;
 }
 
@@ -93,6 +95,7 @@ interface CalendarTimeGridProps {
   onSelectEvent: (evento: CalendarEventItem, anchor: PopoverAnchorPosition) => void;
   onToggleCompletar?: (evento: CalendarEventItem) => void;
   onSelectDay?: (fechaIso: string) => void;
+  bloqueadoPorPopover?: boolean;
 }
 
 function esEventoEditableEnGrilla(ev: CalendarEventItem): boolean {
@@ -116,7 +119,8 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
   onSelectEmptySlot,
   onSelectEvent,
   onToggleCompletar,
-  onSelectDay
+  onSelectDay,
+  bloqueadoPorPopover = false
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const suppressNextClickRef = useRef(false);
@@ -212,20 +216,21 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
     };
 
     const handlePointerUp = (e: PointerEvent) => {
-      const startMin = Math.min(createDrag.anchorMin, createDrag.currentMin);
-      const rawEnd = Math.max(createDrag.anchorMin, createDrag.currentMin);
-      const endMin = Math.min(
-        24 * 60,
-        rawEnd - startMin < 15 ? startMin + 30 : rawEnd
-      );
-      const duracionMinutos = Math.max(15, endMin - startMin);
+      if (!suppressNextClickRef.current) {
+        const rangoNormalizado = normalizarRangoSeleccionCalendario(
+          createDrag.anchorMin,
+          createDrag.currentMin,
+          createDrag.hasDragged,
+          HORA_INICIO_GRID * 60,
+          24 * 60
+        );
 
-      if (createDrag.hasDragged) {
         onSelectEmptySlot({
           fecha: createDrag.fechaIso,
-          horaInicio: minutosAHoraStr(startMin),
-          horaFin: endMin >= 24 * 60 ? '23:59' : minutosAHoraStr(endMin),
-          duracionMinutos,
+          horaInicio: rangoNormalizado.horaInicio,
+          horaFin: rangoNormalizado.horaFin,
+          duracionMinutos: rangoNormalizado.duracionMinutos,
+          duracionHoras: rangoNormalizado.duracionHoras,
           anchor: { x: e.clientX, y: e.clientY }
         });
       }
@@ -601,7 +606,7 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                   onDragEndEvent();
                 }}
                 onPointerDown={(e) => {
-                  if (e.button !== 0) return;
+                  if (e.button !== 0 || bloqueadoPorPopover || suppressNextClickRef.current) return;
                   if ((e.target as HTMLElement).closest('[data-calendar-event="true"]')) return;
                   setHoverSlot(null);
                   const anchorMin = calcularMinutosDesdeEvento(e);
@@ -669,11 +674,15 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
 
                 {/* Bloque de Selección en Vivo (Click-and-Drag creación al vuelo) */}
                 {createEnEstaColumna && (() => {
-                  const sMin = Math.min(createEnEstaColumna.anchorMin, createEnEstaColumna.currentMin);
-                  const eMinRaw = Math.max(createEnEstaColumna.anchorMin, createEnEstaColumna.currentMin);
-                  const eMin = Math.min(24 * 60, eMinRaw - sMin < 15 ? sMin + 30 : eMinRaw);
-                  const topPx = Math.max(0, sMin - HORA_INICIO_GRID * 60);
-                  const heightPx = Math.max(22, eMin - sMin);
+                  const rangoPreview = normalizarRangoSeleccionCalendario(
+                    createEnEstaColumna.anchorMin,
+                    createEnEstaColumna.currentMin,
+                    true,
+                    HORA_INICIO_GRID * 60,
+                    24 * 60
+                  );
+                  const topPx = Math.max(0, rangoPreview.startMin - HORA_INICIO_GRID * 60);
+                  const heightPx = Math.max(22, rangoPreview.duracionMinutos);
 
                   return (
                     <div
@@ -681,10 +690,10 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                       className="absolute inset-x-1 z-30 rounded-lg bg-sky-500/20 border border-sky-400/80 shadow-[0_0_18px_rgba(56,189,248,0.25)] px-2 py-1 pointer-events-none flex flex-col justify-start"
                     >
                       <span className="font-mono tabular-nums text-[10px] font-bold text-sky-200">
-                        {minutosAHoraStr(sMin)} – {eMin >= 24 * 60 ? '23:59' : minutosAHoraStr(eMin)}
+                        {rangoPreview.horaInicio} – {rangoPreview.horaFin}
                       </span>
                       <span className="text-[10px] text-sky-300/90">
-                        Nuevo bloque ({eMin - sMin} min)
+                        Nuevo bloque ({rangoPreview.duracionMinutos} min)
                       </span>
                     </div>
                   );

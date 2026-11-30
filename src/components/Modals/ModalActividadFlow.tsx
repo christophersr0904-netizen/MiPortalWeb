@@ -113,6 +113,7 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
     setDuracionHoras,
     duracionStr,
     setDuracionStr,
+    horaFinCalculada,
     tipoRecurrencia,
     setTipoRecurrencia,
     diasSemana,
@@ -539,7 +540,9 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() => setPrioridad(p.id as any)}
+                      onClick={() =>
+                        setPrioridad(p.id as '01_P1_Alta' | '02_P2_Media' | '03_P3_Baja')
+                      }
                       className={`py-1.5 px-2 rounded-xl text-xs font-semibold transition-[transform,colors] duration-150 cursor-pointer flex flex-col items-center justify-center gap-0.5 border active:scale-95 ${
                         isSelected
                           ? p.activeClass
@@ -774,7 +777,8 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                     className="w-20 bg-[#040711] px-2.5 py-1 rounded-lg border border-slate-800 text-xs font-mono tabular-nums text-center text-slate-200 outline-none focus:border-sky-500/50"
                   />
                   <span className="text-[11px] font-mono tabular-nums text-sky-400 font-semibold">
-                    ({formatearDuracionLegible(duracionHoras)})
+                    ({formatearDuracionLegible(duracionHoras)}
+                    {horaFinCalculada ? ` · fin ${horaFinCalculada}` : ''})
                   </span>
                 </div>
 

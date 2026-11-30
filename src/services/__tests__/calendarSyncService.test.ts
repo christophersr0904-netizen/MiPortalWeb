@@ -9,7 +9,10 @@ import {
   autorizarGoogleCalendarOAuth,
   sincronizarCreacionCalendar,
   sincronizarActualizacionCalendar,
-  sincronizarEliminacionCalendar
+  sincronizarEliminacionCalendar,
+  sincronizarGastoCalendar,
+  sincronizarIngresoCalendar,
+  obtenerIdCalendarioParaEntidad
 } from '../calendarSyncService';
 import type { ActividadPersonal } from '../../types';
 
@@ -290,6 +293,98 @@ describe('Google Calendar REST API v3 Real Sync [REQ-UI-39-GCAL-REAL-SYNC]', () 
     expect(resAuth.error).toContain('OAuth deshabilitado en widget de escritorio');
 
     vi.unstubAllGlobals();
+  });
+
+  it('8. REQ-FIX-CALENDARIO-GCAL-01: Actividad puntual vinculada a Meta (duración 0m), Gasto e Ingreso se publican en primary con bloque visible >= 30m', async () => {
+    setGoogleCalendarAccessToken('ya29.test-token-all-entities', 3600);
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 'gcal_act_meta_001' })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 'gcal_gasto_001' })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 'gcal_ingreso_001' })
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    // 8A. Enrutamiento determinista unificado hacia primary para todas las entidades
+    expect(await obtenerIdCalendarioParaEntidad({ tipo_entidad: 'ACTIVIDAD', tipo_compromiso: 'PUNTUAL' }, 'tok')).toBe('primary');
+    expect(await obtenerIdCalendarioParaEntidad({ tipo_entidad: 'HABITO', tipo_compromiso: 'HABITUAL' }, 'tok')).toBe('primary');
+    expect(await obtenerIdCalendarioParaEntidad({ tipo_entidad: 'TAREA' }, 'tok')).toBe('primary');
+    expect(await obtenerIdCalendarioParaEntidad({ tipo_entidad: 'GASTO' }, 'tok')).toBe('primary');
+    expect(await obtenerIdCalendarioParaEntidad({ tipo_entidad: 'INGRESO' }, 'tok')).toBe('primary');
+
+    // 8B. Actividad puntual vinculada a Meta con default duracion_horas: 0 y tipo_entidad: 'ACTIVIDAD'
+    const resAct = await sincronizarCreacionCalendar({
+      ...actividadPuntual,
+      id: 'act-meta-puntual-1',
+      codigo_legado: 'ACT-700',
+      nombre_actividad: 'Sesión 1 de Plan',
+      meta_macro_nombre: 'Certificación PMP',
+      tipo_compromiso: 'PUNTUAL',
+      frecuencia_ciclo: 'NINGUNA',
+      regla_repeticion: '',
+      hora_inicio: '08:00',
+      duracion_horas: 0,
+      agendado_calendar: 'Sí',
+      tipo_entidad: 'ACTIVIDAD'
+    });
+    expect(resAct.success).toBe(true);
+    expect(resAct.eventId).toBe('gcal_act_meta_001');
+
+    const [urlAct, optsAct] = fetchMock.mock.calls[0];
+    expect(urlAct).toBe(GOOGLE_CALENDAR_API_BASE);
+    const bodyAct = JSON.parse(optsAct.body);
+    expect(bodyAct.start.dateTime).toBe('2026-11-12T08:00:00-05:00');
+    expect(bodyAct.end.dateTime).toBe('2026-11-12T08:30:00-05:00');
+    expect(bodyAct.recurrence).toBeUndefined();
+    expect(bodyAct.description).toContain('Meta: Certificación PMP');
+
+    // 8C. Gasto con hora_inicio explícita -> primary + 30 min
+    const resGasto = await sincronizarGastoCalendar({
+      id: 'gas-gcal-1',
+      codigo_legado: 'GAS-101',
+      descripcion_gasto: 'Pago Internet',
+      fecha_gasto: '2026-11-15',
+      hora_inicio: '11:30',
+      agendar_calendar: true,
+      agendado_calendar: 'Sí'
+    });
+    expect(resGasto.success).toBe(true);
+    const [urlGasto, optsGasto] = fetchMock.mock.calls[1];
+    expect(urlGasto).toBe(GOOGLE_CALENDAR_API_BASE);
+    const bodyGasto = JSON.parse(optsGasto.body);
+    expect(bodyGasto.start.dateTime).toBe('2026-11-15T11:30:00-05:00');
+    expect(bodyGasto.end.dateTime).toBe('2026-11-15T12:00:00-05:00');
+    expect(bodyGasto.recurrence).toBeUndefined();
+
+    // 8D. Ingreso con hora_inicio explícita -> primary + 30 min
+    const resIngreso = await sincronizarIngresoCalendar({
+      id: 'ing-gcal-1',
+      codigo_legado: 'ING-101',
+      descripcion_ingreso: 'Factura Cliente A',
+      fecha_ingreso: '2026-11-20',
+      hora_inicio: '16:00',
+      agendar_calendar: true,
+      agendado_calendar: 'Sí'
+    });
+    expect(resIngreso.success).toBe(true);
+    const [urlIngreso, optsIngreso] = fetchMock.mock.calls[2];
+    expect(urlIngreso).toBe(GOOGLE_CALENDAR_API_BASE);
+    const bodyIngreso = JSON.parse(optsIngreso.body);
+    expect(bodyIngreso.start.dateTime).toBe('2026-11-20T16:00:00-05:00');
+    expect(bodyIngreso.end.dateTime).toBe('2026-11-20T16:30:00-05:00');
+    expect(bodyIngreso.recurrence).toBeUndefined();
   });
 });
 

@@ -15,7 +15,9 @@ import { generateSafeUUID } from '../utils/uuidGenerator';
 import { sincronizarIngresoCalendar } from './calendarSyncService';
 import { formatFechaIsoLocal } from '../utils/timeFormatters';
 
-export async function crearIngreso(datos: Partial<IngresoRecord>): Promise<IngresoRecord> {
+export async function crearIngreso(
+  datos: Partial<IngresoRecord> & { hora_inicio?: string }
+): Promise<IngresoRecord> {
   const nowIso = new Date().toISOString();
   const codigoLegado = datos.codigo_legado || (await generarCodigoCorrelativoSeguro(db.ingresos, 'ING', 3));
   const idFinal = datos.id || generateSafeUUID();
@@ -47,7 +49,14 @@ export async function crearIngreso(datos: Partial<IngresoRecord>): Promise<Ingre
   await db.ingresos.put(payload);
 
   if (datos.agendar_calendar !== false && datos.agendado_calendar !== 'No') {
-    sincronizarIngresoCalendar(payload, 'UPSERT').catch((err) => {
+    sincronizarIngresoCalendar(
+      {
+        ...payload,
+        hora_inicio: datos.hora_inicio || '09:00',
+        duracion_horas: 0.5
+      },
+      'UPSERT'
+    ).catch((err) => {
       console.warn('[ingresosService] Error al sincronizar ingreso con Google Calendar:', err);
     });
   }
@@ -59,7 +68,10 @@ export async function crearIngreso(datos: Partial<IngresoRecord>): Promise<Ingre
   return payload;
 }
 
-export async function actualizarIngreso(id: string, cambios: Partial<IngresoRecord>): Promise<IngresoRecord> {
+export async function actualizarIngreso(
+  id: string,
+  cambios: Partial<IngresoRecord> & { hora_inicio?: string }
+): Promise<IngresoRecord> {
   const actual = await db.ingresos.get(id);
   const nowIso = new Date().toISOString();
 
@@ -82,7 +94,14 @@ export async function actualizarIngreso(id: string, cambios: Partial<IngresoReco
   const actualizado = { ...(actual || {}), ...updates } as IngresoRecord;
 
   if (cambios.agendar_calendar !== false && cambios.agendado_calendar !== 'No') {
-    sincronizarIngresoCalendar(actualizado, 'UPSERT').catch((err) => {
+    sincronizarIngresoCalendar(
+      {
+        ...actualizado,
+        hora_inicio: cambios.hora_inicio || '09:00',
+        duracion_horas: 0.5
+      },
+      'UPSERT'
+    ).catch((err) => {
       console.warn('[ingresosService] Error al sincronizar actualización de ingreso con Google Calendar:', err);
     });
   }

@@ -16,7 +16,11 @@ import { useUndoDelete } from './useUndoDelete';
 import { crearGasto, actualizarGasto, eliminarGasto } from '../services/gastosService';
 import { formatFechaIsoLocal } from '../utils/timeFormatters';
 import { FolderKanban, Milestone, CheckSquare } from 'lucide-react';
-import type { GastoRecord } from '../types';
+import type { GastoRecord, HitoWbsRecord, TareaRecord } from '../types';
+import type { CalendarSlotPrefill } from './useCalendarEngine';
+
+type TareaConCamposLegadosGasto = TareaRecord & { hito_id?: string; proyecto_id?: string };
+type HitoConCamposLegadosGasto = HitoWbsRecord & { presupuesto?: number; proyecto_id?: string };
 
 export interface UseGastoFormProps {
   isOpen: boolean;
@@ -25,6 +29,7 @@ export interface UseGastoFormProps {
   onGuardadoExitoso?: (gasto: GastoRecord) => void;
   proyectoPreseleccionadoId?: string;
   tareaPreseleccionadaId?: string;
+  initialSlot?: CalendarSlotPrefill | null;
 }
 
 export function useGastoForm({
@@ -33,7 +38,8 @@ export function useGastoForm({
   gastoEditar,
   onGuardadoExitoso,
   proyectoPreseleccionadoId,
-  tareaPreseleccionadaId
+  tareaPreseleccionadaId,
+  initialSlot = null
 }: UseGastoFormProps) {
   useBodyScrollLock(isOpen);
   const { programarEliminacion } = useUndoDelete();
@@ -82,7 +88,7 @@ export function useGastoForm({
         const matchProy = t.proyecto_codigo === selectedProyecto || t.proyecto_id === selectedProyecto;
         if (!matchProy) return false;
         if (selectedHito) {
-          return t.hito_codigo === selectedHito || (t as any).hito_id === selectedHito;
+          return t.hito_codigo === selectedHito || (t as TareaConCamposLegadosGasto).hito_id === selectedHito;
         }
         return true;
       })
@@ -103,12 +109,16 @@ export function useGastoForm({
   const metricasEVMHito = useMemo(() => {
     if (!hitoSeleccionado) return null;
 
-    const presupuestoTecho = Number(hitoSeleccionado.presupuesto_asignado || (hitoSeleccionado as any).presupuesto || 0);
+    const presupuestoTecho = Number(
+      hitoSeleccionado.presupuesto_asignado ||
+        (hitoSeleccionado as HitoConCamposLegadosGasto).presupuesto ||
+        0
+    );
     const hitoKey = (hitoSeleccionado.codigo_legado || hitoSeleccionado.id).toUpperCase();
 
     const tareasDelHitoKeys = new Set(
       listaTareas
-        .filter((t) => t.hito_codigo === hitoSeleccionado.codigo_legado || (t as any).hito_id === hitoSeleccionado.id)
+        .filter((t) => t.hito_codigo === hitoSeleccionado.codigo_legado || (t as TareaConCamposLegadosGasto).hito_id === hitoSeleccionado.id)
         .map((t) => (t.codigo_legado || t.id).toUpperCase())
     );
 
@@ -204,18 +214,19 @@ export function useGastoForm({
         setTipoOrigen('Actividad Personal');
       }
     } else {
-      setDescripcion('');
-      setMontoOriginal('');
+      setDescripcion(initialSlot?.titulo?.trim() || '');
+      setMontoOriginal(initialSlot?.monto?.trim() || '');
       setMoneda('PEN');
       setTipoCambio(1.0);
       setCategoriaGasto('Materiales');
       const hoy = formatFechaIsoLocal(new Date());
-      setFecha(hoy);
-      setHora('09:00');
+      const fechaInicial = initialSlot?.fecha || hoy;
+      setFecha(fechaInicial);
+      setHora(initialSlot?.horaInicio || '09:00');
       setFrecuencia('UNICA');
       setAgendarCalendar(true);
       setMetodoPago('Transferencia Bancaria');
-      setModoDual('REAL');
+      setModoDual(fechaInicial > hoy ? 'PROGRAMADO' : 'REAL');
 
       if (proyectoPreseleccionadoId) {
         setTipoOrigen('Tarea Proyecto');
@@ -228,7 +239,7 @@ export function useGastoForm({
         setSelectedTarea('');
       }
     }
-  }, [isOpen, gastoEditar, proyectoPreseleccionadoId, tareaPreseleccionadaId]);
+  }, [isOpen, gastoEditar, proyectoPreseleccionadoId, tareaPreseleccionadaId, initialSlot]);
 
   // Conmutador automático de fecha
   const handleFechaChange = (nuevaFecha: string) => {
@@ -272,7 +283,7 @@ export function useGastoForm({
     if (tipoOrigen === 'Tarea Proyecto' && !idProyectoFinal && selectedTarea) {
       const tareaObj = listaTareas.find((t) => t.codigo_legado === selectedTarea || t.id === selectedTarea);
       if (tareaObj) {
-        idProyectoFinal = tareaObj.proyecto_codigo || (tareaObj as any).proyecto_id || undefined;
+        idProyectoFinal = tareaObj.proyecto_codigo || (tareaObj as TareaConCamposLegadosGasto).proyecto_id || undefined;
       }
     }
 
@@ -280,7 +291,7 @@ export function useGastoForm({
     if (tipoOrigen === 'Tarea Proyecto' && !idProyectoFinal && selectedHito) {
       const hitoObj = listaHitos.find((h) => h.codigo_legado === selectedHito || h.id === selectedHito);
       if (hitoObj) {
-        idProyectoFinal = hitoObj.proyecto_codigo || (hitoObj as any).proyecto_id || undefined;
+        idProyectoFinal = hitoObj.proyecto_codigo || (hitoObj as HitoConCamposLegadosGasto).proyecto_id || undefined;
       }
     }
 
@@ -289,7 +300,7 @@ export function useGastoForm({
         ? selectedTarea || undefined
         : undefined;
 
-    const payloadDatos: Partial<GastoRecord> = {
+    const payloadDatos: Partial<GastoRecord> & { hora_inicio?: string } = {
       tipo_origen: tipoOrigen === 'Tarea Proyecto' ? 'TAREA_PROYECTO' : 'ACTIVIDAD_PERSONAL',
       id_proyecto: idProyectoFinal,
       id_tarea: idTareaFinal,
@@ -299,6 +310,7 @@ export function useGastoForm({
           : undefined,
       categoria_gasto: categoriaGasto,
       fecha_gasto: fecha || formatFechaIsoLocal(new Date()),
+      hora_inicio: hora || '09:00',
       descripcion_gasto: descripcion.trim(),
       moneda_original: moneda,
       monto_original: montoNum,
@@ -328,6 +340,7 @@ export function useGastoForm({
     selectedProyecto,
     categoriaGasto,
     fecha,
+    hora,
     moneda,
     tipoCambio,
     montoPEN,

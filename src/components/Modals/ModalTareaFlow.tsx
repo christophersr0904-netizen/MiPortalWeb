@@ -96,6 +96,7 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
     setFechaProgramada,
     horaInicio,
     setHoraInicio,
+    horaFinCalculada,
     agendadoCalendar,
     setAgendadoCalendar,
     esMav,
@@ -493,7 +494,14 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="text-[10px] text-slate-400 block mb-0.5 font-medium">Horas Est. (H:MM)</label>
+                    <div className="flex items-center justify-between gap-1 mb-0.5">
+                      <label className="text-[10px] text-slate-400 font-medium">Horas Est. (H:MM)</label>
+                      {horaFinCalculada && (
+                        <span className="text-[10px] font-mono tabular-nums text-sky-400/90 font-semibold">
+                          fin {horaFinCalculada}
+                        </span>
+                      )}
+                    </div>
                     <input
                       type="text"
                       placeholder="1:30"

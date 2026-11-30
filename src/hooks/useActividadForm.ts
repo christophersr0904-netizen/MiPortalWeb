@@ -43,8 +43,14 @@ import {
 } from '../types';
 import {
   convertirHorasDecimalAString,
+  convertirStringToHorasDecimal,
   formatFechaIsoLocal
 } from '../utils/timeFormatters';
+import {
+  horaAMinutos,
+  minutosAHoraStr,
+  type CalendarSlotPrefill
+} from './useCalendarEngine';
 import {
   HeartPulse,
   BookOpen,
@@ -64,6 +70,22 @@ export type TipoRecurrenciaOpcion =
   | 'QUINCENAL'
   | 'MENSUAL'
   | 'PERSONALIZADO';
+
+export const DEFAULT_TIPO_RECURRENCIA_CREACION: TipoRecurrenciaOpcion = 'NINGUNA';
+
+type ActividadConCamposLegados = Partial<ActividadPersonal> & {
+  nombre?: string;
+  Nombre_Actividad?: string;
+  Nombre?: string;
+  titulo?: string;
+  Titulo?: string;
+  actividad?: string;
+  descripcion?: string;
+  nombre_tarea_actividad?: string;
+  prioridad?: '01_P1_Alta' | '02_P2_Media' | '03_P3_Baja' | string;
+  prioridad_eisenhower?: '01_P1_Alta' | '02_P2_Media' | '03_P3_Baja' | string;
+  tipo_entidad?: string;
+};
 
 export interface CategoriaConfigItem {
   clave: CategoriaVida;
@@ -121,16 +143,17 @@ export const CATEGORIAS_FLOW: CategoriaConfigItem[] = [
 
 export function resolverNombreActividadDefensivo(actividad?: Partial<ActividadPersonal> | null): string {
   if (!actividad) return '';
+  const ext = actividad as ActividadConCamposLegados;
   return (
-    actividad.nombre_actividad ||
-    (actividad as any).nombre ||
-    (actividad as any).Nombre_Actividad ||
-    (actividad as any).Nombre ||
-    (actividad as any).titulo ||
-    (actividad as any).Titulo ||
-    (actividad as any).actividad ||
-    (actividad as any).descripcion ||
-    (actividad as any).nombre_tarea_actividad ||
+    ext.nombre_actividad ||
+    ext.nombre ||
+    ext.Nombre_Actividad ||
+    ext.Nombre ||
+    ext.titulo ||
+    ext.Titulo ||
+    ext.actividad ||
+    ext.descripcion ||
+    ext.nombre_tarea_actividad ||
     'Actividad sin título'
   );
 }
@@ -156,6 +179,7 @@ export interface ModalActividadFlowProps {
   actividad?: ActividadPersonal | null;
   categoriaInicial?: CategoriaVida;
   alcanceEdicion?: AlcanceRecurrencia;
+  initialSlot?: CalendarSlotPrefill | null;
   onGuardadoExitoso?: (actividad: ActividadPersonal) => void;
   modo?: 'detalle' | 'edicion' | 'creacion';
   soloLectura?: boolean;
@@ -168,6 +192,7 @@ export function useActividadForm({
   actividad: actividadProp,
   categoriaInicial = 'SALUD_DEPORTE',
   alcanceEdicion,
+  initialSlot = null,
   onGuardadoExitoso,
   modo,
   soloLectura = false
@@ -195,7 +220,7 @@ export function useActividadForm({
   const [hora, setHora] = useState('08:00');
   const [duracionHoras, setDuracionHoras] = useState(0);
   const [duracionStr, setDuracionStr] = useState('0:00');
-  const [tipoRecurrencia, setTipoRecurrencia] = useState<TipoRecurrenciaOpcion>('DIARIA');
+  const [tipoRecurrencia, setTipoRecurrencia] = useState<TipoRecurrenciaOpcion>(DEFAULT_TIPO_RECURRENCIA_CREACION);
   const [diasSemana, setDiasSemana] = useState<string[]>(['LU', 'MA', 'MI', 'JU', 'VI']);
   const [intervaloRepeticion, setIntervaloRepeticion] = useState<number>(1);
   const [unidadIntervalo, setUnidadIntervalo] = useState<'dias' | 'semanas' | 'meses'>('semanas');
@@ -285,7 +310,8 @@ export function useActividadForm({
       setTitulo(nombreDisplay);
       setCategoria(actividadEditar.categoria_vida || categoriaInicial);
       setTipoCompromiso(actividadEditar.tipo_compromiso || 'HABITUAL');
-      const prioRaw = (actividadEditar as any).prioridad || (actividadEditar as any).prioridad_eisenhower || '02_P2_Media';
+      const extEditar = actividadEditar as ActividadConCamposLegados;
+      const prioRaw = extEditar.prioridad || extEditar.prioridad_eisenhower || '02_P2_Media';
       setPrioridad(prioRaw as '01_P1_Alta' | '02_P2_Media' | '03_P3_Baja');
       setCalendarSync(actividadEditar.agendado_calendar || 'Sí');
       setFecha((actividadEditar.fecha_programada || '').split(/[\sT]/)[0]);
@@ -424,19 +450,25 @@ export function useActividadForm({
           }
         });
     } else {
-      // Valores por defecto para nuevo hábito
-      setTitulo('');
+      // Valores por defecto para nueva actividad (o prefill exacto desde rango del calendario)
+      const durInicialHoras =
+        initialSlot && initialSlot.duracionHoras > 0
+          ? Number(initialSlot.duracionHoras.toFixed(2))
+          : initialSlot && initialSlot.duracionMinutos > 0
+          ? Number((initialSlot.duracionMinutos / 60).toFixed(2))
+          : 0;
+      setTitulo(initialSlot?.titulo?.trim() || '');
       setCategoria(categoriaInicial);
       setTipoCompromiso('HABITUAL');
       setPrioridad('02_P2_Media');
       setCalendarSync('Sí');
       setNotas('');
       const hoy = formatFechaIsoLocal();
-      setFecha(hoy);
-      setHora('08:00');
-      setDuracionHoras(0);
-      setDuracionStr('0:00');
-      setTipoRecurrencia('DIARIA');
+      setFecha(initialSlot?.fecha || hoy);
+      setHora(initialSlot?.horaInicio || '08:00');
+      setDuracionHoras(durInicialHoras);
+      setDuracionStr(convertirHorasDecimalAString(durInicialHoras));
+      setTipoRecurrencia(DEFAULT_TIPO_RECURRENCIA_CREACION);
       setDiasSemana(['LU', 'MA', 'MI', 'JU', 'VI']);
       setIntervaloRepeticion(1);
       setUnidadIntervalo('semanas');
@@ -462,7 +494,7 @@ export function useActividadForm({
     }
     setMostrarModalAlcance(false);
     setPayloadPendiente(null);
-  }, [isOpen, actividadEditar, categoriaInicial, nombreDisplay]);
+  }, [isOpen, actividadEditar, categoriaInicial, nombreDisplay, initialSlot]);
 
   // Listener de Escape
   useEffect(() => {
@@ -577,16 +609,17 @@ export function useActividadForm({
   const verificarSiHayCambios = (payload: ActividadPersonal): boolean => {
     if (!actividadEditar) return true;
 
+    const extEditar = actividadEditar as ActividadConCamposLegados;
     const nombreInicial = (
-      actividadEditar.nombre_actividad ||
-      (actividadEditar as any).nombre ||
-      (actividadEditar as any).Nombre_Actividad ||
-      (actividadEditar as any).Nombre ||
-      (actividadEditar as any).titulo ||
-      (actividadEditar as any).Titulo ||
-      (actividadEditar as any).actividad ||
-      (actividadEditar as any).descripcion ||
-      (actividadEditar as any).nombre_tarea_actividad ||
+      extEditar.nombre_actividad ||
+      extEditar.nombre ||
+      extEditar.Nombre_Actividad ||
+      extEditar.Nombre ||
+      extEditar.titulo ||
+      extEditar.Titulo ||
+      extEditar.actividad ||
+      extEditar.descripcion ||
+      extEditar.nombre_tarea_actividad ||
       ''
     ).trim();
     const nombreCambio = payload.nombre_actividad.trim() !== nombreInicial;
@@ -603,7 +636,7 @@ export function useActividadForm({
     const reglaCambio =
       normalizarReglaParaDirty(payload.regla_repeticion, payload.frecuencia_ciclo) !==
       normalizarReglaParaDirty(actividadEditar.regla_repeticion, freqInicial);
-    const prioInicial = (actividadEditar as any).prioridad || (actividadEditar as any).prioridad_eisenhower || '02_P2_Media';
+    const prioInicial = extEditar.prioridad || extEditar.prioridad_eisenhower || '02_P2_Media';
     const prioCambio = prioridad !== prioInicial;
     const notasCambio = (payload.notas_checklist || '').trim() !== (actividadEditar.notas_checklist || '').trim();
     const gastoCambio = (payload.monto_gasto_asociado || 0) !== (actividadEditar.monto_gasto_asociado || 0);
@@ -911,7 +944,10 @@ export function useActividadForm({
     const tipoCompromisoFinal: TipoCompromiso =
       tipoRecurrencia === 'NINGUNA' ? 'PUNTUAL' : metaTotal ? 'META' : tipoCompromiso === 'PUNTUAL' ? 'HABITUAL' : tipoCompromiso;
 
-    const payload: ActividadPersonal = {
+    const payload: ActividadPersonal & {
+      prioridad?: '01_P1_Alta' | '02_P2_Media' | '03_P3_Baja';
+      tipo_entidad?: 'ACTIVIDAD';
+    } = {
       id: idActividad!,
       user_id: '00000000-0000-0000-0000-000000000001',
       codigo_legado: codigoLegado!,
@@ -929,7 +965,7 @@ export function useActividadForm({
       fecha_programada: fecha || formatFechaIsoLocal(),
       fecha_fin: fechaFinFinal,
       hora_inicio: hora || '08:00',
-      duracion_horas: duracionHoras,
+      duracion_horas: duracionStr.trim() ? convertirStringToHorasDecimal(duracionStr) : duracionHoras,
       agendado_calendar: calendarSync,
       id_evento_calendar: actividadEditar?.id_evento_calendar,
       monto_gasto_asociado: montoGastoFinal,
@@ -939,10 +975,10 @@ export function useActividadForm({
       created_at: actividadEditar?.created_at || nowIso,
       updated_at: nowIso,
       version: (actividadEditar?.version || 0) + 1,
-      sync_status: 'pending'
+      sync_status: 'pending',
+      prioridad,
+      tipo_entidad: 'ACTIVIDAD'
     };
-    (payload as any).prioridad = prioridad;
-    (payload as any).tipo_entidad = 'ACTIVIDAD';
 
     if (actividadEditar) {
       // 1. Detección de cambios reales (Dirty Checking)
@@ -1005,6 +1041,13 @@ export function useActividadForm({
     onClose();
   };
 
+  const horaFinCalculada = useMemo(() => {
+    const dur = duracionStr.trim() ? convertirStringToHorasDecimal(duracionStr) : duracionHoras;
+    if (!hora || !hora.includes(':') || dur <= 0) return '';
+    const finMin = Math.min(23 * 60 + 59, horaAMinutos(hora) + Math.round(dur * 60));
+    return minutosAHoraStr(finMin);
+  }, [hora, duracionHoras, duracionStr]);
+
   return {
     actividadEditar,
     esModoDetalle,
@@ -1032,6 +1075,7 @@ export function useActividadForm({
     setDuracionHoras,
     duracionStr,
     setDuracionStr,
+    horaFinCalculada,
     tipoRecurrencia,
     setTipoRecurrencia,
     diasSemana,

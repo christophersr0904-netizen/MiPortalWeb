@@ -746,34 +746,62 @@ async function persistirEventIdEnDexie(actividad: AgendableCalendarInput, eventI
   try {
     const eid = eventId ?? undefined;
     const now = new Date().toISOString();
-    const isTarea = Boolean(
-      act.nombre_tarea_actividad ||
-      act.proyecto_codigo ||
-      act.hito_codigo ||
-      String(act.codigo_legado || '').startsWith('TAR')
-    );
+    const tipoEntidad = String(act.tipo_entidad || '').toUpperCase();
+    const cod = String(act.codigo_legado || '').toUpperCase();
 
-    if (isTarea && db.tareas && typeof db.tareas.update === 'function') {
+    const isGasto =
+      tipoEntidad === 'GASTO' ||
+      Boolean(act.descripcion_gasto) ||
+      cod.startsWith('GAS');
+    const isIngreso =
+      tipoEntidad === 'INGRESO' ||
+      Boolean(act.descripcion_ingreso) ||
+      cod.startsWith('ING');
+    const isCuota =
+      tipoEntidad === 'CUOTA' ||
+      Boolean(act.entidad_financiera) ||
+      cod.startsWith('CUO');
+    const isTarea =
+      tipoEntidad === 'TAREA' ||
+      Boolean(
+        act.nombre_tarea_actividad ||
+          act.proyecto_codigo ||
+          act.hito_codigo ||
+          cod.startsWith('TAR')
+      );
+
+    if (isGasto && db.gastos && typeof db.gastos.update === 'function') {
+      await db.gastos.update(actividadId, {
+        id_evento_calendar: eid,
+        agendado_calendar: eventId ? 'Sí' : 'No',
+        updated_at: now,
+        sync_status: 'pending'
+      } as unknown as Partial<GastoRecord>);
+    } else if (isIngreso && db.ingresos && typeof db.ingresos.update === 'function') {
+      await db.ingresos.update(actividadId, {
+        id_evento_calendar: eid,
+        agendado_calendar: eventId ? 'Sí' : 'No',
+        updated_at: now,
+        sync_status: 'pending'
+      } as unknown as Partial<IngresoRecord>);
+    } else if (isCuota && db.cuotas && typeof db.cuotas.update === 'function') {
+      await db.cuotas.update(actividadId, {
+        updated_at: now,
+        sync_status: 'pending'
+      });
+    } else if (isTarea && db.tareas && typeof db.tareas.update === 'function') {
       await db.tareas.update(actividadId, {
         id_evento_calendar: eid,
         agendado_calendar: eventId ? 'Sí' : 'No',
-        updated_at: now
+        updated_at: now,
+        sync_status: 'pending'
       });
     } else if (db.actividades_personales && typeof db.actividades_personales.update === 'function') {
       await db.actividades_personales.update(actividadId, {
         id_evento_calendar: eid,
-        updated_at: now
+        updated_at: now,
+        sync_status: 'pending'
       });
-    } else if (act.tipo_entidad === 'GASTO' && db.gastos && typeof db.gastos.update === 'function') {
-      await db.gastos.update(actividadId, {
-        id_evento_calendar: eid,
-        updated_at: now
-      } as unknown as Partial<GastoRecord>);
-    } else if (act.tipo_entidad === 'INGRESO' && db.ingresos && typeof db.ingresos.update === 'function') {
-      await db.ingresos.update(actividadId, {
-        id_evento_calendar: eid,
-        updated_at: now
-      } as unknown as Partial<IngresoRecord>);
     }
   } catch {
     // Tolerar entorno de test donde IndexedDB no está disponible
@@ -807,59 +835,16 @@ function construirResultadoAuthRequerida(
 // OPERACIONES REALES CONTRA GOOGLE CALENDAR REST API V3 (ROUTER DINÁMICO)
 // ============================================================================
 
-export async function obtenerIdCalendarioParaEntidad(entidad: AgendableCalendarInput, token: string): Promise<string> {
-  let nombreEsperado = 'primary';
-  const entRec = entidad as unknown as Record<string, unknown>;
-  const tipoEntidad = (String(entRec?.tipo_entidad || '')).toUpperCase();
-  const tipoCompromiso = (String(entRec?.tipo_compromiso || '')).toUpperCase();
-
-  if (
-    tipoEntidad === 'HABITO' ||
-    tipoEntidad === 'ACTIVIDAD' ||
-    tipoCompromiso === 'HÁBITO' ||
-    tipoCompromiso === 'ACTIVIDAD PUNTUAL'
-  ) {
-    nombreEsperado = 'MiPortalWeb - Hábitos';
-  } else if (tipoEntidad === 'GASTO' || tipoEntidad === 'INGRESO') {
-    nombreEsperado = 'MiPortalWeb - Finanzas';
-  } else if (tipoEntidad === 'TAREA' || tipoEntidad === 'HITO') {
-    nombreEsperado = 'MiPortalWeb - Proyectos';
-  }
-
-  if (nombreEsperado === 'primary') return 'primary';
-
-  const cacheKey = `pmo_cal_id_${nombreEsperado}`;
-  const cachedId = typeof localStorage !== 'undefined' ? localStorage.getItem(cacheKey) : null;
-  if (cachedId) return cachedId;
-
-  try {
-    const listRes = await fetch('https://www.googleapis.com/calendar/v3/users/me/calendarList', {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    if (listRes.ok) {
-      const listData = (await listRes.json()) as { items?: Array<{ id?: string; summary?: string }> };
-      const calEncontrado = listData.items?.find((c) => c.summary === nombreEsperado);
-      if (calEncontrado?.id) {
-        if (typeof localStorage !== 'undefined') localStorage.setItem(cacheKey, calEncontrado.id);
-        return calEncontrado.id;
-      }
-    }
-
-    const createRes = await fetch('https://www.googleapis.com/calendar/v3/calendars', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ summary: nombreEsperado, timeZone: 'America/Lima' })
-    });
-    if (createRes.ok) {
-      const createData = await createRes.json();
-      if (createData?.id) {
-        if (typeof localStorage !== 'undefined') localStorage.setItem(cacheKey, createData.id);
-        return createData.id;
-      }
-    }
-  } catch (e) {
-    console.warn('[CalendarRouter] Error al enrutar calendario, fallback a primary', e);
-  }
+/**
+ * REQ-FIX-CALENDARIO-GCAL-01: Enrutamiento determinista unificado hacia `'primary'`.
+ * Garantiza visibilidad inmediata de todas las entidades (Actividades puntuales/vinculadas a metas,
+ * Hábitos, Tareas, Gastos, Ingresos y Cuotas) en el calendario principal de Google Calendar,
+ * paridad exacta entre CREATE/UPDATE/DELETE y deduplicación consistente vía `pmoId`.
+ */
+export async function obtenerIdCalendarioParaEntidad(
+  _entidad: AgendableCalendarInput,
+  _token: string
+): Promise<string> {
   return 'primary';
 }
 
@@ -1330,17 +1315,23 @@ export async function sincronizarTareaCalendar(
  * Facade polimórfico universal para despachar Gastos hacia Google Calendar API v3.
  */
 export async function sincronizarGastoCalendar(
-  gasto: (Record<string, unknown> & { id?: string; agendar_calendar?: boolean; agendado_calendar?: string; nombre?: string; descripcion_gasto?: string; fecha_programada?: string; fecha_gasto?: string }) | GastoRecord,
+  gasto: (Record<string, unknown> & { id?: string; agendar_calendar?: boolean; agendado_calendar?: string; nombre?: string; descripcion_gasto?: string; fecha_programada?: string; fecha_gasto?: string; hora_inicio?: string; duracion_horas?: number }) | GastoRecord,
   accion: 'UPSERT' | 'DELETE' = 'UPSERT'
 ): Promise<ResultadoCalendarSync> {
   const gRec = gasto as Record<string, unknown>;
   const agendado = gRec.agendar_calendar !== false && gRec.agendado_calendar !== 'No' ? 'Sí' : 'No';
+  const horaGasto = String(gRec.hora_inicio || gRec.hora || '09:00');
+  const durGasto = Number(gRec.duracion_horas) > 0 ? Number(gRec.duracion_horas) : 0.5;
   return sincronizarActividadCalendar(
     {
       ...gRec,
       tipo_entidad: 'GASTO',
+      tipo_compromiso: 'PUNTUAL',
+      frecuencia_ciclo: 'NINGUNA',
       nombre: String(gRec.nombre || gRec.descripcion_gasto || ''),
       fecha_programada: String(gRec.fecha_programada || gRec.fecha_gasto || ''),
+      hora_inicio: horaGasto,
+      duracion_horas: durGasto,
       agendado_calendar: agendado
     },
     accion
@@ -1351,17 +1342,23 @@ export async function sincronizarGastoCalendar(
  * Facade polimórfico universal para despachar Ingresos hacia Google Calendar API v3.
  */
 export async function sincronizarIngresoCalendar(
-  ingreso: (Record<string, unknown> & { id?: string; agendar_calendar?: boolean; agendado_calendar?: string; nombre?: string; descripcion_ingreso?: string; fecha_programada?: string; fecha_ingreso?: string }) | IngresoRecord,
+  ingreso: (Record<string, unknown> & { id?: string; agendar_calendar?: boolean; agendado_calendar?: string; nombre?: string; descripcion_ingreso?: string; fecha_programada?: string; fecha_ingreso?: string; hora_inicio?: string; duracion_horas?: number }) | IngresoRecord,
   accion: 'UPSERT' | 'DELETE' = 'UPSERT'
 ): Promise<ResultadoCalendarSync> {
   const iRec = ingreso as Record<string, unknown>;
   const agendado = iRec.agendar_calendar !== false && iRec.agendado_calendar !== 'No' ? 'Sí' : 'No';
+  const horaIngreso = String(iRec.hora_inicio || iRec.hora || '09:00');
+  const durIngreso = Number(iRec.duracion_horas) > 0 ? Number(iRec.duracion_horas) : 0.5;
   return sincronizarActividadCalendar(
     {
       ...iRec,
       tipo_entidad: 'INGRESO',
+      tipo_compromiso: 'PUNTUAL',
+      frecuencia_ciclo: 'NINGUNA',
       nombre: String(iRec.nombre || iRec.descripcion_ingreso || ''),
       fecha_programada: String(iRec.fecha_programada || iRec.fecha_ingreso || ''),
+      hora_inicio: horaIngreso,
+      duracion_horas: durIngreso,
       agendado_calendar: agendado
     },
     accion

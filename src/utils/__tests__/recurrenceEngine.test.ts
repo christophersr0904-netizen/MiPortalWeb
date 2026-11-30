@@ -176,6 +176,9 @@ describe('Motor Unificado de Recurrencias y Estándar RFC-5545 [REQ-UI-38-EXEC]'
         useDefault: false,
         overrides: [{ method: 'popup', minutes: 15 }]
       });
+      // Duración 0 / omitida usa bloque visible estándar de 30 min (REQ-FIX-CALENDARIO-GCAL-01)
+      expect(evCustom.start.dateTime).toBe('2026-11-12T08:00:00-05:00');
+      expect(evCustom.end.dateTime).toBe('2026-11-12T08:30:00-05:00');
     });
 
     it('construye URL estándar Google Calendar TEMPLATE y archivo .ics válidos', () => {

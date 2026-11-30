@@ -12180,3 +12180,64 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewNotas-*.js` en **93.30 kB** gzip 23.01 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-HABITOS-05: Cambiar Valor por Defecto de Repetición a "Único / No se repite" al Crear una Nueva Actividad] (Fase 8.68)
+
+#### 1. Cambio Quirúrgico de Estado Inicial (`src/hooks/useActividadForm.ts`)
+- **Constante Canónica de Creación:** Se definió y exportó `DEFAULT_TIPO_RECURRENCIA_CREACION: TipoRecurrenciaOpcion = 'NINGUNA'` (correspondiente a la opción canónica `"No se repite" · "Actividad puntual"` en `OPCIONES_RECURRENCIA_ACTIVIDAD_COBALT` de `src/constants/uiMappers.ts`).
+- **Inicialización y Reseteo Limpio en Modo Creación:** Se actualizó tanto el `useState<TipoRecurrenciaOpcion>(DEFAULT_TIPO_RECURRENCIA_CREACION)` inicial como la rama `else` de reseteo en `useEffect([isOpen, actividadEditar, categoriaInicial, nombreDisplay])`, garantizando que abrir, cerrar y reabrir `ModalActividadFlow` en modo creación inicie siempre en `'NINGUNA'` (ocultando controles dependientes de repetición y fecha de finalización hasta que el usuario seleccione otra frecuencia).
+- **Preservación de Modo Edición y Coherencia al Guardar:**
+  - La hidratación en modo edición (`actividadEditar`) permanece 100% intacta, respetando la frecuencia guardada (`DIARIA`, `DIARIA_LABORAL`, `FIN_SEMANA`, `QUINCENAL`, `SEMANAL`, `MENSUAL`, `PERSONALIZADO`, `NINGUNA`).
+  - Tanto `handleGuardar` (`tipoCompromisoFinal`) como la exportación a Google Calendar (`ModalActividadFlow.tsx`) resuelven automáticamente `tipo_compromiso: 'PUNTUAL'`, `frecuencia_ciclo: 'NINGUNA'`, `regla_repeticion: ''` y `fecha_fin: undefined` cuando `tipoRecurrencia === 'NINGUNA'`, y transicionan coherentemente a `'HABITUAL'` / `'META'` con sus reglas y días activos si el usuario selecciona otra frecuencia.
+- **Saneamiento Estricto de Tipado (`0` coerciones `any`):** Se introdujo el tipo local `ActividadConCamposLegados` y tipado explícito del payload en `useActividadForm.ts`, eliminando las 19 coerciones `as any` preexistentes en el archivo sin alterar el comportamiento en tiempo de ejecución.
+
+#### 2. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en `src/hooks/useActividadForm.ts` (`ZERO_ANY_OK`, 0 coincidencias).
+- **Límite de Alcance:** Intactos el layout visual de `ModalActividadFlow.tsx`, los servicios de persistencia Dexie/Supabase y la suite de tests.
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ModalActividadFlow-*.js` en **59.59 kB** gzip 15.80 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-CALENDARIO-06: Prellenado Exacto de Fecha, Hora de Inicio, Hora de Fin y Duración desde Selección de Rango en la Grilla del Calendario Interno] (Fase 8.69)
+
+#### 1. Normalización y Captura de Rango Horario (`src/hooks/useCalendarEngine.ts`, `src/components/Calendario/CalendarTimeGrid.tsx`)
+- **Contratos Tipados y Helper Puro:** Se definieron `CalendarSlotPrefill`, `NormalizedSlotRange` y la función pura `normalizarRangoSeleccionCalendario(anchorMin, currentMin, hasDragged, minGridMin, maxGridMin)` en `src/hooks/useCalendarEngine.ts`, aplicando snap de 15 min, ordenamiento `min/max` para arrastre ascendente o descendente, tope `05:00–24:00`, mínimo válido de 30 min en clic simple / arrastre nulo y mínimo 15 min en arrastre corto o cercano a medianoche, con `duracionHoras` decimal limpio (`Number((duracionMinutos / 60).toFixed(2))`).
+- **Paridad de Renderizado en Bloques Cortos (15 min):** Se actualizó el piso visual de `durMin` en `useCalendarEngine.ts` (de `30` a `15` min cuando la entidad tiene duración explícita, preservando los fallbacks de `1h` en tareas y `0.5h` en actividades sin duración) para que un bloque creado de 15 min (`0.25h`) se renderice exactamente en ese rango.
+- **Unificación Preview + Emisión en `CalendarTimeGrid.tsx`:** Tanto la vista previa visual del arrastre como `handlePointerUp` consumen `normalizarRangoSeleccionCalendario`, habilitando además selección por clic simple (30 min) blindada con `bloqueadoPorPopover` para no interferir con el cierre de popovers abiertos.
+
+#### 2. Propagación e Hidratación de Modales (`src/components/Views/ViewCalendario.tsx`, `src/App.tsx`, `src/hooks/useActividadForm.ts`, `src/hooks/useTareaForm.ts`, `src/hooks/useGastoForm.ts`, `src/components/Modals/ModalIngreso.tsx`, `src/components/Modals/ModalActividadFlow.tsx`, `src/components/Modals/ModalTareaFlow.tsx`)
+- **Propagación Completa desde `ViewCalendario` y `App.tsx`:** `handleAbrirMasDetalles` emite `CalendarSlotPrefill` íntegro (`titulo`, `fecha`, `horaInicio`, `horaFin`, `duracionMinutos`, `duracionHoras`, `monto`) hacia `onCrearTareaConDetalles`, `onCrearActividadConDetalles`, `onAbrirGasto` y `onAbrirIngreso`. `App.tsx` gestiona y limpia los prefills globales al cerrar cada modal o al abrir desde accesos rápidos/edición.
+- **Actividad / Hábito (`useActividadForm.ts` + `ModalActividadFlow.tsx`):** Hidrata `titulo`, `fecha`, `hora`, `duracionHoras` y `duracionStr` desde `initialSlot` en modo creación manteniendo `tipoRecurrencia` en `'NINGUNA'` (`No se repite` de `[REQ-UX-HABITOS-05]`), expone `horaFinCalculada` reactiva en el modal y parsea `duracionStr` al guardar para evitar pérdidas antes de `onBlur`.
+- **Tarea (`useTareaForm.ts` + `ModalTareaFlow.tsx`):** Hidrata `horasEstimadas` y `horasEstimadasStr` desde `initialDuracionHoras` / `initialDuracionMinutos` en modo creación (con fallback `1:00` en creación normal), expone `horaFinCalculada` reactiva junto a `Horas Est. (H:MM)` y prioriza el valor vigente de `horasEstimadasStr` al guardar.
+- **Gasto e Ingreso (`useGastoForm.ts`, `ModalIngreso.tsx`):** Hidratan `descripcion`, `montoOriginal`, `fecha`, `hora` y `modoDual` (`PROGRAMADO` si la fecha seleccionada es futura) desde `initialSlot` en modo creación sin afectar edición ni creación normal.
+
+#### 3. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en los 10 archivos intervenidos (`ZERO_ANY_OK (10 files)`, 0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (389/389 tests al 100% verde)**, incluyendo el nuevo test unitario de `normalizarRangoSeleccionCalendario` en `src/hooks/__tests__/useCalendarEngine.test.ts`.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewCalendario-*.js` en **82.43 kB**, `useCalendarEngine-*.js` en **60.42 kB**, `ModalActividadFlow-*.js` en **60.13 kB**, `ModalTareaFlow-*.js` en **39.94 kB**; `main-*.js` en **448.13 kB** < 500 kB).
+
+---
+
+### [REQ-FIX-CALENDARIO-GCAL-01: Diagnóstico y Corrección de Actividades Puntuales/Vinculadas a Metas en Google Calendar + Auditoría Integral de Visibilidad de Todas las Entidades en Google Calendar y Calendario Interno] (Fase 8.70)
+
+#### 1. Causas Raíz Corregidas en Google Calendar (`src/services/calendarSyncService.ts`, `src/utils/recurrenceEngine.ts`)
+- **Enrutamiento Determinista hacia `'primary'` (`obtenerIdCalendarioParaEntidad`):** Se erradicó la asimetría donde las Actividades creadas desde `ModalActividadFlow` (`tipo_entidad: 'ACTIVIDAD'`) y Gastos/Ingresos se enviaban a subcalendarios secundarios ocultos o cacheados (`MiPortalWeb - Hábitos`, `MiPortalWeb - Finanzas`), mientras Tareas y las ediciones/reprogramaciones desde Dexie iban a `'primary'`. Ahora todas las entidades (Actividades puntuales/vinculadas a metas, Hábitos, Tareas, Gastos, Ingresos y Cuotas) se sincronizan consistentemente en `'primary'`, garantizando visibilidad inmediata y deduplicación exacta vía `pmoId`.
+- **Bloque Visible de 30 min para Eventos sin Duración (`calcularFinLocalLima` en `recurrenceEngine.ts`):** Se corrigió la duración de eventos creados con `duracion_horas === 0` o sin duración explícita (default Micro de `ModalActividadFlow`) de `1 min` (`08:00–08:01`, prácticamente invisible) a un bloque estándar visible de **30 min** (`08:00–08:30`, en paridad con el Calendario Interno), preservando la duración exacta cuando `duracion_horas > 0`.
+- **Reparación de Código Muerto en `persistirEventIdEnDexie`:** Se corrigió el orden de discriminación de tablas (`GASTO` -> `INGRESO` -> `CUOTA` -> `TAREA` -> `ACTIVIDAD`), eliminando la rama que capturaba gastos/ingresos bajo `db.actividades_personales`, y se añadió `sync_status: 'pending'` para propagar `id_evento_calendar` a Supabase.
+- **Propagación de Hora en Gastos e Ingresos (`gastosService.ts`, `ingresosService.ts`, `useGastoForm.ts`, `ModalIngreso.tsx`):** `sincronizarGastoCalendar` y `sincronizarIngresoCalendar` ahora respetan `hora_inicio` elegida por el usuario (fallback `'09:00'`) y bloque de 30 min como eventos puntuales (`tipo_compromiso: 'PUNTUAL'`, `frecuencia_ciclo: 'NINGUNA'`).
+
+#### 2. Visibilidad Integral en Calendario Interno y Creación Rápida (`src/hooks/useCalendarEngine.ts`, `src/components/Views/ViewCalendario.tsx`)
+- **Sincronización Google Calendar desde Creación Rápida (`crearEventoRapido`):** Se corrigieron los valores hardcodeados `agendado_calendar: 'No'` / `agendar_calendar: false` en el mini-popover rápido del calendario; ahora `tarea`, `actividad` (despachando `sincronizarCreacionCalendar`), `gasto` e `ingreso` se crean con `agendado_calendar: 'Sí'` en paridad con los modales completos (degradando silenciosamente si GCal no está conectado).
+- **Consulta Resiliente de Actividades:** Se reemplazó `db.actividades_personales.where('estado').notEqual('05_Archivado')` por `.filter((a) => a.estado !== '05_Archivado' && !esElementoArchivado(a, 'actividades'))` para evitar que IndexedDB omita actividades con `estado` indefinido.
+- **Proyección Completa de Entidades del Life OS:** Se incorporaron al motor del Calendario Interno los **Hitos de Planes/Metas** (`db.planes_accion_hitos` por `fecha_objetivo`), las **Metas & Planes con fecha objetivo** (`db.metas_planes` por `fecha_fin`) y las **Cuotas Financieras** (`db.cuotas` por `fecha_vencimiento`), con soporte completo en `toggleCompletarEvento` y navegación contextual en `handleVerEditar`.
+
+#### 3. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en los 8 archivos intervenidos (`ZERO_ANY_OK (8 files)`, 0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (390/390 tests al 100% verde)**, incluyendo nuevos tests de Actividad puntual vinculada a Meta, Gasto, Ingreso y duración visible de 30 min en `calendarSyncService.test.ts` y `recurrenceEngine.test.ts`.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewCalendario-*.js` en **82.59 kB**, `useCalendarEngine-*.js` en **62.54 kB**, `main-*.js` en **447.74 kB** < 500 kB).

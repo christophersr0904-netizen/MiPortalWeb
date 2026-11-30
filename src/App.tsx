@@ -10,9 +10,15 @@ import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { useUndoDelete } from './hooks/useUndoDelete';
 import { db, inicializarDatosSemillaSiVacio } from './db/db';
 import { syncManager } from './services/syncManager';
-import type { ActividadPersonal, GastoRecord, IngresoRecord, VinculoEntidad } from './types';
+import type { ActividadPersonal, GastoRecord, IngresoRecord, TareaRecord, VinculoEntidad } from './types';
+import type { CalendarSlotPrefill } from './hooks/useCalendarEngine';
 import { UndoDeleteProvider } from './context/UndoDeleteContext';
 import { UndoToastContainer } from './components/UI/UndoToastContainer';
+
+function esDesktopWidgetWindow(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (window as Window & { IS_DESKTOP_WIDGET?: boolean }).IS_DESKTOP_WIDGET === true;
+}
 
 // ErrorBoundary global para blindar tanto el Cockpit como el Portal contra pantallas azules vacías
 interface ErrorBoundaryState {
@@ -248,7 +254,7 @@ const BarraFocoTareasEnProgreso: React.FC<{
   const tareaActual = tareasActivas[indice % tareasActivas.length];
   const titulo =
     tareaActual.nombre_tarea_actividad ||
-    (tareaActual as any).titulo ||
+    (tareaActual as TareaRecord & { titulo?: string }).titulo ||
     tareaActual.codigo_legado ||
     'Tarea en curso';
 
@@ -312,7 +318,7 @@ export const App: React.FC = () => {
       const searchParams = new URLSearchParams(window.location.search);
       const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
       return (
-        (window as any).IS_DESKTOP_WIDGET === true ||
+        esDesktopWidgetWindow() ||
         searchParams.get('widget') === 'desktop' ||
         hashParams.get('widget') === 'desktop' ||
         searchParams.get('mode') === 'hud' ||
@@ -323,7 +329,7 @@ export const App: React.FC = () => {
   });
 
   const esWidgetNativo = typeof window !== 'undefined' && (
-    (window as any).IS_DESKTOP_WIDGET === true ||
+    esDesktopWidgetWindow() ||
     new URLSearchParams(window.location.search).get('widget') === 'desktop' ||
     new URLSearchParams(window.location.hash.replace(/^#/, '')).get('widget') === 'desktop' ||
     new URLSearchParams(window.location.search).get('mode') === 'hud' ||
@@ -363,10 +369,13 @@ export const App: React.FC = () => {
   const [drawerArchivadosAbierto, setDrawerArchivadosAbierto] = useState(false);
   const [modalHabitoGlobalAbierto, setModalHabitoGlobalAbierto] = useState(false);
   const [actividadEditarGlobal, setActividadEditarGlobal] = useState<ActividadPersonal | null>(null);
+  const [actividadPrefillGlobal, setActividadPrefillGlobal] = useState<CalendarSlotPrefill | null>(null);
   const [modalGastoGlobalAbierto, setModalGastoGlobalAbierto] = useState(false);
   const [gastoEditarGlobal, setGastoEditarGlobal] = useState<GastoRecord | null>(null);
+  const [gastoPrefillGlobal, setGastoPrefillGlobal] = useState<CalendarSlotPrefill | null>(null);
   const [modalIngresoGlobalAbierto, setModalIngresoGlobalAbierto] = useState(false);
   const [ingresoEditarGlobal, setIngresoEditarGlobal] = useState<IngresoRecord | null>(null);
+  const [ingresoPrefillGlobal, setIngresoPrefillGlobal] = useState<CalendarSlotPrefill | null>(null);
   const [modalNotaGlobalAbierto, setModalNotaGlobalAbierto] = useState(false);
   const [modalTareaProps, setModalTareaProps] = useState<{
     isOpen: boolean;
@@ -376,6 +385,9 @@ export const App: React.FC = () => {
     initialNotas?: string;
     initialFechaProgramada?: string;
     initialHoraInicio?: string;
+    initialHoraFin?: string;
+    initialDuracionMinutos?: number;
+    initialDuracionHoras?: number;
   } | null>(null);
 
   // Integración centralizada de atajos de teclado y pila LIFO
@@ -398,7 +410,7 @@ export const App: React.FC = () => {
       const searchParams = new URLSearchParams(window.location.search);
       const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
       if (
-        (window as any).IS_DESKTOP_WIDGET === true ||
+        esDesktopWidgetWindow() ||
         searchParams.get('widget') === 'desktop' ||
         hashParams.get('widget') === 'desktop' ||
         searchParams.get('mode') === 'hud' ||
@@ -413,7 +425,7 @@ export const App: React.FC = () => {
 
       // Enrutador Deep-Link para App Shortcuts PWA (?action=...) (REQ-OPS-28)
       const isHudInit =
-        (window as any).IS_DESKTOP_WIDGET === true ||
+        esDesktopWidgetWindow() ||
         searchParams.get('widget') === 'desktop' ||
         hashParams.get('widget') === 'desktop' ||
         searchParams.get('mode') === 'hud' ||
@@ -487,7 +499,7 @@ export const App: React.FC = () => {
     const searchParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
     const hashParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.hash.replace(/^#/, '')) : null;
     const isHud =
-      (window as any).IS_DESKTOP_WIDGET === true ||
+      esDesktopWidgetWindow() ||
       searchParams?.get('widget') === 'desktop' ||
       hashParams?.get('widget') === 'desktop' ||
       searchParams?.get('mode') === 'hud' ||
@@ -693,23 +705,30 @@ export const App: React.FC = () => {
                               initialColumna: '02_Por_Hacer',
                               initialTitulo: prefill.titulo,
                               initialFechaProgramada: prefill.fecha,
-                              initialHoraInicio: prefill.horaInicio
+                              initialHoraInicio: prefill.horaInicio,
+                              initialHoraFin: prefill.horaFin,
+                              initialDuracionMinutos: prefill.duracionMinutos,
+                              initialDuracionHoras: prefill.duracionHoras
                             });
                           }}
                           onAbrirActividad={(actividad) => {
+                            setActividadPrefillGlobal(null);
                             setActividadEditarGlobal(actividad);
                             setModalHabitoGlobalAbierto(true);
                           }}
-                          onCrearActividadConDetalles={() => {
+                          onCrearActividadConDetalles={(prefill) => {
                             setActividadEditarGlobal(null);
+                            setActividadPrefillGlobal(prefill);
                             setModalHabitoGlobalAbierto(true);
                           }}
-                          onAbrirGasto={(gasto) => {
+                          onAbrirGasto={(gasto, prefill) => {
                             setGastoEditarGlobal(gasto || null);
+                            setGastoPrefillGlobal(gasto ? null : (prefill || null));
                             setModalGastoGlobalAbierto(true);
                           }}
-                          onAbrirIngreso={(ingreso) => {
+                          onAbrirIngreso={(ingreso, prefill) => {
                             setIngresoEditarGlobal(ingreso || null);
+                            setIngresoPrefillGlobal(ingreso ? null : (prefill || null));
                             setModalIngresoGlobalAbierto(true);
                           }}
                           onNavegarVista={handleCambiarVista}
@@ -804,6 +823,9 @@ export const App: React.FC = () => {
               initialNotas={modalTareaProps.initialNotas}
               initialFechaProgramada={modalTareaProps.initialFechaProgramada}
               initialHoraInicio={modalTareaProps.initialHoraInicio}
+              initialHoraFin={modalTareaProps.initialHoraFin}
+              initialDuracionMinutos={modalTareaProps.initialDuracionMinutos}
+              initialDuracionHoras={modalTareaProps.initialDuracionHoras}
             />
           </Suspense>
         )}
@@ -819,9 +841,17 @@ export const App: React.FC = () => {
               initialColumna: '01_Backlog'
             });
           }}
-          onCrearHabitoRapido={() => setModalHabitoGlobalAbierto(true)}
+          onCrearHabitoRapido={() => {
+            setActividadEditarGlobal(null);
+            setActividadPrefillGlobal(null);
+            setModalHabitoGlobalAbierto(true);
+          }}
           onCrearNotaRapida={() => handleCambiarVista('notas')}
-          onCrearGastoRapido={() => setModalGastoGlobalAbierto(true)}
+          onCrearGastoRapido={() => {
+            setGastoEditarGlobal(null);
+            setGastoPrefillGlobal(null);
+            setModalGastoGlobalAbierto(true);
+          }}
           onAbrirDrawerArchivados={() => setDrawerArchivadosAbierto(true)}
         />
 
@@ -831,9 +861,11 @@ export const App: React.FC = () => {
           <ModalActividadFlow
             isOpen={modalHabitoGlobalAbierto}
             actividadEditar={actividadEditarGlobal}
+            initialSlot={actividadPrefillGlobal}
             onClose={() => {
               setModalHabitoGlobalAbierto(false);
               setActividadEditarGlobal(null);
+              setActividadPrefillGlobal(null);
             }}
           />
         </Suspense>
@@ -845,9 +877,11 @@ export const App: React.FC = () => {
           <ModalGasto
             isOpen={modalGastoGlobalAbierto}
             gastoEditar={gastoEditarGlobal}
+            initialSlot={gastoPrefillGlobal}
             onClose={() => {
               setModalGastoGlobalAbierto(false);
               setGastoEditarGlobal(null);
+              setGastoPrefillGlobal(null);
             }}
           />
         </Suspense>
@@ -859,9 +893,11 @@ export const App: React.FC = () => {
           <ModalIngreso
             isOpen={modalIngresoGlobalAbierto}
             ingresoEditar={ingresoEditarGlobal}
+            initialSlot={ingresoPrefillGlobal}
             onClose={() => {
               setModalIngresoGlobalAbierto(false);
               setIngresoEditarGlobal(null);
+              setIngresoPrefillGlobal(null);
             }}
           />
         </Suspense>

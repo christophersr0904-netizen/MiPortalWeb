@@ -41,6 +41,7 @@ import {
   obtenerRangoVisible,
   type CalendarEntityType,
   type CalendarEventItem,
+  type CalendarSlotPrefill,
   type CalendarViewMode
 } from '../../hooks/useCalendarEngine';
 import { useCockpitPomodoro } from '../../hooks/useCockpitPomodoro';
@@ -71,15 +72,11 @@ import { CalendarDatePickerPopover } from '../Calendario/CalendarDatePickerPopov
 
 export interface ViewCalendarioProps {
   onAbrirTarea?: (tareaId: string) => void;
-  onCrearTareaConDetalles?: (prefill: {
-    titulo?: string;
-    fecha: string;
-    horaInicio?: string;
-  }) => void;
+  onCrearTareaConDetalles?: (prefill: CalendarSlotPrefill) => void;
   onAbrirActividad?: (actividad: ActividadPersonal) => void;
-  onCrearActividadConDetalles?: () => void;
-  onAbrirGasto?: (gasto?: GastoRecord | null) => void;
-  onAbrirIngreso?: (ingreso?: IngresoRecord | null) => void;
+  onCrearActividadConDetalles?: (prefill: CalendarSlotPrefill) => void;
+  onAbrirGasto?: (gasto?: GastoRecord | null, prefill?: CalendarSlotPrefill) => void;
+  onAbrirIngreso?: (ingreso?: IngresoRecord | null, prefill?: CalendarSlotPrefill) => void;
   onNavegarVista?: (vista: VistaGlobal) => void;
 }
 
@@ -550,6 +547,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
         horaInicio,
         horaFin,
         duracionMinutos: 60,
+        duracionHoras: 1,
         anchor
       });
     },
@@ -588,6 +586,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
           tipo: tipoNuevoEvento,
           titulo: tituloNuevoEvento,
           fecha: slotNuevo.fecha,
+          horaInicio: slotNuevo.horaInicio,
           monto: montoNum,
           moneda: 'PEN'
         });
@@ -622,23 +621,33 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     if (!slotNuevo) return;
     const snapSlot = slotNuevo;
     const snapTitulo = tituloNuevoEvento.trim();
+    const snapMonto = montoNuevoEvento.trim();
     const snapTipo = tipoNuevoEvento;
     setSlotNuevo(null);
 
+    const prefillSlot: CalendarSlotPrefill = {
+      titulo: snapTitulo || undefined,
+      fecha: snapSlot.fecha,
+      horaInicio: snapSlot.horaInicio,
+      horaFin: snapSlot.horaFin,
+      duracionMinutos: snapSlot.duracionMinutos,
+      duracionHoras:
+        snapSlot.duracionHoras > 0
+          ? snapSlot.duracionHoras
+          : Number((snapSlot.duracionMinutos / 60).toFixed(2)),
+      monto: snapMonto || undefined
+    };
+
     if (snapTipo === 'tarea') {
       if (onCrearTareaConDetalles) {
-        onCrearTareaConDetalles({
-          titulo: snapTitulo,
-          fecha: snapSlot.fecha,
-          horaInicio: snapSlot.horaInicio
-        });
+        onCrearTareaConDetalles(prefillSlot);
       }
       return;
     }
 
     if (snapTipo === 'actividad') {
       if (onCrearActividadConDetalles) {
-        onCrearActividadConDetalles();
+        onCrearActividadConDetalles(prefillSlot);
       } else if (onNavegarVista) {
         onNavegarVista('habitos');
       }
@@ -647,7 +656,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
 
     if (snapTipo === 'gasto') {
       if (onAbrirGasto) {
-        onAbrirGasto(null);
+        onAbrirGasto(null, prefillSlot);
       } else if (onNavegarVista) {
         onNavegarVista('financiero');
       }
@@ -656,7 +665,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
 
     if (snapTipo === 'ingreso') {
       if (onAbrirIngreso) {
-        onAbrirIngreso(null);
+        onAbrirIngreso(null, prefillSlot);
       } else if (onNavegarVista) {
         onNavegarVista('financiero');
       }
@@ -664,6 +673,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
   }, [
     slotNuevo,
     tituloNuevoEvento,
+    montoNuevoEvento,
     tipoNuevoEvento,
     onCrearTareaConDetalles,
     onCrearActividadConDetalles,
@@ -790,6 +800,20 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
           );
         } else if (onNavegarVista) {
           onNavegarVista('portafolio');
+        }
+        return;
+      }
+
+      if (ev.rawRef.kind === 'hito_plan' || ev.rawRef.kind === 'meta_plan') {
+        if (onNavegarVista) {
+          onNavegarVista('habitos');
+        }
+        return;
+      }
+
+      if (ev.rawRef.kind === 'cuota') {
+        if (onNavegarVista) {
+          onNavegarVista('financiero');
         }
       }
     },
@@ -1189,6 +1213,9 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
             onSelectEmptySlot={handleSelectEmptySlot}
             onSelectEvent={handleSeleccionarEvento}
             onToggleCompletar={handleToggleCompletar}
+            bloqueadoPorPopover={Boolean(
+              slotNuevo || eventoActivo || capasAbierto || datePickerAbierto
+            )}
             onSelectDay={(f) => {
               seleccionarFecha(f);
               if (vista === 'semana') setVista('dia');

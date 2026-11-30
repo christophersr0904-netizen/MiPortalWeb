@@ -123,9 +123,9 @@ export type ActividadRecurrenciaInput =
       [key: string]: unknown;
     });
 
-function resolverCampo(obj: ActividadRecurrenciaInput | undefined | null, ...keys: string[]): any {
+function resolverCampo(obj: ActividadRecurrenciaInput | undefined | null, ...keys: string[]): unknown {
   if (!obj) return undefined;
-  const rec = obj as Record<string, any>;
+  const rec = obj as Record<string, unknown>;
   for (const k of keys) {
     if (rec[k] !== undefined && rec[k] !== null && rec[k] !== '') return rec[k];
   }
@@ -246,10 +246,10 @@ export function evaluarOcurrenciaEnFecha(
   if (!fObjetivo || !dObj) return false;
 
   const fInicio = normalizarFechaIso(
-    resolverCampo(actividad, 'fecha_programada', 'Fecha_Programada')
+    resolverCampo(actividad, 'fecha_programada', 'Fecha_Programada') as string | null | undefined
   );
   const fFin = normalizarFechaIso(
-    resolverCampo(actividad, 'fecha_fin', 'Fecha_Fin')
+    resolverCampo(actividad, 'fecha_fin', 'Fecha_Fin') as string | null | undefined
   );
 
   // 1. Verificar exclusiones explícitas (instancias eliminadas/editadas 'SINGLE')
@@ -324,7 +324,7 @@ export function construirRRuleRFC5545(
 
   const partes: string[] = [];
   const fInicio = normalizarFechaIso(
-    resolverCampo(actividad, 'fecha_programada', 'Fecha_Programada')
+    resolverCampo(actividad, 'fecha_programada', 'Fecha_Programada') as string | null | undefined
   );
   const dIni = parsearFechaLocalMediodia(fInicio);
 
@@ -353,7 +353,7 @@ export function construirRRuleRFC5545(
     return null;
   }
 
-  const fFin = normalizarFechaIso(resolverCampo(actividad, 'fecha_fin', 'Fecha_Fin'));
+  const fFin = normalizarFechaIso(resolverCampo(actividad, 'fecha_fin', 'Fecha_Fin') as string | null | undefined);
   if (fFin) {
     // Calcula límite del último día a las 23:59:59 hora de Lima, y lo pasa a formato UTC (Z) sin hardcodear 235959Z
     const [fy, fm, fd] = fFin.split('-').map(Number);
@@ -371,7 +371,7 @@ function calcularFinLocalLima(fechaIso: string, horaInicio: string, duracionHora
 } {
   const [y, m, d] = fechaIso.split('-').map((n) => parseInt(n, 10));
   const [hh, mm] = horaInicio.split(':').map((n) => parseInt(n, 10));
-  const durMinutos = (duracionHoras === 0 || duracionHoras === undefined) ? 1 : Math.max(1, Math.round(duracionHoras * 60));
+  const durMinutos = (!duracionHoras || duracionHoras <= 0) ? 30 : Math.max(1, Math.round(duracionHoras * 60));
 
   const inicioDate = new Date(y, m - 1, d, hh, mm, 0);
   const finDate = new Date(inicioDate.getTime() + durMinutos * 60000);
@@ -383,7 +383,7 @@ function calcularFinLocalLima(fechaIso: string, horaInicio: string, duracionHora
 }
 
 function construirDescripcionCalendar(actividad: ActividadRecurrenciaInput): string {
-  const rec = actividad as Record<string, any>;
+  const rec = actividad as Record<string, unknown>;
   const lineas: string[] = [];
   if (rec.codigo_legado) lineas.push(`Código: ${rec.codigo_legado}`);
   if (rec.proyecto_codigo) lineas.push(`Proyecto: ${rec.proyecto_codigo}`);
@@ -425,9 +425,12 @@ export function construirEventoGoogleCalendarV3(
         'fecha_gasto',
         'fecha_ingreso',
         'fecha_vencimiento'
-      )
+      ) as string | null | undefined
     ) || formatFechaIsoLocal();
-  const horaBase = normalizarHora24(resolverCampo(actividad, 'hora_inicio', 'Hora_Inicio'), '08:00');
+  const horaBase = normalizarHora24(
+    resolverCampo(actividad, 'hora_inicio', 'Hora_Inicio') as string | null | undefined,
+    '08:00'
+  );
   const durHorasRaw = resolverCampo(actividad, 'duracion_horas', 'Duracion_Horas', 'horas_estimadas');
   const durHoras = durHorasRaw !== undefined && durHorasRaw !== null ? Number(durHorasRaw) : 0;
   const { fechaFin, horaFin } = calcularFinLocalLima(fechaBase, horaBase, durHoras);
@@ -520,9 +523,12 @@ export function construirUrlGoogleCalendar(
         'fecha_gasto',
         'fecha_ingreso',
         'fecha_vencimiento'
-      )
+      ) as string | null | undefined
     ) || formatFechaIsoLocal();
-  const horaBase = normalizarHora24(resolverCampo(actividad, 'hora_inicio', 'Hora_Inicio'), '08:00');
+  const horaBase = normalizarHora24(
+    resolverCampo(actividad, 'hora_inicio', 'Hora_Inicio') as string | null | undefined,
+    '08:00'
+  );
   const durHorasRaw = resolverCampo(actividad, 'duracion_horas', 'Duracion_Horas', 'horas_estimadas');
   const durHoras = durHorasRaw !== undefined && durHorasRaw !== null ? Number(durHorasRaw) : 0;
   const { fechaFin, horaFin } = calcularFinLocalLima(fechaBase, horaBase, durHoras);
@@ -582,9 +588,12 @@ export function generarArchivoICS(
         'fecha_gasto',
         'fecha_ingreso',
         'fecha_vencimiento'
-      )
+      ) as string | null | undefined
     ) || formatFechaIsoLocal();
-  const horaBase = normalizarHora24(resolverCampo(actividad, 'hora_inicio', 'Hora_Inicio'), '08:00');
+  const horaBase = normalizarHora24(
+    resolverCampo(actividad, 'hora_inicio', 'Hora_Inicio') as string | null | undefined,
+    '08:00'
+  );
   const durHorasRaw = resolverCampo(actividad, 'duracion_horas', 'Duracion_Horas', 'horas_estimadas');
   const durHoras = durHorasRaw !== undefined && durHorasRaw !== null ? Number(durHorasRaw) : 0;
   const { fechaFin, horaFin } = calcularFinLocalLima(fechaBase, horaBase, durHoras);

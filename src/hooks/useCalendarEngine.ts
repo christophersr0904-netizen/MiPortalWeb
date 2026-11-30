@@ -14,6 +14,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
 import { syncManager } from '../services/syncManager';
 import { completarActividadPersonalLocal } from '../services/habitosService';
+import { conmutarHitoPlanLocal } from '../services/metasService';
 import { crearTarea } from '../services/tareasService';
 import { crearGasto } from '../services/gastosService';
 import { crearIngreso } from '../services/ingresosService';
@@ -22,6 +23,7 @@ import {
   obtenerEstadoConexionGoogleCalendar,
   obtenerTokenGoogleCalendar,
   sincronizarActividadCalendar,
+  sincronizarCreacionCalendar,
   sincronizarTareaCalendar,
   suscribirEstadoGoogleCalendar,
   type GoogleCalendarExternalEvent
@@ -39,6 +41,9 @@ import type {
   TareaRecord,
   ActividadPersonal,
   HitoWbsRecord,
+  HitoPlanRecord,
+  MetaPlanRecord,
+  CuotaRecord,
   GastoRecord,
   IngresoRecord
 } from '../types';
@@ -59,6 +64,9 @@ export type CalendarRawRef =
   | { kind: 'actividad'; record: ActividadPersonal }
   | { kind: 'habito'; record: ActividadPersonal }
   | { kind: 'hito'; record: HitoWbsRecord }
+  | { kind: 'hito_plan'; record: HitoPlanRecord }
+  | { kind: 'meta_plan'; record: MetaPlanRecord }
+  | { kind: 'cuota'; record: CuotaRecord }
   | { kind: 'gasto'; record: GastoRecord }
   | { kind: 'ingreso'; record: IngresoRecord }
   | { kind: 'externo_gcal'; record: GoogleCalendarExternalEvent };
@@ -91,6 +99,7 @@ export type QuickCreateCalendarParams =
       tipo: 'gasto';
       titulo: string;
       fecha: string;
+      horaInicio?: string;
       monto: number;
       moneda?: 'PEN' | 'USD' | 'EUR';
     }
@@ -98,6 +107,7 @@ export type QuickCreateCalendarParams =
       tipo: 'ingreso';
       titulo: string;
       fecha: string;
+      horaInicio?: string;
       monto: number;
       moneda?: 'PEN' | 'USD' | 'EUR';
     };
@@ -288,6 +298,62 @@ export function minutosAHoraStr(minutos: number): string {
   const h = Math.floor(clamped / 60);
   const m = clamped % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export interface CalendarSlotPrefill {
+  titulo?: string;
+  fecha: string;
+  horaInicio: string;
+  horaFin: string;
+  duracionMinutos: number;
+  duracionHoras: number;
+  monto?: string;
+}
+
+export interface NormalizedSlotRange {
+  startMin: number;
+  endMin: number;
+  horaInicio: string;
+  horaFin: string;
+  duracionMinutos: number;
+  duracionHoras: number;
+}
+
+/**
+ * Normaliza una selección o arrastre de rango horario en la grilla del calendario
+ * (descendente, ascendente o clic simple), aplicando snap de 15 min, ordenamiento
+ * min/max, límites 05:00–24:00 y duración mínima válida (30 min en clic simple /
+ * arrastre nulo; mínimo 15 min en arrastre corto o junto a medianoche).
+ */
+export function normalizarRangoSeleccionCalendario(
+  anchorMin: number,
+  currentMin: number,
+  hasDragged: boolean = true,
+  minGridMin: number = 5 * 60,
+  maxGridMin: number = 24 * 60
+): NormalizedSlotRange {
+  const safeAnchor = snapMinutos15(anchorMin, minGridMin, maxGridMin - 15);
+  const safeCurrent = hasDragged
+    ? snapMinutos15(currentMin, minGridMin, maxGridMin)
+    : safeAnchor;
+
+  const startMin = Math.min(safeAnchor, safeCurrent);
+  const rawEnd = Math.max(safeAnchor, safeCurrent);
+  const endMin = Math.min(
+    maxGridMin,
+    !hasDragged || rawEnd - startMin < 15 ? startMin + 30 : rawEnd
+  );
+  const duracionMinutos = Math.max(15, endMin - startMin);
+  const duracionHoras = Number((duracionMinutos / 60).toFixed(2));
+
+  return {
+    startMin,
+    endMin,
+    horaInicio: minutosAHoraStr(startMin),
+    horaFin: endMin >= 24 * 60 ? '23:59' : minutosAHoraStr(endMin),
+    duracionMinutos,
+    duracionHoras
+  };
 }
 
 /**
@@ -690,15 +756,39 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     []
   );
 
-  // Las actividades recurrentes pueden tener fecha_programada anterior al rango visible
+  // Las actividades recurrentes pueden tener fecha_programada anterior al rango visible.
+  // Se filtra sin .where('estado') para no excluir registros cuyo estado llegue indefinido tras sync.
   const actividadesActivas = useLiveQuery(
     () =>
       db.actividades_personales
-        .where('estado')
-        .notEqual('05_Archivado')
-        .filter((a) => !esElementoArchivado(a, 'actividades'))
+        .filter((a) => a.estado !== '05_Archivado' && !esElementoArchivado(a, 'actividades'))
         .toArray(),
     [],
+    []
+  );
+
+  const metasPlanesActivas = useLiveQuery(
+    () =>
+      db.metas_planes
+        .filter((m) => m.estado !== '04_Archivado' && m.estado !== '05_Archivado')
+        .toArray(),
+    [],
+    []
+  );
+
+  const hitosPlanesActivos = useLiveQuery(
+    () => db.planes_accion_hitos.toArray(),
+    [],
+    []
+  );
+
+  const cuotasRango = useLiveQuery(
+    () =>
+      db.cuotas
+        .where('fecha_vencimiento')
+        .between(inicioIso, rangoFinUpper, true, true)
+        .toArray(),
+    [inicioIso, rangoFinUpper],
     []
   );
 
@@ -887,7 +977,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       if (!fIso || !fechasSet.has(fIso)) continue;
       const conHora = tieneHoraExplicita(t.hora_inicio);
       const horaInicio = conHora ? normalizarHora24(t.hora_inicio, '09:00') : undefined;
-      const durMin = Math.max(30, Math.round((Number(t.horas_estimadas) || 1) * 60));
+      const durMin = Math.max(15, Math.round((Number(t.horas_estimadas) || 1) * 60));
       const horaFin = horaInicio ? sumarMinutosAHora(horaInicio, durMin) : undefined;
       const completado = t.estado_tarea === '04_Completado';
 
@@ -919,7 +1009,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       const entidad: 'habito' | 'actividad' = esHabito ? 'habito' : 'actividad';
       const conHora = tieneHoraExplicita(act.hora_inicio);
       const horaInicio = conHora ? normalizarHora24(act.hora_inicio, '08:00') : undefined;
-      const durMin = Math.max(30, Math.round((Number(act.duracion_horas) || 0.5) * 60));
+      const durMin = Math.max(15, Math.round((Number(act.duracion_horas) || 0.5) * 60));
       const horaFin = horaInicio ? sumarMinutosAHora(horaInicio, durMin) : undefined;
       const historialSet = new Set(
         Array.isArray(act.historial_fechas)
@@ -984,7 +1074,69 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       });
     }
 
-    // 4. GASTOS (Vencimientos financieros -> All-Day)
+    // 3B. HITOS DE PLANES DE ACCIÓN & METAS (Franja All-Day / Hitos)
+    const mapaMetasPorId = new Map(metasPlanesActivas.map((m) => [m.id, m]));
+    for (const hp of hitosPlanesActivos) {
+      const fIso = normalizarFechaIso(hp.fecha_objetivo);
+      if (!fIso || !fechasSet.has(fIso)) continue;
+      const metaPadre = mapaMetasPorId.get(hp.meta_id);
+      items.push({
+        id: `hito_plan:${hp.id}:${fIso}`,
+        sourceId: hp.id,
+        entidad: 'hito',
+        codigoLegado: hp.codigo_legado || 'HIT-PLN',
+        titulo: hp.titulo_hito || 'Hito de Plan',
+        subtitulo: metaPadre ? `Plan · ${metaPadre.nombre_meta}` : 'Hito de Plan Estratégico',
+        fecha: fIso,
+        allDay: true,
+        completado: Boolean(hp.completado),
+        estado: hp.completado ? '03_Completado' : '01_Pendiente',
+        rawRef: { kind: 'hito_plan', record: hp }
+      });
+    }
+
+    for (const meta of metasPlanesActivas) {
+      const fIso = normalizarFechaIso(meta.fecha_fin);
+      if (!fIso || !fechasSet.has(fIso)) continue;
+      const completado = meta.estado === '03_Completado';
+      items.push({
+        id: `meta_plan:${meta.id}:${fIso}`,
+        sourceId: meta.id,
+        entidad: 'hito',
+        codigoLegado: meta.codigo_legado || 'MET',
+        titulo: `Meta: ${meta.nombre_meta}`,
+        subtitulo: `Fecha objetivo · ${meta.categoria_vida.replace(/_/g, ' ')}`,
+        fecha: fIso,
+        allDay: true,
+        completado,
+        estado: meta.estado,
+        rawRef: { kind: 'meta_plan', record: meta }
+      });
+    }
+
+    // 4. GASTOS Y CUOTAS (Vencimientos financieros -> All-Day)
+    for (const c of cuotasRango) {
+      const fIso = normalizarFechaIso(c.fecha_vencimiento);
+      if (!fIso || !fechasSet.has(fIso)) continue;
+      const estadoUpper = String(c.estado_cuota || '').toUpperCase();
+      const completado = estadoUpper === 'PAGADO' || estadoUpper === 'PAGADA';
+      const montoTxt = formatearMontoMoneda(Number(c.monto_cuota || 0), c.moneda || 'PEN');
+      items.push({
+        id: `cuota:${c.id}:${fIso}`,
+        sourceId: c.id,
+        entidad: 'gasto',
+        codigoLegado: c.codigo_legado || 'CUO',
+        titulo: `Cuota ${c.numero_cuota}/${c.total_cuotas} · ${c.entidad_financiera}`,
+        subtitulo: `Vencimiento · ${montoTxt}`,
+        fecha: fIso,
+        allDay: true,
+        completado,
+        estado: c.estado_cuota,
+        agendadoCalendar: true,
+        rawRef: { kind: 'cuota', record: c }
+      });
+    }
+
     for (const g of gastosRango) {
       const fIso = normalizarFechaIso(g.fecha_gasto);
       if (!fIso || !fechasSet.has(fIso)) continue;
@@ -1061,6 +1213,9 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     fechas,
     tareasRango,
     actividadesActivas,
+    metasPlanesActivas,
+    hitosPlanesActivos,
+    cuotasRango,
     hitosRango,
     gastosRango,
     ingresosRango,
@@ -1197,6 +1352,22 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
           await db.hitos_wbs.update(item.sourceId, {
             estado: nuevoEstado,
             fecha_real_fin: nuevoEstado === '03_Completado' ? hoyIso : undefined,
+            updated_at: nowIso,
+            sync_status: 'pending'
+          });
+        } else if (item.rawRef.kind === 'hito_plan') {
+          await conmutarHitoPlanLocal(item.sourceId, !item.completado);
+        } else if (item.rawRef.kind === 'meta_plan') {
+          const nuevoEstado = item.completado ? '02_En_Progreso' : '03_Completado';
+          await db.metas_planes.update(item.sourceId, {
+            estado: nuevoEstado,
+            updated_at: nowIso,
+            sync_status: 'pending'
+          });
+        } else if (item.rawRef.kind === 'cuota') {
+          const nuevoEstado = item.completado ? 'PENDIENTE' : 'PAGADO';
+          await db.cuotas.update(item.sourceId, {
+            estado_cuota: nuevoEstado,
             updated_at: nowIso,
             sync_status: 'pending'
           });
@@ -1409,7 +1580,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
             hora_inicio: rangoCalc.horaInicio,
             horas_estimadas: rangoCalc.horasDecimal,
             estado_tarea: '02_Por_Hacer',
-            agendado_calendar: 'No'
+            agendado_calendar: 'Sí'
           });
         } else if (params.tipo === 'actividad') {
           const rangoCalc = calcularRangoReprogramado(
@@ -1422,7 +1593,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
             'ACT',
             3
           );
-          await db.actividades_personales.put({
+          const nuevaActividad: ActividadPersonal = {
             id: generateSafeUUID(),
             user_id: '00000000-0000-0000-0000-000000000001',
             codigo_legado: codigoLegado,
@@ -1434,19 +1605,22 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
             fecha_programada: fechaNorm,
             hora_inicio: rangoCalc.horaInicio,
             duracion_horas: rangoCalc.horasDecimal,
-            agendado_calendar: 'No',
+            agendado_calendar: 'Sí',
             frecuencia_ciclo: 'NINGUNA',
             created_at: nowIso,
             updated_at: nowIso,
             version: 1,
             sync_status: 'pending'
-          });
+          };
+          await db.actividades_personales.put(nuevaActividad);
+          void sincronizarCreacionCalendar(nuevaActividad).catch(() => {});
           void syncManager.sincronizarTodo().catch(() => {});
         } else if (params.tipo === 'gasto') {
           const montoSeguro = Math.max(0, Number(params.monto) || 0);
           await crearGasto({
             descripcion_gasto: tituloLimpio,
             fecha_gasto: fechaNorm,
+            hora_inicio: params.horaInicio || '09:00',
             monto_original: montoSeguro,
             monto_pen: montoSeguro,
             moneda_original: params.moneda || 'PEN',
@@ -1454,8 +1628,8 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
             estado_pago: 'PENDIENTE',
             tipo_origen: 'Personal',
             categoria_gasto: 'General',
-            agendar_calendar: false,
-            agendado_calendar: 'No'
+            agendar_calendar: true,
+            agendado_calendar: 'Sí'
           });
           void syncManager.sincronizarTodo().catch(() => {});
         } else if (params.tipo === 'ingreso') {
@@ -1463,6 +1637,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
           await crearIngreso({
             descripcion_ingreso: tituloLimpio,
             fecha_ingreso: fechaNorm,
+            hora_inicio: params.horaInicio || '09:00',
             monto_original: montoSeguro,
             monto_pen: montoSeguro,
             moneda_original: params.moneda || 'PEN',
@@ -1470,8 +1645,8 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
             estado_cobro: 'PENDIENTE',
             tipo_origen: 'Honorario',
             categoria_ingreso: 'Principal',
-            agendar_calendar: false,
-            agendado_calendar: 'No'
+            agendar_calendar: true,
+            agendado_calendar: 'Sí'
           });
           void syncManager.sincronizarTodo().catch(() => {});
         }

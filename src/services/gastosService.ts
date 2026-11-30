@@ -15,7 +15,9 @@ import { generateSafeUUID } from '../utils/uuidGenerator';
 import { sincronizarGastoCalendar } from './calendarSyncService';
 import { formatFechaIsoLocal } from '../utils/timeFormatters';
 
-export async function crearGasto(datos: Partial<GastoRecord>): Promise<GastoRecord> {
+export async function crearGasto(
+  datos: Partial<GastoRecord> & { hora_inicio?: string }
+): Promise<GastoRecord> {
   const nowIso = new Date().toISOString();
   const codigoLegado = datos.codigo_legado || (await generarCodigoCorrelativoSeguro(db.gastos, 'GAS', 3));
   const idFinal = datos.id || generateSafeUUID();
@@ -50,7 +52,14 @@ export async function crearGasto(datos: Partial<GastoRecord>): Promise<GastoReco
   await db.gastos.put(payload);
 
   if (datos.agendar_calendar !== false && datos.agendado_calendar !== 'No') {
-    sincronizarGastoCalendar(payload, 'UPSERT').catch((err) => {
+    sincronizarGastoCalendar(
+      {
+        ...payload,
+        hora_inicio: datos.hora_inicio || '09:00',
+        duracion_horas: 0.5
+      },
+      'UPSERT'
+    ).catch((err) => {
       console.warn('[gastosService] Error al sincronizar gasto con Google Calendar:', err);
     });
   }
@@ -62,7 +71,10 @@ export async function crearGasto(datos: Partial<GastoRecord>): Promise<GastoReco
   return payload;
 }
 
-export async function actualizarGasto(id: string, cambios: Partial<GastoRecord>): Promise<GastoRecord> {
+export async function actualizarGasto(
+  id: string,
+  cambios: Partial<GastoRecord> & { hora_inicio?: string }
+): Promise<GastoRecord> {
   const actual = await db.gastos.get(id);
   const nowIso = new Date().toISOString();
 
@@ -85,7 +97,14 @@ export async function actualizarGasto(id: string, cambios: Partial<GastoRecord>)
   const actualizado = { ...(actual || {}), ...updates } as GastoRecord;
 
   if (cambios.agendar_calendar !== false && cambios.agendado_calendar !== 'No') {
-    sincronizarGastoCalendar(actualizado, 'UPSERT').catch((err) => {
+    sincronizarGastoCalendar(
+      {
+        ...actualizado,
+        hora_inicio: cambios.hora_inicio || '09:00',
+        duracion_horas: 0.5
+      },
+      'UPSERT'
+    ).catch((err) => {
       console.warn('[gastosService] Error al sincronizar actualización de gasto con Google Calendar:', err);
     });
   }
