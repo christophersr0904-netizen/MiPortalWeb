@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useDeferredValue, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useDeferredValue, useCallback, useEffect, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, obtenerConfiguracion, guardarConfiguracion } from '../../db/db';
 import type { NotaRecord, WishlistMeta, CuadernoMeta } from '../../types';
@@ -25,7 +25,11 @@ import {
   X,
   BookOpen,
   Plus,
-  SlidersHorizontal
+  SlidersHorizontal,
+  RotateCcw,
+  Paperclip,
+  Link2,
+  Palette
 } from 'lucide-react';
 import { useUndoDelete } from '../../hooks/useUndoDelete';
 import { crearNota, actualizarNota, eliminarNota } from '../../services/notasService';
@@ -75,7 +79,30 @@ export const VisorNotas: React.FC = () => {
   const [tagsSeleccionados, setTagsSeleccionados] = useState<string[]>([]);
   const [colorFiltro, setColorFiltro] = useState<string>('');
   const [filtrosNotasAbiertos, setFiltrosNotasAbiertos] = useState(false);
+  const filtrosPopoverRef = useRef<HTMLDivElement>(null);
   const [drawerCuadernosMovilAbierto, setDrawerCuadernosMovilAbierto] = useState(false);
+
+  // Cierre LIFO con Escape y clic fuera del Popover Unificado de Filtros
+  useEffect(() => {
+    if (!filtrosNotasAbiertos) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setFiltrosNotasAbiertos(false);
+      }
+    };
+    const handleClickOutside = (e: MouseEvent) => {
+      if (filtrosPopoverRef.current && !filtrosPopoverRef.current.contains(e.target as Node)) {
+        setFiltrosNotasAbiertos(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [filtrosNotasAbiertos]);
 
   useEffect(() => {
     if (!drawerCuadernosMovilAbierto) return;
@@ -129,7 +156,7 @@ export const VisorNotas: React.FC = () => {
 
   const cuadernosEliminados = useMemo(() => {
     const arr = Array.isArray(registroEliminados?.valor) ? registroEliminados.valor : [];
-    return new Set<string>(arr.map((b: any) => String(b).trim()).filter(Boolean));
+    return new Set<string>(arr.map((b: unknown) => String(b).trim()).filter(Boolean));
   }, [registroEliminados]);
 
   const cuadernosMeta = useMemo<Record<string, CuadernoMeta>>(() => {
@@ -196,9 +223,7 @@ export const VisorNotas: React.FC = () => {
     });
   }, []);
 
-  // Dropdowns UI
-  const [dropdownTagsAbierto, setDropdownTagsAbierto] = useState(false);
-  const [dropdownColorAbierto, setDropdownColorAbierto] = useState(false);
+  // Buscador interno de etiquetas en el Popover Unificado de Filtros
   const [busquedaTagDropdown, setBusquedaTagDropdown] = useState('');
 
   // Quick Note Box State (Google Keep style)
@@ -466,7 +491,7 @@ export const VisorNotas: React.FC = () => {
                     categoria: undefined,
                     updated_at: nowIso,
                     sync_status: 'pending'
-                  } as any
+                  } as unknown as Partial<NotaRecord>
                 }))
               );
             }
@@ -675,14 +700,20 @@ export const VisorNotas: React.FC = () => {
     setTagsSeleccionados([]);
     setColorFiltro('');
     setBlockActivo(null);
+    setBusquedaTagDropdown('');
+    setFiltrosNotasAbiertos(false);
   };
+
+  const filtrosSecundariosActivosCount =
+    subFiltros.length + tagsSeleccionados.length + (colorFiltro ? 1 : 0);
 
   const hayFiltrosActivos =
     Boolean(busqueda) ||
-    subFiltros.length > 0 ||
-    tagsSeleccionados.length > 0 ||
-    Boolean(colorFiltro) ||
+    filtrosSecundariosActivosCount > 0 ||
     blockActivo !== null;
+
+  const totalVisiblesNotas =
+    notasFijadas.length + notasOtras.length + notasConseguidasWishlist.length;
 
   return (
     <div
@@ -712,289 +743,372 @@ export const VisorNotas: React.FC = () => {
       {/* ===================================================================== */}
       {/* 2. ÁREA CENTRAL: CANVAS DE NOTAS, HERRAMIENTAS Y QUICK NOTE           */}
       {/* ===================================================================== */}
-      <div className="flex-1 flex flex-col min-h-0 h-full min-w-0 overflow-hidden [contain:layout_paint]">
-        {/* BARRA SUPERIOR DE HERRAMIENTAS (Cobalt Aerodynamic) */}
-        <div className="shrink-0 bg-[#0D1526]/90 backdrop-blur-md border-b border-slate-800/80 px-3 sm:px-6 py-2 flex items-center justify-between gap-2 z-10 h-auto">
-          {/* Lado Izquierdo: Título y Block Activo */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[#0B132B] border border-slate-800/80 flex items-center justify-center text-sky-400 shrink-0">
-              <FileText className="w-4 h-4 text-sky-400" strokeWidth={1.75} />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <h2 className="text-xs sm:text-sm font-bold text-slate-100 leading-none truncate max-w-[120px] sm:max-w-none">
-                  {blockActivo === '__sin_block__'
+      <div className="flex-1 flex flex-col min-h-0 h-full min-w-0 relative">
+        {/* TOOLBAR EJECUTIVA UNIFICADA DE NOTAS (REQ-UX-NOTAS-01) */}
+        <header className="shrink-0 sticky top-0 z-30 overflow-visible bg-[#040711] border-b border-white/[0.06]">
+          <div
+            role="toolbar"
+            aria-label="Barra de herramientas de Notas"
+            className="min-h-[44px] sm:h-12 px-3 sm:px-5 py-1.5 sm:py-0 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 overflow-visible relative"
+          >
+            {/* Zona Izquierda: Identidad Minimalista + Cuaderno Activo + Contador Tabular */}
+            <div
+              role="group"
+              aria-label="Identidad y cuaderno activo"
+              className="flex items-center gap-2 min-w-0 shrink-0"
+            >
+              <FileText className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <h2
+                className="text-sm font-semibold tracking-tight text-slate-100 truncate max-w-[140px] sm:max-w-[220px]"
+                title={
+                  blockActivo === '__sin_block__'
                     ? 'Notas Sueltas'
                     : blockActivo
-                    ? `Block: ${blockActivo}`
+                      ? `Cuaderno: ${blockActivo}`
+                      : 'Notas · Texto, Checklists y Wishlist'
+                }
+              >
+                {blockActivo === '__sin_block__'
+                  ? 'Notas Sueltas'
+                  : blockActivo
+                    ? blockActivo
                     : 'Notas'}
-                </h2>
-                <span
-                  id="badge-total-notas"
-                  className="px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-mono tabular-nums font-bold bg-sky-950/40 text-sky-300 border border-sky-500/30 shrink-0"
-                >
-                  {notasRaw.length}
-                </span>
-              </div>
-              <p className="hidden sm:block text-[11px] text-slate-400 mt-0.5">
-                {blockActivo ? `Filtrando por cuaderno "${blockActivo}"` : 'Modular Compuesto: Texto + Checklists + Wishlist'}
-              </p>
-            </div>
-          </div>
-
-          {/* Lado Derecho: Conmutador de Vistas y Botón '+ Nueva Nota' */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 justify-end">
-            {/* Conmutador de Vista (Desktop) */}
-            <div className="hidden sm:flex items-center p-0.5 bg-slate-900/80 rounded-xl border border-slate-800/80">
-              <button
-                type="button"
-                id="btn-vista-notas-masonry"
-                onClick={() => setModoVista('masonry')}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                  modoVista === 'masonry'
-                    ? 'text-sky-300 bg-sky-500/15 border border-sky-500/40'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent'
+              </h2>
+              <span
+                id="badge-total-notas"
+                className={`font-mono tabular-nums text-[11px] font-medium px-1.5 py-0.5 rounded-md leading-tight shrink-0 ${
+                  hayFiltrosActivos
+                    ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                    : 'bg-white/[0.04] text-slate-300 border border-white/[0.06]'
                 }`}
-                title="Vista Mosaico Dinámico (Masonry Grid)"
+                title={
+                  hayFiltrosActivos
+                    ? `Mostrando ${totalVisiblesNotas} de ${notasRaw.length} notas`
+                    : `${notasRaw.length} notas registradas`
+                }
               >
-                <Layers className="w-4 h-4" strokeWidth={1.75} />
-              </button>
-              <button
-                type="button"
-                id="btn-vista-notas-lista"
-                onClick={() => setModoVista('lista')}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                  modoVista === 'lista'
-                    ? 'text-sky-300 bg-sky-500/15 border border-sky-500/40'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent'
-                }`}
-                title="Vista Lista Compacta"
-              >
-                <FileText className="w-4 h-4" strokeWidth={1.75} />
-              </button>
+                {hayFiltrosActivos ? `${totalVisiblesNotas}/${notasRaw.length}` : notasRaw.length}
+              </span>
             </div>
 
-            {/* Botón Crear Nota Modal 360° */}
-            <button
-              type="button"
-              id="btn-nueva-nota-principal"
-              onClick={() => {
-                setNotaEnEdicion(null);
-                setModalAbierto(true);
-              }}
-              className="h-10 inline-flex items-center justify-center gap-1.5 px-4 rounded-xl font-semibold text-xs bg-sky-500 hover:bg-sky-400 text-slate-950 transition-colors cursor-pointer shrink-0 group"
-              title="Crear nota detallada con modal 360°"
+            {/* Zona Derecha: Buscador Ghost | Popover Filtros | Reset | Vista | Separador | + Nueva Nota */}
+            <div
+              role="group"
+              aria-label="Búsqueda, filtros, vista y creación de notas"
+              className="flex items-center gap-1.5 flex-1 lg:flex-initial justify-end min-w-0 overflow-visible"
             >
-              <Plus className="w-4 h-4 stroke-[2.25]" strokeWidth={1.75} />
-              <span className="text-xs">Nueva Nota</span>
-            </button>
-          </div>
-        </div>
+              {/* Buscador Compacto Ghost (h-7) */}
+              <div className="relative flex-1 sm:flex-initial sm:w-44 lg:w-56 min-w-[115px] flex items-center bg-white/[0.03] border border-white/[0.07] focus-within:border-sky-500/40 rounded-lg h-7 transition-colors">
+                <Search
+                  className="w-3.5 h-3.5 text-slate-500 absolute left-2 pointer-events-none shrink-0"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  id="input-busqueda-notas"
+                  value={busqueda}
+                  onChange={(e) => setBusqueda(e.target.value)}
+                  placeholder="Buscar notas o #tags..."
+                  className="w-full h-full bg-transparent text-slate-200 placeholder-slate-500 text-xs pl-7 pr-6 outline-none"
+                />
+                {busqueda && (
+                  <button
+                    type="button"
+                    id="btn-limpiar-busqueda-notas"
+                    onClick={() => setBusqueda('')}
+                    className="h-5 w-5 rounded flex items-center justify-center absolute right-1 text-slate-500 hover:text-slate-200 hover:bg-white/[0.06] transition cursor-pointer"
+                    aria-label="Limpiar búsqueda de notas"
+                    title="Limpiar búsqueda"
+                  >
+                    <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
 
-        {/* NIVEL SECUNDARIO: Búsqueda Rápida y Filtros de Refinamiento */}
-        <div className="shrink-0 bg-[#080D1A] border-b border-slate-800/80 px-3 sm:px-6 py-2 flex flex-col md:flex-row md:items-center justify-between gap-2 z-10">
-          {/* Fila compacta de búsqueda + botón de filtros móvil */}
-          <div className="flex items-center gap-2 w-full md:max-w-md">
-            <div className="relative flex-1">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
-              <input
-                type="text"
-                id="input-busqueda-notas"
-                value={busqueda}
-                onChange={(e) => setBusqueda(e.target.value)}
-                placeholder="Buscar notas, checklists o #tags..."
-                className="w-full h-9 pl-8 pr-9 text-xs rounded-xl bg-[#0D1526] border border-slate-800/80 text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 transition-colors outline-none"
-              />
-              {busqueda && (
+              {/* Popover Unificado de Filtros (Tipo/Atributos, Etiquetas y 16 Tonos) */}
+              <div ref={filtrosPopoverRef} className="relative shrink-0">
                 <button
                   type="button"
-                  id="btn-limpiar-busqueda-notas"
-                  onClick={() => setBusqueda('')}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center text-slate-400 hover:text-slate-200 text-xs cursor-pointer"
-                  aria-label="Limpiar búsqueda de notas"
+                  id="btn-filtros-notas"
+                  onClick={() => setFiltrosNotasAbiertos((prev) => !prev)}
+                  aria-expanded={filtrosNotasAbiertos}
+                  aria-label="Filtros de notas"
+                  title="Filtros (Tipo, Etiquetas y Color)"
+                  className={`h-7 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                    filtrosSecundariosActivosCount > 0 ? 'px-2' : 'w-7'
+                  } ${
+                    filtrosNotasAbiertos || filtrosSecundariosActivosCount > 0
+                      ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                      : 'text-slate-400 hover:text-slate-200 bg-transparent hover:bg-white/[0.06] border-transparent'
+                  }`}
                 >
-                  <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  {filtrosSecundariosActivosCount > 0 && (
+                    <>
+                      <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" aria-hidden="true" />
+                      <span className="font-mono tabular-nums text-[10px] font-medium leading-none">
+                        {filtrosSecundariosActivosCount}
+                      </span>
+                    </>
+                  )}
+                </button>
+
+                {filtrosNotasAbiertos && (
+                  <div
+                    id="popover-filtros-unificados-notas"
+                    role="dialog"
+                    aria-label="Filtros de notas"
+                    className="absolute right-0 top-full mt-1.5 z-[9990] w-[352px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
+                  >
+                    {/* Cabecera del Popover */}
+                    <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        <span className="text-xs font-semibold text-slate-100">Filtros de Notas</span>
+                        <span className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-white/[0.05] text-slate-400 leading-none">
+                          {totalVisiblesNotas}/{notasRaw.length}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {hayFiltrosActivos && (
+                          <button
+                            type="button"
+                            onClick={limpiarTodosLosFiltros}
+                            className="h-6 px-2 rounded-md text-[11px] font-medium text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 inline-flex items-center gap-1 transition cursor-pointer"
+                            title="Limpiar todos los filtros (Atajo: X)"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            <span>Limpiar</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setFiltrosNotasAbiertos(false)}
+                          className="h-6 w-6 rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+                          aria-label="Cerrar filtros"
+                          title="Cerrar (Esc)"
+                        >
+                          <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3 max-h-[68vh] overflow-y-auto custom-scrollbar pr-0.5">
+                      {/* 1. Tipo y Atributos (Accesos Rápidos Multi-Select) */}
+                      <div className="space-y-1.5">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Tipo y Atributos</span>
+                        </span>
+                        <div className="flex flex-wrap gap-1">
+                          {(
+                            [
+                              { id: 'FIJADAS' as const, label: 'Fijadas', Icon: Pin },
+                              { id: 'CHECKLIST' as const, label: 'Checklists', Icon: CheckSquare },
+                              { id: 'WISHLIST' as const, label: 'Wishlist', Icon: DollarSign },
+                              { id: 'VINCULADAS' as const, label: 'Vinculadas', Icon: Link2 },
+                              { id: 'ADJUNTOS' as const, label: 'Adjuntos', Icon: Paperclip }
+                            ]
+                          ).map(({ id, label, Icon }) => {
+                            const activo = subFiltros.includes(id);
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                onClick={() => handleToggleSubFiltro(id)}
+                                className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer border ${
+                                  activo
+                                    ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                    : 'bg-white/[0.02] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] border-white/[0.06]'
+                                }`}
+                              >
+                                <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                                <span>{label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* 2. Filtro Multi-Etiqueta */}
+                      <div className="space-y-1.5 pt-2.5 border-t border-white/[0.06]" id="dropdown-etiquetas-notas-menu">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                            <Tag className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                            <span>Etiquetas</span>
+                            {tagsSeleccionados.length > 0 && (
+                              <span
+                                id="badge-filtro-etiqueta-activa"
+                                className="px-1.5 py-0 rounded font-mono tabular-nums text-[10px] bg-sky-500/20 text-sky-300 border border-sky-500/30"
+                              >
+                                {tagsSeleccionados.length}
+                              </span>
+                            )}
+                          </span>
+                          {tagsSeleccionados.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setTagsSeleccionados([])}
+                              className="text-[10.5px] font-medium text-amber-400 hover:text-amber-300 hover:underline cursor-pointer"
+                            >
+                              Limpiar tags
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          id="input-buscar-crear-filtro-tag"
+                          placeholder="Buscar etiqueta..."
+                          value={busquedaTagDropdown}
+                          onChange={(e) => setBusquedaTagDropdown(e.target.value)}
+                          className="w-full h-7 text-xs px-2.5 rounded-lg bg-[#040711]/70 border border-white/[0.08] text-slate-200 placeholder-slate-500 outline-none focus:border-sky-500/40"
+                        />
+                        <div id="lista-etiquetas-filtro-dropdown" className="flex flex-wrap gap-1 max-h-32 overflow-y-auto custom-scrollbar pt-0.5">
+                          {catalogoEtiquetas.length === 0 ? (
+                            <span className="text-[11px] text-slate-500 py-1">Sin etiquetas registradas</span>
+                          ) : (
+                            catalogoEtiquetas
+                              .filter((t) => t.includes(busquedaTagDropdown.toLowerCase()))
+                              .map((t) => {
+                                const sel = tagsSeleccionados.includes(t);
+                                return (
+                                  <button
+                                    key={t}
+                                    type="button"
+                                    onClick={() => {
+                                      if (sel) setTagsSeleccionados(tagsSeleccionados.filter((x) => x !== t));
+                                      else setTagsSeleccionados([...tagsSeleccionados, t]);
+                                    }}
+                                    className={`h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer border ${
+                                      sel
+                                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                                        : 'bg-white/[0.02] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] border-white/[0.06]'
+                                    }`}
+                                  >
+                                    <span>#{t}</span>
+                                    {sel && <Check className="w-3 h-3 text-amber-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />}
+                                  </button>
+                                );
+                              })
+                          )}
+                        </div>
+                      </div>
+
+                      {/* 3. Filtro por Color / Tono (16 Tonos) */}
+                      <div className="space-y-1.5 pt-2.5 border-t border-white/[0.06]" id="dropdown-color-notas-menu">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                          <Palette className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Color / Tono</span>
+                        </span>
+                        <div className="grid grid-cols-2 gap-1 max-h-40 overflow-y-auto custom-scrollbar pr-0.5">
+                          {TONOS_16.map((tono) => {
+                            const activo = colorFiltro === tono.id;
+                            return (
+                              <button
+                                key={tono.id}
+                                type="button"
+                                onClick={() => setColorFiltro(tono.id)}
+                                className={`h-7 px-2 rounded-lg text-[11px] font-medium flex items-center gap-1.5 transition cursor-pointer border ${
+                                  activo
+                                    ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                    : 'bg-white/[0.02] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] border-white/[0.06]'
+                                }`}
+                              >
+                                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${tono.dot}`} />
+                                <span className="truncate">{tono.label.split(' / ')[0]}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Botón Reset Rápido Condicional */}
+              {hayFiltrosActivos && (
+                <button
+                  type="button"
+                  id="btn-limpiar-filtros-notas"
+                  onClick={limpiarTodosLosFiltros}
+                  className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-300 bg-transparent hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+                  title="Restablecer todos los filtros (Atajo: X)"
+                  aria-label="Restablecer filtros"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
                 </button>
               )}
-            </div>
 
-            <button
-              type="button"
-              onClick={() => setFiltrosNotasAbiertos(!filtrosNotasAbiertos)}
-              aria-label="Mostrar filtros"
-              className={`h-9 px-3 rounded-xl border flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer shrink-0 md:hidden ${
-                (tagsSeleccionados.length > 0 || colorFiltro) || filtrosNotasAbiertos
-                  ? 'bg-sky-950/40 text-sky-300 border-sky-500/40'
-                  : 'bg-[#0D1526] border-slate-800/80 text-slate-400 hover:text-white'
-              }`}
-            >
-              <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} />
-              <span>Filtros</span>
-              {(tagsSeleccionados.length > 0 || colorFiltro) && (
-                <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
-              )}
-            </button>
-          </div>
+              <span
+                role="separator"
+                aria-orientation="vertical"
+                className="hidden sm:block w-px h-4 bg-white/[0.07] mx-0.5 shrink-0"
+              />
 
-          {/* Refinamiento: Tags, Color y Limpieza (Desplegable en móvil, visible en md:) */}
-          <div className={`${filtrosNotasAbiertos ? 'flex' : 'hidden md:flex'} flex-wrap items-center gap-1.5 justify-start md:justify-end pt-1 md:pt-0 border-t md:border-t-0 border-slate-800/40`}>
-            {/* Conmutador de vista en móvil cuando se abren filtros */}
-            <div className="flex sm:hidden items-center p-0.5 bg-slate-900/80 rounded-xl border border-slate-800/80">
-              <button
-                type="button"
-                onClick={() => setModoVista('masonry')}
-                className={`min-w-[36px] h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                  modoVista === 'masonry' ? 'text-sky-300 bg-sky-500/15' : 'text-slate-400'
-                }`}
-                title="Vista Mosaico"
-                aria-label="Vista Mosaico"
+              {/* Conmutador de Vista Compacto (Masonry / Lista) */}
+              <div
+                role="group"
+                aria-label="Modo de visualización de notas"
+                className="h-7 inline-flex items-center p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.06] gap-0.5 shrink-0"
               >
-                <Layers className="w-4 h-4" strokeWidth={1.75} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setModoVista('lista')}
-                className={`min-w-[36px] h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                  modoVista === 'lista' ? 'text-sky-300 bg-sky-500/15' : 'text-slate-400'
-                }`}
-                title="Vista Lista"
-                aria-label="Vista Lista"
-              >
-                <FileText className="w-4 h-4" strokeWidth={1.75} />
-              </button>
-            </div>
-            {/* Selector de Filtro de Etiquetas */}
-            <div className="relative inline-block" id="dropdown-filtro-etiquetas-notas-wrap">
-              <button
-                type="button"
-                id="btn-filtro-etiquetas-notas"
-                onClick={() => setDropdownTagsAbierto(!dropdownTagsAbierto)}
-                className="h-9 px-3 rounded-xl text-xs font-medium text-slate-300 hover:text-sky-300 hover:bg-slate-800/60 bg-[#0D1526] border border-slate-800/80 hover:border-sky-500/40 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                title="Filtrar por etiqueta"
-                aria-label="Filtrar por etiqueta"
-              >
-                <Tag className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
-                <span id="label-filtro-etiqueta-activa" className="hidden sm:inline">Tags</span>
-                {tagsSeleccionados.length > 0 && (
-                  <span id="badge-filtro-etiqueta-activa" className="px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums font-bold bg-sky-500/20 text-sky-300 border border-sky-500/30">
-                    {tagsSeleccionados.length}
-                  </span>
-                )}
-                <ChevronDown className="w-3 h-3 text-slate-400" strokeWidth={1.75} />
-              </button>
-
-              {/* Dropdown flotante de etiquetas con buscador */}
-              {dropdownTagsAbierto && (
-                <div
-                  id="dropdown-etiquetas-notas-menu"
-                  className="absolute right-0 mt-1 w-64 max-w-[calc(100vw-24px)] bg-[#0D1526] rounded-xl shadow-[0_10px_25px_-5px_rgba(2,6,23,0.85)] border border-slate-800/80 p-2 z-50 transition-opacity duration-150 ease-out"
+                <button
+                  type="button"
+                  id="btn-vista-notas-masonry"
+                  onClick={() => setModoVista('masonry')}
+                  aria-pressed={modoVista === 'masonry'}
+                  className={`h-6 w-6 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                    modoVista === 'masonry'
+                      ? 'text-sky-200 bg-sky-500/15 border border-sky-500/30 shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent'
+                  }`}
+                  title="Vista Mosaico Dinámico (Masonry Grid)"
+                  aria-label="Vista Mosaico"
                 >
-                  <div className="text-[10px] font-bold text-slate-400 px-2 py-1 uppercase tracking-wider flex items-center justify-between">
-                    <span>Filtrar por Tags</span>
-                    <button
-                      type="button"
-                      onClick={() => setTagsSeleccionados([])}
-                      className="text-amber-400 hover:underline text-[9px] font-bold normal-case cursor-pointer"
-                    >
-                      Limpiar
-                    </button>
-                  </div>
-                  <div className="px-1 py-1">
-                    <input
-                      type="text"
-                      id="input-buscar-crear-filtro-tag"
-                      placeholder="Buscar etiqueta..."
-                      value={busquedaTagDropdown}
-                      onChange={(e) => setBusquedaTagDropdown(e.target.value)}
-                      className="w-full text-xs px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-100 outline-none focus:ring-1 focus:ring-amber-500"
-                    />
-                  </div>
-                  <div id="lista-etiquetas-filtro-dropdown" className="space-y-0.5 mt-1 max-h-56 overflow-y-auto custom-scrollbar">
-                    {catalogoEtiquetas
-                      .filter((t) => t.includes(busquedaTagDropdown.toLowerCase()))
-                      .map((t) => {
-                        const sel = tagsSeleccionados.includes(t);
-                        return (
-                          <button
-                            key={t}
-                            type="button"
-                            onClick={() => {
-                              if (sel) setTagsSeleccionados(tagsSeleccionados.filter((x) => x !== t));
-                              else setTagsSeleccionados([...tagsSeleccionados, t]);
-                            }}
-                            className={`w-full text-left px-2 py-1 rounded-lg text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
-                              sel ? 'bg-amber-500/15 text-amber-300' : 'hover:bg-slate-800 text-slate-300'
-                            }`}
-                          >
-                            <span>#{t}</span>
-                            {sel && <CheckSquare className="w-3.5 h-3.5 text-amber-500" />}
-                          </button>
-                        );
-                      })}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Selector de Filtro de Color Sutil */}
-            <div className="relative inline-block" id="dropdown-filtro-color-notas-wrap">
-              <button
-                type="button"
-                id="btn-filtro-color-notas"
-                onClick={() => setDropdownColorAbierto(!dropdownColorAbierto)}
-                className="h-9 w-9 rounded-xl text-slate-400 hover:bg-slate-800/60 bg-[#0D1526] border border-slate-800/80 hover:border-sky-500/40 transition-colors flex items-center justify-center cursor-pointer"
-                title="Filtrar por color / tono"
-                aria-label="Filtrar por color"
-              >
-                <span className="w-3.5 h-3.5 rounded-full bg-sky-400/80 border border-sky-300/60 inline-block"></span>
-              </button>
-
-              {dropdownColorAbierto && (
-                <div
-                  id="dropdown-color-notas-menu"
-                  className="absolute right-0 mt-1 w-56 max-w-[calc(100vw-24px)] max-h-80 overflow-y-auto custom-scrollbar bg-[#0D1526] rounded-xl shadow-[0_10px_25px_-5px_rgba(2,6,23,0.85)] border border-slate-800/80 p-2 z-50 transition-opacity duration-150 ease-out"
+                  <Layers className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  id="btn-vista-notas-lista"
+                  onClick={() => setModoVista('lista')}
+                  aria-pressed={modoVista === 'lista'}
+                  className={`h-6 w-6 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                    modoVista === 'lista'
+                      ? 'text-sky-200 bg-sky-500/15 border border-sky-500/30 shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent'
+                  }`}
+                  title="Vista Lista Compacta"
+                  aria-label="Vista Lista"
                 >
-                  <div className="text-[10px] font-bold text-slate-400 px-2 py-1 uppercase tracking-wider">
-                    Filtrar por Tono
-                  </div>
-                  {TONOS_16.map((tono) => (
-                    <button
-                      key={tono.id}
-                      type="button"
-                      onClick={() => {
-                        setColorFiltro(tono.id);
-                        setDropdownColorAbierto(false);
-                      }}
-                      className={`w-full text-left px-2 py-1 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors duration-150 cursor-pointer ${
-                        colorFiltro === tono.id
-                          ? 'bg-sky-500/15 text-sky-300 border border-sky-500/40 font-semibold'
-                          : 'hover:bg-slate-800 text-slate-300 border border-transparent'
-                      }`}
-                    >
-                      <span className={`w-3 h-3 rounded-full ${tono.dot}`}></span>
-                      <span>{tono.label}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+                  <FileText className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
 
-            {/* Botón Limpiar Filtros */}
-            {hayFiltrosActivos && (
+              <span
+                role="separator"
+                aria-orientation="vertical"
+                className="w-px h-4 bg-white/[0.07] mx-0.5 shrink-0"
+              />
+
+              {/* Acción Primaria Única en Cobalt: + Nueva Nota */}
               <button
                 type="button"
-                id="btn-limpiar-filtros-notas"
-                onClick={limpiarTodosLosFiltros}
-                className="h-9 px-3 rounded-xl text-xs font-semibold text-rose-400 bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/60 transition-colors flex items-center justify-center gap-1 cursor-pointer"
-                title="Restablecer todos los filtros"
-                aria-label="Restablecer filtros"
+                id="btn-nueva-nota-principal"
+                onClick={() => {
+                  setNotaEnEdicion(null);
+                  setModalAbierto(true);
+                }}
+                className="h-7 px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+                title="Crear nota detallada con modal 360°"
               >
-                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span className="hidden sm:inline">Limpiar</span>
+                <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>Nueva</span>
+                <span className="hidden sm:inline">Nota</span>
               </button>
-            )}
+            </div>
           </div>
-        </div>
+        </header>
 
         {/* Carrusel Deslizable de Blocks para Móviles (< md) */}
         <CarruselCuadernosMovil
@@ -1409,7 +1523,7 @@ export const VisorNotas: React.FC = () => {
         </div>
 
         {/* CONTENEDOR DE SCROLL: NOTAS FIJADAS Y OTRAS NOTAS */}
-        <div id="contenedor-scroll-notas" className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-2.5 sm:px-6 pt-2 sm:pt-3 pb-28 md:pb-8 space-y-3.5 sm:space-y-6">
+        <div id="contenedor-scroll-notas" className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-2.5 sm:px-6 pt-2 sm:pt-3 pb-24 md:pb-8 space-y-3.5 sm:space-y-6">
           {/* SECCIÓN: NOTAS FIJADAS */}
           {notasFijadas.length > 0 && (
             <div id="seccion-notas-fijadas" className="space-y-2.5 sm:space-y-3">
@@ -1529,32 +1643,77 @@ export const VisorNotas: React.FC = () => {
             </div>
           )}
 
-          {/* ESTADO VACÍO */}
-          {notasFijadas.length === 0 && notasOtras.length === 0 && notasConseguidasWishlist.length === 0 && (
-            <div id="notas-empty-state" className="flex flex-col items-center justify-center py-20 text-center px-4">
-              <div className="w-12 h-12 rounded-2xl bg-[#0D1526] border border-slate-800/80 text-sky-400 flex items-center justify-center mb-3">
-                <FileText className="w-6 h-6 text-sky-400" strokeWidth={1.75} />
-              </div>
-              <h3 className="text-sm font-bold text-slate-100">
-                {blockActivo ? `No hay notas en "${blockActivo}"` : 'Tu espacio de notas está vacío'}
-              </h3>
-              <p className="text-xs text-slate-400 max-w-md mt-1 font-normal">
-                {blockActivo
-                  ? 'Usa la barra superior para capturar tu primera nota dentro de este cuaderno.'
-                  : 'Captura ideas rápidas, listas de tareas y archivos vinculados a tus proyectos.'}
-              </p>
-              <button
-                type="button"
-                onClick={() => setQuickExpanded(true)}
-                className="mt-3.5 h-10 inline-flex items-center gap-1.5 px-4 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition-colors cursor-pointer"
+          {/* ESTADO VACÍO EDITORIAL UNIFICADO (REQ-UX-NOTAS-04) */}
+          {notasFijadas.length === 0 && notasOtras.length === 0 && notasConseguidasWishlist.length === 0 && (() => {
+            const tieneFiltrosActivosVista = Boolean(busqueda.trim()) || filtrosSecundariosActivosCount > 0;
+            return (
+              <div
+                id="notas-empty-state"
+                className="portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-10 px-6 text-center max-w-md mx-auto w-full my-8"
               >
-                <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Crear primera nota</span>
-              </button>
-            </div>
-          )}
+                {tieneFiltrosActivosVista ? (
+                  <Search className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <FileText className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
+                )}
+                <h3 className="text-sm font-semibold text-slate-200 mb-1">
+                  {tieneFiltrosActivosVista
+                    ? 'Sin resultados con los filtros activos'
+                    : blockActivo === '__sin_block__'
+                      ? 'Sin notas sueltas'
+                      : blockActivo
+                        ? `No hay notas en "${blockActivo}"`
+                        : 'Tu espacio de notas está vacío'}
+                </h3>
+                <p className="text-xs text-slate-400 leading-relaxed mb-4">
+                  {tieneFiltrosActivosVista
+                    ? 'No se encontraron notas que coincidan con tu búsqueda, etiquetas, tono o atributos seleccionados.'
+                    : blockActivo
+                      ? 'Crea tu primera nota dentro de este cuaderno para empezar a organizar tus ideas.'
+                      : 'Captura ideas rápidas, checklists, deseos y archivos vinculados a tus proyectos.'}
+                </p>
+                {tieneFiltrosActivosVista ? (
+                  <button
+                    type="button"
+                    onClick={limpiarTodosLosFiltros}
+                    className="h-8 px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Limpiar filtros</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotaEnEdicion(null);
+                      setModalAbierto(true);
+                    }}
+                    className="h-8 px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Nueva Nota</span>
+                  </button>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
+
+      {/* FAB Flotante Cobalt Exclusivo Móvil (REQ-UX-NOTAS-04) */}
+      <button
+        type="button"
+        id="fab-nueva-nota-movil"
+        onClick={() => {
+          setNotaEnEdicion(null);
+          setModalAbierto(true);
+        }}
+        aria-label="Nueva Nota"
+        title="Crear nueva nota"
+        className="fixed bottom-20 right-4 z-30 w-11 h-11 rounded-full bg-sky-500/90 hover:bg-sky-400 text-white shadow-lg shadow-sky-500/25 flex items-center justify-center md:hidden transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/80"
+      >
+        <Plus className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
+      </button>
 
       {/* Modal Declarativo Bento Único para Transacción de Deseo (Single Instance) */}
       {notaParaConvertirGasto && (

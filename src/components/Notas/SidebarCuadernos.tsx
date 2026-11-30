@@ -58,7 +58,7 @@ export interface SidebarCuadernosProps {
   subFiltros?: SubFiltroRapido[];
   onToggleSubFiltro?: (filtro: SubFiltroRapido) => void;
   subFiltro?: SubFiltroRapido | '' | SubFiltroRapido[];
-  setSubFiltro?: (filtro: any) => void;
+  setSubFiltro?: (filtro: SubFiltroRapido | '' | SubFiltroRapido[]) => void;
   cuadernosMeta: Record<string, CuadernoMeta>;
   onAbrirModalCrear: () => void;
   onEliminarCuaderno?: (nombreBlock: string) => void;
@@ -228,19 +228,19 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
             onClick={() => seleccionarBlock(null, esMovil)}
             title={colapsado ? `Todas las Notas (${conteoPorBlock.__todas__ || 0})` : undefined}
             className={`w-full flex items-center ${
-              colapsado ? 'justify-center p-2.5' : `justify-between px-3 ${esMovil ? 'min-h-[44px] py-2.5' : 'py-2'}`
-            } rounded-xl text-xs font-semibold transition-[transform,colors] duration-150 active:scale-[0.98] cursor-pointer ${
+              colapsado ? 'justify-center p-2' : `justify-between px-2.5 ${esMovil ? 'min-h-[44px] py-2.5' : 'py-1.5'}`
+            } rounded-lg text-xs font-medium transition-[transform,colors] duration-150 active:scale-[0.98] cursor-pointer ${
               blockActivo === null
-                ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40 shadow-sm'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 border border-transparent'
+                ? 'bg-sky-500/15 text-sky-200 border border-sky-500/30 font-semibold'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent'
             }`}
           >
-            <div className={`flex items-center gap-2.5 ${colapsado ? 'justify-center' : 'min-w-0'}`}>
-              <Layers className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={1.75} />
+            <div className={`flex items-center gap-2 ${colapsado ? 'justify-center' : 'min-w-0'}`}>
+              <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               {!colapsado && <span className="truncate whitespace-nowrap transition-opacity duration-150">Todas las Notas</span>}
             </div>
             {!colapsado && (
-              <span className="font-mono tabular-nums text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 shrink-0">
+              <span className="font-mono tabular-nums text-[10.5px] px-1.5 py-0.5 rounded-md bg-[#040711]/70 border border-slate-800/80 text-slate-300 shrink-0">
                 {conteoPorBlock.__todas__ || 0}
               </span>
             )}
@@ -255,27 +255,27 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
             onDrop={(e) => !esMovil && handleDrop(e, '__sin_block__')}
             title={colapsado ? `Notas Sueltas (${conteoPorBlock.__sin_block__ || 0})` : undefined}
             className={`w-full flex items-center ${
-              colapsado ? 'justify-center p-2.5' : `justify-between px-3 ${esMovil ? 'min-h-[44px] py-2.5' : 'py-2'}`
-            } rounded-xl text-xs font-semibold transition-[transform,colors] duration-150 active:scale-[0.98] cursor-pointer relative ${
+              colapsado ? 'justify-center p-2' : `justify-between px-2.5 ${esMovil ? 'min-h-[44px] py-2.5' : 'py-1.5'}`
+            } rounded-lg text-xs font-medium transition-[transform,colors] duration-150 active:scale-[0.98] cursor-pointer relative ${
               dragOverTarget === '__sin_block__'
                 ? 'bg-sky-950/70 border-2 border-sky-400 border-dashed scale-[1.03] shadow-[0_0_20px_rgba(56,189,248,0.45)] ring-2 ring-sky-400/50 text-sky-200'
                 : blockActivo === '__sin_block__'
-                ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40 shadow-sm'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 border border-transparent'
+                ? 'bg-sky-500/15 text-sky-200 border border-sky-500/30 font-semibold'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent'
             }`}
           >
-            <div className={`flex items-center gap-2.5 pointer-events-none ${colapsado ? 'justify-center' : 'min-w-0'}`}>
-              <FileText className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={1.75} />
+            <div className={`flex items-center gap-2 pointer-events-none ${colapsado ? 'justify-center' : 'min-w-0'}`}>
+              <FileText className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               {!colapsado && <span className="truncate whitespace-nowrap transition-opacity duration-150">Notas Sueltas</span>}
             </div>
             {!colapsado && (
-              <span className="font-mono tabular-nums text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 shrink-0 pointer-events-none">
+              <span className="font-mono tabular-nums text-[10.5px] px-1.5 py-0.5 rounded-md bg-[#040711]/70 border border-slate-800/80 text-slate-300 shrink-0 pointer-events-none">
                 {conteoPorBlock.__sin_block__ || 0}
               </span>
             )}
             {colapsado && dragOverTarget === '__sin_block__' && (
               <div className="absolute left-full ml-2.5 px-3 py-1.5 rounded-xl bg-[#0D1526] border border-sky-400/80 shadow-[0_0_20px_rgba(56,189,248,0.35)] text-xs text-sky-200 font-bold whitespace-nowrap z-50 pointer-events-none flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
+                <FileText className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
                 <span>Mover a Notas Sueltas</span>
               </div>
             )}
@@ -283,7 +283,7 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
         </nav>
 
         {/* Lista de Cuadernos Temáticos */}
-        <div className="pt-2 border-t border-slate-800/60 space-y-1">
+        <div className="pt-2.5 border-t border-white/[0.06] space-y-1">
           {!colapsado && (
             <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between">
               <span>Cuadernos Temáticos</span>
@@ -322,20 +322,20 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
                   title={tooltipTexto}
                   className={`w-full flex items-center ${
                     colapsado
-                      ? 'justify-center p-2.5'
-                      : `justify-between px-3 ${esMovil ? 'min-h-[44px] py-2' : 'py-1.5'}`
-                  } rounded-xl text-xs font-medium transition-[transform,colors] duration-150 active:scale-[0.98] cursor-pointer group relative ${
+                      ? 'justify-center p-2'
+                      : `justify-between px-2.5 ${esMovil ? 'min-h-[44px] py-2' : 'py-1.5'}`
+                  } rounded-lg text-xs font-medium transition-[transform,colors] duration-150 active:scale-[0.98] cursor-pointer group relative ${
                     isDragOver
                       ? 'bg-sky-950/80 border-2 border-sky-400 border-dashed scale-[1.03] shadow-[0_0_20px_rgba(56,189,248,0.5)] ring-2 ring-sky-400/50 z-20 text-sky-200'
                       : activo
-                      ? 'bg-sky-500/15 text-sky-300 border border-sky-500/40 shadow-sm font-semibold before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:bg-sky-400 before:rounded-r before:shadow-[0_0_12px_#38bdf8]'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent'
+                      ? 'bg-sky-500/15 text-sky-200 border border-sky-500/30 font-semibold'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent'
                   }`}
                 >
                   <div className={`flex items-center gap-2 pointer-events-none ${colapsado ? 'justify-center' : 'min-w-0'}`}>
                     <IconoComponent
                       className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
-                        isDragOver ? 'scale-125 text-sky-300' : activo ? 'text-sky-400' : 'text-slate-500 group-hover:text-slate-300 group-hover:scale-110'
+                        isDragOver ? 'scale-125 text-sky-300' : activo ? 'text-sky-300' : 'text-slate-500 group-hover:text-slate-300'
                       }`}
                       strokeWidth={1.75}
                     />
@@ -344,7 +344,7 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
                   {!colapsado && (
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span
-                        className={`font-mono tabular-nums text-[10.5px] px-2 py-0.5 rounded-full bg-slate-900/80 text-slate-400 pointer-events-none ${
+                        className={`font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded-md bg-[#040711]/70 border border-slate-800/80 text-slate-400 pointer-events-none ${
                           !esMovil && onEliminarCuaderno && !isDragOver ? 'group-hover:hidden' : ''
                         }`}
                       >
@@ -388,7 +388,7 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
   const renderAccesosRapidos = (esMovil: boolean) => {
     const colapsado = esMovil ? false : isCollapsed;
     return (
-      <div className="pt-3 border-t border-slate-800/60 space-y-2">
+      <div className="pt-3 border-t border-white/[0.06] space-y-2">
         {!colapsado && (
           <span className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
             Accesos Rápidos
@@ -407,12 +407,12 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
                 type="button"
                 onClick={() => handleToggleFiltro(id)}
                 title={label}
-                className={`${esMovil ? 'min-h-[44px] px-3 py-2' : 'p-2'} rounded-xl text-left border flex items-center gap-1.5 cursor-pointer hover:bg-slate-800/50 hover:border-slate-700/60 transition-[transform,colors] duration-150 active:scale-95 ${
+                className={`${esMovil ? 'min-h-[44px] px-3 py-2' : 'px-2 py-1.5'} rounded-lg text-left border flex items-center gap-1.5 cursor-pointer hover:bg-white/[0.04] hover:border-white/[0.1] transition-[transform,colors] duration-150 active:scale-95 ${
                   colapsado ? 'justify-center w-full' : ''
                 } ${
                   activo
                     ? activeClass
-                    : 'border-slate-800 bg-slate-900/40 text-slate-400 hover:text-slate-200'
+                    : 'border-white/[0.06] bg-[#040711]/60 text-slate-400 hover:text-slate-200'
                 }`}
               >
                 <Icono className={`w-3.5 h-3.5 shrink-0 ${iconClass}`} strokeWidth={1.75} />
@@ -429,8 +429,8 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
     <>
       <aside
         id="sidebar-blocks-notas"
-        className={`hidden md:flex flex-col shrink-0 h-full bg-[#080D1A] border-r border-slate-800/60 justify-between overflow-y-auto custom-scrollbar select-none spring-sidebar ${
-          isCollapsed ? 'w-16 p-2' : 'w-64 p-3'
+        className={`hidden md:flex flex-col shrink-0 h-full bg-[#040711] border-r border-white/[0.06] justify-between overflow-y-auto custom-scrollbar select-none spring-sidebar ${
+          isCollapsed ? 'w-14 p-2' : 'w-60 p-3'
         }`}
       >
         <div className="space-y-4">
@@ -438,17 +438,18 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
           <div className={`flex items-center ${isCollapsed ? 'flex-col gap-2' : 'justify-between'}`}>
             {!isCollapsed ? (
               <>
-                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-400 min-w-0">
-                  <BookOpen className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={1.75} />
-                  <span className="truncate whitespace-nowrap transition-opacity duration-150">Blocks & Cuadernos</span>
+                <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-400 min-w-0">
+                  <BookOpen className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate whitespace-nowrap transition-opacity duration-150">Cuadernos</span>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     id="btn-crear-nuevo-block"
                     onClick={onAbrirModalCrear}
-                    className="p-1.5 rounded-lg bg-slate-800/60 hover:bg-sky-500/20 text-slate-300 hover:text-sky-300 border border-slate-700/60 transition-[transform,colors] duration-150 active:scale-90 cursor-pointer"
+                    className="h-7 w-7 rounded-lg text-slate-400 hover:text-sky-300 bg-transparent hover:bg-white/[0.06] border border-transparent hover:border-white/[0.08] flex items-center justify-center transition active:scale-90 cursor-pointer"
                     title="Crear Nuevo Cuaderno"
+                    aria-label="Crear Nuevo Cuaderno"
                   >
                     <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
                   </button>
@@ -456,31 +457,34 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
                     type="button"
                     id="btn-colapsar-sidebar"
                     onClick={toggleCollapse}
-                    className="p-1.5 rounded-lg bg-slate-800/60 hover:bg-slate-700/80 text-slate-400 hover:text-slate-200 border border-slate-700/60 transition-[transform,colors] duration-150 active:scale-90 cursor-pointer"
+                    className="h-7 w-7 rounded-lg text-slate-400 hover:text-slate-200 bg-transparent hover:bg-white/[0.06] border border-transparent hover:border-white/[0.08] flex items-center justify-center transition active:scale-90 cursor-pointer"
                     title="Colapsar menú lateral"
+                    aria-label="Colapsar menú lateral"
                   >
                     <ChevronLeft className="w-3.5 h-3.5 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] rotate-0" strokeWidth={1.75} />
                   </button>
                 </div>
               </>
             ) : (
-              <div className="flex flex-col items-center gap-2 w-full">
+              <div className="flex flex-col items-center gap-1.5 w-full">
                 <button
                   type="button"
                   id="btn-expandir-sidebar"
                   onClick={toggleCollapse}
-                  className="p-2 rounded-xl bg-slate-800/60 hover:bg-sky-500/20 text-slate-400 hover:text-sky-300 border border-slate-700/60 transition-[transform,colors] duration-150 active:scale-90 cursor-pointer"
+                  className="h-7 w-7 rounded-lg text-slate-400 hover:text-sky-300 bg-transparent hover:bg-white/[0.06] border border-white/[0.06] flex items-center justify-center transition active:scale-90 cursor-pointer"
                   title="Expandir menú lateral"
+                  aria-label="Expandir menú lateral"
                 >
-                  <ChevronLeft className="w-4 h-4 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] rotate-180" strokeWidth={1.75} />
+                  <ChevronLeft className="w-3.5 h-3.5 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] rotate-180" strokeWidth={1.75} />
                 </button>
                 <button
                   type="button"
                   onClick={onAbrirModalCrear}
-                  className="p-2 rounded-xl bg-slate-800/60 hover:bg-sky-500/20 text-slate-300 hover:text-sky-300 border border-slate-700/60 transition-[transform,colors] duration-150 active:scale-90 cursor-pointer"
+                  className="h-7 w-7 rounded-lg text-slate-400 hover:text-sky-300 bg-transparent hover:bg-white/[0.06] border border-white/[0.06] flex items-center justify-center transition active:scale-90 cursor-pointer"
                   title="Crear Nuevo Cuaderno"
+                  aria-label="Crear Nuevo Cuaderno"
                 >
-                  <FolderPlus className="w-4 h-4" strokeWidth={1.75} />
+                  <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </button>
               </div>
             )}
@@ -505,24 +509,24 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
             <div
               id="drawer-cuadernos-movil"
               onClick={(e) => e.stopPropagation()}
-              className="w-full bg-[#0D1526] border-t border-slate-700/60 rounded-t-3xl max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl pb-[calc(env(safe-area-inset-bottom)+0.75rem)]"
+              className="w-full bg-[#0D1526] border-t border-white/[0.08] rounded-t-3xl max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl pb-[calc(env(safe-area-inset-bottom)+0.75rem)]"
             >
               {/* Drag handle táctil */}
               <div className="mx-auto mt-2.5 mb-1 h-1.5 w-12 rounded-full bg-slate-700/70 shrink-0" />
 
               {/* Cabecera del Bottom Sheet */}
-              <div className="px-4 py-2 border-b border-slate-800/60 flex items-center justify-between shrink-0">
+              <div className="px-4 py-2 border-b border-white/[0.06] flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
-                  <BookOpen className="w-4 h-4 text-sky-400" strokeWidth={1.75} />
+                  <BookOpen className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
                   <span>Blocks & Cuadernos</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => onCerrarDrawerMovil?.()}
                   aria-label="Cerrar cuadernos"
-                  className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-100 hover:bg-slate-800/70 active:scale-90 transition cursor-pointer"
+                  className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] active:scale-90 transition cursor-pointer"
                 >
-                  <X className="w-4 h-4" strokeWidth={1.75} />
+                  <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </button>
               </div>
 
@@ -533,7 +537,7 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
               </div>
 
               {/* Pie fijo con acción ergonómica de creación */}
-              <div className="px-4 pt-2.5 border-t border-slate-800/60 shrink-0">
+              <div className="px-4 pt-2.5 border-t border-white/[0.06] shrink-0">
                 <button
                   type="button"
                   id="btn-drawer-nuevo-cuaderno"
@@ -541,10 +545,10 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
                     onCerrarDrawerMovil?.();
                     onAbrirModalCrear();
                   }}
-                  className="w-full h-10 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 font-semibold text-xs flex items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer"
+                  className="w-full h-10 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/30 font-semibold text-xs flex items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer"
                 >
-                  <FolderPlus className="w-4 h-4" strokeWidth={1.75} />
-                  <span>+ Nuevo Cuaderno</span>
+                  <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Nuevo Cuaderno</span>
                 </button>
               </div>
             </div>
@@ -575,7 +579,7 @@ export const CarruselCuadernosMovil: React.FC<CarruselCuadernosMovilProps> = ({
   onAbrirDrawerMovil
 }) => {
   return (
-    <div className="md:hidden shrink-0 bg-[#0D1526] border-b border-slate-800/40 px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto [&::-webkit-scrollbar]:hidden snap-x select-none overscroll-contain h-12">
+    <div className="md:hidden shrink-0 bg-[#040711] border-b border-white/[0.06] px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto [&::-webkit-scrollbar]:hidden snap-x select-none overscroll-contain h-11">
       {onAbrirDrawerMovil && (
         <button
           type="button"
@@ -583,19 +587,19 @@ export const CarruselCuadernosMovil: React.FC<CarruselCuadernosMovilProps> = ({
           onClick={onAbrirDrawerMovil}
           aria-label="Abrir cuadernos"
           title="Abrir cuadernos y accesos rápidos"
-          className="min-w-[40px] h-9 px-2.5 rounded-xl bg-slate-900/90 border border-slate-700/70 text-sky-300 flex items-center justify-center gap-1.5 shrink-0 snap-start active:scale-95 transition cursor-pointer"
+          className="h-8 px-2.5 rounded-lg bg-[#0D1526]/90 border border-slate-800/80 text-sky-300 flex items-center justify-center gap-1.5 shrink-0 snap-start active:scale-95 transition cursor-pointer"
         >
-          <BookOpen className="w-4 h-4" strokeWidth={1.75} />
+          <BookOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
           <span className="text-[11px] font-semibold">Blocks</span>
         </button>
       )}
       <button
         type="button"
         onClick={() => setBlockActivo(null)}
-        className={`h-9 px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 shrink-0 snap-start ${
+        className={`h-8 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 shrink-0 snap-start ${
           blockActivo === null
-            ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
-            : 'text-slate-400 bg-slate-900 border border-slate-800'
+            ? 'bg-sky-500/15 text-sky-200 border border-sky-500/30 font-semibold'
+            : 'text-slate-400 bg-[#0D1526]/70 border border-slate-800/80'
         }`}
       >
         <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -604,10 +608,10 @@ export const CarruselCuadernosMovil: React.FC<CarruselCuadernosMovilProps> = ({
       <button
         type="button"
         onClick={() => setBlockActivo('__sin_block__')}
-        className={`h-9 px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 shrink-0 snap-start ${
+        className={`h-8 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 shrink-0 snap-start ${
           blockActivo === '__sin_block__'
-            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-            : 'text-slate-400 bg-slate-900 border border-slate-800'
+            ? 'bg-sky-500/15 text-sky-200 border border-sky-500/30 font-semibold'
+            : 'text-slate-400 bg-[#0D1526]/70 border border-slate-800/80'
         }`}
       >
         <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -622,10 +626,10 @@ export const CarruselCuadernosMovil: React.FC<CarruselCuadernosMovilProps> = ({
             key={b}
             type="button"
             onClick={() => setBlockActivo(activo ? null : b)}
-            className={`h-9 px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 shrink-0 snap-start ${
+            className={`h-8 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 shrink-0 snap-start ${
               activo
-                ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
-                : 'text-slate-400 bg-slate-900 border border-slate-800'
+                ? 'bg-sky-500/15 text-sky-200 border border-sky-500/30 font-semibold'
+                : 'text-slate-400 bg-[#0D1526]/70 border border-slate-800/80'
             }`}
           >
             <IconoComponent className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -640,9 +644,9 @@ export const CarruselCuadernosMovil: React.FC<CarruselCuadernosMovilProps> = ({
         type="button"
         onClick={onAbrirModalCrear}
         aria-label="Nuevo Cuaderno"
-        className="h-9 min-w-[40px] px-2.5 rounded-xl text-[11px] font-bold text-sky-300 bg-sky-950/40 border border-sky-500/30 whitespace-nowrap flex items-center justify-center gap-1.5 cursor-pointer shrink-0 snap-start active:scale-95 transition"
+        className="h-8 px-2.5 rounded-lg text-[11px] font-semibold text-sky-300 bg-sky-500/15 border border-sky-500/30 whitespace-nowrap flex items-center justify-center gap-1.5 cursor-pointer shrink-0 snap-start active:scale-95 transition"
       >
-        <FolderPlus className="w-4 h-4" strokeWidth={1.75} />
+        <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
         <span>Nuevo</span>
       </button>
     </div>

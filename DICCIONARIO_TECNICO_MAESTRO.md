@@ -12106,3 +12106,77 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewFinanzas-*.js` en **103.48 kB** gzip 22.10 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-NOTAS-01: Refinamiento Quirúrgico de Toolbar y Controles de Filtro en Vista Notas (Paridad Editorial con Preservación 100% de Funciones)] (Fase 8.64)
+
+#### 1. Toolbar Ejecutiva Unificada de 1 Línea (`src/components/Notas/VisorNotas.tsx`)
+- **Consolidación Estructural:** Reemplazadas las 2 barras superiores apiladas (header de título/vista/CTA + barra secundaria de búsqueda y dropdowns sueltos) por una única barra ejecutiva fija (`min-h-[44px] sm:h-12 sticky top-0 z-30 overflow-visible bg-[#040711] border-b border-white/[0.06]`) con semántica `role="toolbar"`, `role="group"`, separadores `w-px h-4 bg-white/[0.07]`, iconos Lucide uniformes (`w-3.5 h-3.5`, `strokeWidth={1.75}`) y `font-mono tabular-nums`.
+- **Controles Directos Siempre Visibles:** Identidad y cuaderno activo, contador reactivo `#badge-total-notas` (`visibles/total` con filtros activos o total), buscador compacto Ghost `h-7` (`#input-busqueda-notas` + `#btn-limpiar-busqueda-notas`), botón Ghost de filtros `#btn-filtros-notas` con punto Cobalt + contador tabular, reset condicional `#btn-limpiar-filtros-notas` (`RotateCcw`, enlazado al atajo `'pmo:clear-filters'` / `X`), conmutador compacto de vista Masonry/Lista (`#btn-vista-notas-masonry`, `#btn-vista-notas-lista`) y acción primaria única Cobalt `#btn-nueva-nota-principal` (`+ Nueva Nota`).
+- **Popover Unificado de Filtros (`#popover-filtros-unificados-notas`):** Superficie `bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl p-3.5`, cierre LIFO con `Escape` y clic fuera, sin `overflow-hidden` en el contenedor padre que recorte el panel, agrupando 100% de filtros secundarios: **Tipo y Atributos** (`Fijadas`, `Checklists`, `Wishlist`, `Vinculadas`, `Adjuntos`), **Etiquetas** (buscador `#input-buscar-crear-filtro-tag` + multi-selección en `#lista-etiquetas-filtro-dropdown` + limpiar tags) y **Color / Tono** (`TONOS_16`).
+- **Erradicación de `any`:** Eliminadas las 2 coerciones `any` preexistentes en `VisorNotas.tsx` (`(b: unknown)` y `as unknown as Partial<NotaRecord>`).
+
+#### 2. Certificación QA y Preservación de Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en `ViewNotas.tsx` y `VisorNotas.tsx` (`ZERO_ANY_OK`, 0 coincidencias).
+- **Límite de Alcance:** Intactos `TarjetaNota.tsx`, `EditorNotaModal.tsx`, `SidebarCuadernos.tsx`, caja Quick Note y persistencia Dexie/Supabase.
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewNotas-*.js` en **86.08 kB** gzip 20.60 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-NOTAS-02: Refinamiento Visual de TarjetaNota.tsx y SidebarCuadernos.tsx bajo Estándar .portal-surface (Preservación 100% de Funciones, 16 Tonos/#HEX, Checklists, Wishlist y Vínculos Polimórficos)] (Fase 8.65)
+
+#### 1. Tarjetas de Nota con ADN `.portal-surface` (`src/components/Notas/TarjetaNota.tsx`)
+- **Superficie y Barra Lateral de Tono (`w-1`):** Migración de los modos **Masonry** y **Lista** a `portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 pl-4 relative group transition-colors duration-200`, representando tanto los 16 tonos Tailwind canónicos (`COLOR_BARRA_TONO`) como colores personalizados `#HEX` (`HEX_COLOR_REGEX`) mediante la barra lateral absoluta `w-1 rounded-l-xl pointer-events-none` sin comprometer el contraste del texto.
+- **Jerarquía, Sub-Cajas y Chips Oscuros Contrastados:** Código legado (`NOT-XXX`) en pill violeta canónica (`bg-violet-500/15 text-violet-300 border-violet-500/30`), título firme (`font-bold text-slate-100 group-hover:text-sky-300`), Checklist interactivo y bloque Wishlist encapsulados en sub-cajas `bg-[#040711]/60 border-slate-800/80 rounded-lg` con barras `h-1.5 bg-slate-800/60`, vínculos polimórficos y menciones `@PROY/@TAR/@GAS/@ACT` preservados al 100%, más chips profundos `bg-[#040711]/70 border-slate-800/80 font-mono tabular-nums` para cuaderno, etiquetas, fecha y adjuntos.
+- **Hover Puro Desktop en Acciones Secundarias:** Copiar (`serializarNotaATextoPlano`), Editar, Eliminar y Pin (cuando no está fijada) con `opacity-80 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100`, manteniendo siempre visible el indicador `Pin` ámbar cuando la nota está fijada. Memoización `arePropsEqual` intacta.
+
+#### 2. Sidebar de Cuadernos y Carrusel Móvil (`src/components/Notas/SidebarCuadernos.tsx`)
+- Unificación del panel lateral (`#sidebar-blocks-notas`), Drawer móvil y `CarruselCuadernosMovil` con bordes `border-white/[0.06]`, estado activo Cobalt (`bg-sky-500/15 text-sky-200 border border-sky-500/30`), iconos uniformes (`w-3.5 h-3.5`, `strokeWidth={1.75}`) y contadores en `font-mono tabular-nums`, preservando drag-and-drop, accesos rápidos multi-select y gestión de cuadernos, más eliminación de la coerción `any` en `setSubFiltro`.
+
+#### 3. Certificación QA y Desempeño
+- **Cero Coerciones `any`:** Verificado estáticamente en `TarjetaNota.tsx` y `SidebarCuadernos.tsx` (`ZERO_ANY_OK`, 0 coincidencias).
+- **Límite de Alcance:** Intactos `VisorNotas.tsx`, `EditorNotaModal.tsx` y servicios Dexie/Supabase.
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewNotas-*.js` en **85.79 kB** gzip 20.13 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-NOTAS-03: Refinamiento Visual y Ergonómico de EditorNotaModal.tsx bajo Estándar .portal-surface (Preservación 100% de Markdown, Checklists, Wishlist, 16 Tonos/#HEX, Vínculos Polimórficos y Adjuntos)] (Fase 8.66)
+
+#### 1. Chasis `.portal-surface`, Franja de Tono y Cabecera (`src/components/Notas/EditorNotaModal.tsx`)
+- **Contenedor y Acento de Tono:** Backdrop `bg-slate-950/75 backdrop-blur-sm` y panel principal `portal-surface bg-[#0D1526]/95 border border-slate-800/80 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden` coronado por una franja superior fina `h-1 w-full` dinámica que proyecta cualquiera de los **16 tonos Tailwind canónicos + Pizarra Base + color personalizado `#HEX`** (`resolverHexTema`).
+- **Cabecera Compacta:** Código legado (`NOT-XXX` / `NUEVA NOTA`) en pill violeta canónica (`bg-violet-500/15 text-violet-300 border-violet-500/30`), selector de cuaderno discreto (`bg-[#040711]/70`), selector ampliado de 16 tonos + input `type="color"` (`#HEX`) sobre `bg-[#0B1221]/95 backdrop-blur-xl`, y botones Ghost uniformes (`w-7 h-7`, `w-3.5 h-3.5`, `strokeWidth={1.75}`) para Copiar (`serializarNotaATextoPlano`), Fijar y Cerrar.
+
+#### 2. Carril Segmentado Cobalt, Sub-Cajas Profundas y Pie de Modal
+- **Carril de Modos:** Micro-barra editorial con botones Ghost de formato Markdown (`Bold`, `Italic`, `Code`, `List`) y carril segmentado (`bg-white/[0.03] border-white/[0.06] p-0.5 rounded-xl`) con opción activa en Cobalt (`bg-sky-500/15 text-sky-200 border-sky-500/30`) para Preview/Editar, Checklist, Wishlist y Vínculos con contadores tabulares.
+- **Sub-Cajas Profundas (`bg-[#040711]/60 border border-slate-800/80 rounded-xl`):** Encapsulado del editor/preview Markdown, Checklist interactivo (con progreso y barra `h-1.5`), Wishlist inline (moneda, estimado, gastado, prioridad, barra `h-1.5`, tienda y URL en `font-mono tabular-nums`) y chips de vínculos polimórficos.
+- **Pie de Modal y Atajos:** Barra inferior `border-t border-white/[0.06] bg-[#040711]/60` con chips profundos de etiquetas (`#tags`), autocompletado dropup `backdrop-blur-xl`, botón Cancelar Ghost y botón primario Cobalt (`bg-sky-500 hover:bg-sky-400 text-slate-950`), conservando `Escape` LIFO, `Ctrl+Enter` y añadiendo `Ctrl+S` / `Cmd+S`. Eliminadas las 2 coerciones `any` preexistentes (`Partial<NotaRecord>` y normalización estricta de `prioridad`).
+
+#### 3. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en `EditorNotaModal.tsx` (`ZERO_ANY_OK`, 0 coincidencias).
+- **Límite de Alcance:** Intactos `VisorNotas.tsx`, `TarjetaNota.tsx`, `SidebarCuadernos.tsx` y persistencia Dexie/Supabase.
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`EditorNotaModal-*.js` en **49.12 kB** gzip 11.90 kB; `main-*.js` en **447.73 kB** < 500 kB).
+
+---
+
+### [REQ-UX-NOTAS-04: Paridad Móvil Táctil (FAB Cobalt, Aire Inferior sobre BottomNavMobile) y Estados Vacíos Editoriales en Notas] (Fase 8.67)
+
+#### 1. Paridad Móvil Táctil (`src/components/Notas/VisorNotas.tsx`)
+- **FAB Flotante Cobalt (`#fab-nueva-nota-movil`, `md:hidden`):** Implementado botón flotante `fixed bottom-20 right-4 z-30 w-11 h-11 rounded-full bg-sky-500/90 hover:bg-sky-400 text-white shadow-lg shadow-sky-500/25 flex items-center justify-center md:hidden` (`aria-label="Nueva Nota"`) conectado directamente a la apertura de `EditorNotaModal` para nueva nota sobre `BottomNavMobile`.
+- **Aire Inferior Móvil:** Normalizado `#contenedor-scroll-notas` con `pb-24 md:pb-8 overscroll-contain` para que las últimas tarjetas nunca queden tapadas por `BottomNavMobile` ni por el FAB.
+
+#### 2. Estado Vacío Editorial Contextual (`#notas-empty-state`)
+- Unificado bajo `portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-10 px-6 text-center max-w-md mx-auto`, icono discreto `w-6 h-6 text-slate-500 mx-auto mb-2.5` (`Search` con filtros activos, `FileText` sin notas, `strokeWidth={1.75}`), mensaje contextual (cuaderno activo / notas sueltas / espacio vacío / filtros sin resultados) y acción directa en Cobalt (`Limpiar filtros` o `Nueva Nota`).
+
+#### 3. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en `VisorNotas.tsx` (`ZERO_ANY_OK`, 0 coincidencias).
+- **Límite de Alcance:** Intactos la Toolbar Ejecutiva y Popover Unificado de `[REQ-UX-NOTAS-01]`, `TarjetaNota.tsx`, `SidebarCuadernos.tsx`, `EditorNotaModal.tsx` y servicios de persistencia.
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **37/37 suites aprobadas (388/388 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewNotas-*.js` en **93.30 kB** gzip 23.01 kB; `main-*.js` en **447.73 kB** < 500 kB).
