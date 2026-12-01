@@ -90,7 +90,6 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
   const {
     actividadEditar,
     esModoDetalle,
-    esEdicionODetalle,
     nombreDisplay,
     categoriaActual,
     nombreColumnaCanonico,
@@ -488,16 +487,16 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
 
           {/* COLUMNA DERECHA: INSPECTOR DE PROPIEDADES */}
           <div className="w-full md:w-[350px] lg:w-[380px] shrink-0 bg-[#080E1C]/80 border-t md:border-t-0 md:border-l border-slate-800/80 overflow-y-auto p-4 sm:p-5 space-y-4 custom-scrollbar text-xs">
-            {/* 1. Categoría / Pilar de Vida */}
+            {/* 1. Categoría / Pilar de Vida (Editable en creación y edición; solo lectura en modo detalle) */}
             <div className="space-y-1.5">
               <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
                 Pilar de Vida
               </label>
-              {esEdicionODetalle ? (
+              {esModoDetalle ? (
                 <div
                   id="flow-cat-badge-readonly"
                   className="p-2.5 rounded-xl bg-[#0D1526] border border-slate-700/70 flex items-center gap-2.5 select-none"
-                  title={`Columna fija: ${nombreColumnaCanonico}`}
+                  title={`Pilar: ${nombreColumnaCanonico}`}
                 >
                   <div className="w-7 h-7 rounded-lg bg-sky-500/10 border border-sky-500/20 flex items-center justify-center shrink-0 text-sky-400">
                     {categoriaActual.iconoComp ? (
@@ -508,7 +507,7 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                   </div>
                   <div className="flex flex-col min-w-0 flex-1">
                     <span className="text-xs font-bold text-slate-100 truncate">{nombreColumnaCanonico}</span>
-                    <span className="text-[10px] text-slate-400 truncate">Dimensión fijada en edición</span>
+                    <span className="text-[10px] text-slate-400 truncate">Vista de solo lectura</span>
                   </div>
                 </div>
               ) : (

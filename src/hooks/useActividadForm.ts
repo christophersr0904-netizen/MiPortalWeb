@@ -543,7 +543,7 @@ export function useActividadForm({
   const listaGastos = useLiveQuery(() => db.gastos.orderBy('fecha_gasto').reverse().limit(50).toArray()) || [];
 
   const catClaveNormalizada = String(
-    actividadEditar?.categoria_vida || categoria || categoriaInicial || 'SALUD_DEPORTE'
+    categoria || actividadEditar?.categoria_vida || categoriaInicial || 'SALUD_DEPORTE'
   ).toUpperCase().trim();
 
   const categoriaActual =
@@ -552,7 +552,7 @@ export function useActividadForm({
     CATEGORIAS_FLOW[0];
 
   const nombreColumnaCanonico = resolverNombreColumnaCanonico(
-    actividadEditar?.categoria_vida || categoria,
+    categoria || actividadEditar?.categoria_vida,
     categoriaInicial
   );
 
@@ -1006,7 +1006,7 @@ export function useActividadForm({
       codigo_legado: codigoLegado!,
       nombre_actividad: tituloFinal,
       tipo_compromiso: tipoCompromisoFinal,
-      categoria_vida: actividadEditar ? (actividadEditar.categoria_vida || categoria) : categoria,
+      categoria_vida: categoria,
       meta_macro_nombre: metaMacroNombre || undefined,
       unidad_medida: unidadMedida.trim() || undefined,
       meta_objetivo_total: parseFloat(metaTotal) || undefined,

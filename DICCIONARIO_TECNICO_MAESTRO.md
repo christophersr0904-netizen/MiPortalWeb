@@ -12350,3 +12350,18 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **38/38 suites aprobadas (405/405 tests al 100% verde)** (+4 nuevos tests cubriendo proyección `COUNT=30` diaria y `COUNT=5` semanal sin mezclar `UNTIL`, split `FUTURE` en sesión #5 de 30 $\rightarrow$ `#1–#4` + `#5–#30` con `COUNT=4`/`26`, `force_refresh` en 401 y prevención de colisión `codigo_legado` en `CREATE`).
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ModalActividadFlow-*.js` en **62.14 kB**, `useCalendarEngine-*.js` en **68.89 kB**, `ViewCalendario-*.js` en **84.56 kB**, `main-*.js` en **454.46 kB** < 500 kB).
+
+---
+
+### [REQ-FIX-HABITOS-PILAR-EDIT: Habilitar y Persistir el Cambio de Pilar en Modo Edición de Actividades] (Fase 8.76)
+
+#### 1. Causas Raíz Identificadas y Corregidas (`ModalActividadFlow.tsx`, `useActividadForm.ts`)
+- **Selector bloqueado en edición (`ModalActividadFlow.tsx`):** El inspector de propiedades condicionaba el renderizado del selector `<SelectIconicoCobalt>` a `!esEdicionODetalle`, mostrando un badge estático de solo lectura (*"Dimensión fijada en edición"*) al editar cualquier actividad. Corregido para restringir el badge estático únicamente a `esModoDetalle` (`soloLectura || modo === 'detalle'`), dejando el selector interactivo disponible en creación y edición.
+- **Sobrescritura del pilar al guardar (`useActividadForm.ts`):** `handleGuardar` fijaba `categoria_vida: actividadEditar ? (actividadEditar.categoria_vida || categoria) : categoria`, descartando silenciosamente el nuevo pilar elegido. Corregido a `categoria_vida: categoria`, y actualizados `catClaveNormalizada` y `nombreColumnaCanonico` para priorizar el estado reactivo `categoria`.
+- **Sincronización y Reactividad:** `editarActividadConAlcance` (`habitosService.ts`) persiste el nuevo `categoria_vida` en `db.actividades_personales` (`sync_status: 'pending'`), respeta el alcance (`SINGLE` / `FUTURE` / `ALL`), dispara `syncManager.sincronizarTodo()` y `sanitizarActividadPayload` (`syncPayloadSanitizer.ts`) propaga `categoria_vida` a Supabase. Al reactivarse Dexie (`useLiveQuery`), la tarjeta se reubica de inmediato en el nuevo pilar dentro de `TableroHabitos` y `ViewCalendario`.
+
+#### 2. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en los archivos intervenidos (`ZERO_ANY_OK`, 0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **38/38 suites aprobadas (406/406 tests al 100% verde)** (+1 nuevo test en `habitosService.test.ts` verificando la persistencia de `categoria_vida` en Dexie, sincronización y payload remoto Supabase).
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ModalActividadFlow-*.js` en **62.09 kB**, `main-*.js` en **454.46 kB** < 500 kB).

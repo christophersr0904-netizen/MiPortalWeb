@@ -801,6 +801,68 @@ describe('Retención Visual de Hábitos Completados Hoy y Sincronización Calend
       createCalSpy.mockRestore();
       syncTodoSpy.mockRestore();
     });
+
+    it('REQ-FIX-HABITOS-PILAR-EDIT: editar el pilar (categoria_vida) de una actividad existente persiste el nuevo valor en Dexie, sincroniza y respeta alcance', async () => {
+      const { editarActividadConAlcance } = await import('../habitosService');
+      const { syncManager } = await import('../syncManager');
+      const { sanitizarActividadPayload } = await import('../syncPayloadSanitizer');
+      const calendarSync = await import('../calendarSyncService');
+
+      const actividadInicial: import('../../types').ActividadPersonal = {
+        id: 'act-pilar-edit-1',
+        user_id: '00000000-0000-0000-0000-000000000001',
+        codigo_legado: 'ACT-450',
+        nombre_actividad: 'Revisar portafolio ETF',
+        tipo_compromiso: 'PUNTUAL',
+        categoria_vida: 'PERSONAL_DESCANSO',
+        estado: '02_Por_Hacer',
+        racha_actual: 0,
+        fecha_programada: '2026-12-01',
+        hora_inicio: '10:00',
+        duracion_horas: 0.5,
+        agendado_calendar: 'Sí',
+        id_evento_calendar: 'gcal_evt_pilar_450',
+        frecuencia_ciclo: 'NINGUNA',
+        regla_repeticion: '',
+        updated_at: '2026-12-01T08:00:00Z',
+        version: 1,
+        sync_status: 'synced'
+      };
+
+      const putSpy = vi.spyOn(db.actividades_personales, 'put').mockResolvedValue('act-pilar-edit-1');
+      const updCalSpy = vi
+        .spyOn(calendarSync, 'sincronizarActualizacionCalendar')
+        .mockResolvedValue({ success: true, mode: 'API_V3', eventId: 'gcal_evt_pilar_450' });
+      const syncTodoSpy = vi.spyOn(syncManager, 'sincronizarTodo').mockResolvedValue(undefined);
+
+      const res = await editarActividadConAlcance(
+        actividadInicial,
+        { categoria_vida: 'FINANZAS_TRAMITES' },
+        'ALL',
+        '2026-12-01'
+      );
+
+      expect(res.alcanceAplicado).toBe('ALL');
+      expect(res.actividadPrincipal.categoria_vida).toBe('FINANZAS_TRAMITES');
+      expect(res.actividadPrincipal.sync_status).toBe('pending');
+      expect(putSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'act-pilar-edit-1',
+          categoria_vida: 'FINANZAS_TRAMITES',
+          sync_status: 'pending'
+        })
+      );
+      expect(updCalSpy).toHaveBeenCalledTimes(1);
+      expect(syncTodoSpy).toHaveBeenCalledTimes(1);
+
+      // Verificar que el payload hacia Supabase incluye el nuevo pilar
+      const payloadRemoto = sanitizarActividadPayload(res.actividadPrincipal);
+      expect(payloadRemoto.categoria_vida).toBe('FINANZAS_TRAMITES');
+
+      putSpy.mockRestore();
+      updCalSpy.mockRestore();
+      syncTodoSpy.mockRestore();
+    });
   });
 });
 
