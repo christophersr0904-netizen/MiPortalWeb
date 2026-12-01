@@ -32,6 +32,7 @@ interface RequestPayload {
   userId?: string;
   code?: string;
   redirectUri?: string;
+  force_refresh?: boolean;
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {
@@ -248,7 +249,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const expTimestamp = record.expires_at ? new Date(record.expires_at).getTime() : 0;
       const margenSeguridadMs = 2 * 60 * 1000;
 
-      if (record.access_token && expTimestamp - ahora > margenSeguridadMs) {
+      if (!body.force_refresh && record.access_token && expTimestamp - ahora > margenSeguridadMs) {
         return new Response(
           JSON.stringify({
             connected: true,

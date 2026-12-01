@@ -519,6 +519,39 @@ describe('Google Calendar REST API v3 Real Sync [REQ-UI-39-GCAL-REAL-SYNC]', () 
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls[2][0]).toBe(GOOGLE_CALENDAR_API_BASE);
     expect(fetchMock.mock.calls[2][1].headers.Authorization).toBe('Bearer ya29.refreshed-token-2');
+    // Verificar que el reintento tras 401 solicitó force_refresh: true al backend gcal-auth
+    const refreshBody = JSON.parse(String(fetchMock.mock.calls[1][1].body || '{}'));
+    expect(refreshBody).toEqual({ action: 'token', force_refresh: true });
+  });
+
+  it('13. CREATE ignora codigo_legado reciclado en pmo_gcal_event_map para UUID nuevo y ejecuta POST limpio (REQ-UX-RECURRENCIA-07)', async () => {
+    setGoogleCalendarAccessToken('ya29.test-no-collision', 3600);
+    // Simular entrada huérfana histórica con mismo codigo_legado ACT-502 pero distinto UUID
+    localStorage.setItem(
+      GCAL_EVENT_MAP_KEY,
+      JSON.stringify({ 'act-antiguo-eliminado': 'gcal_old_evt_999', 'ACT-502': 'gcal_old_evt_999' })
+    );
+
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: 'gcal_new_fresh_event_777' })
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const actividadNuevaConCodigoReciclado: ActividadPersonal = {
+      ...actividadPuntual,
+      id: 'act-uuid-totalmente-nuevo',
+      codigo_legado: 'ACT-502',
+      id_evento_calendar: undefined
+    };
+
+    const res = await sincronizarCreacionCalendar(actividadNuevaConCodigoReciclado);
+    expect(res.success).toBe(true);
+    expect(res.eventId).toBe('gcal_new_fresh_event_777');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(GOOGLE_CALENDAR_API_BASE);
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
   });
 });
 

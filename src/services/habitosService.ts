@@ -9,7 +9,15 @@ import {
   sincronizarEliminacionCalendar,
   type ResultadoCalendarSync
 } from './calendarSyncService';
+import { syncManager } from './syncManager';
 import { sincronizarMetasInternasHaciaPlanesLocal } from './metasService';
+import {
+  aplicarCountEnRegla,
+  contarOcurrenciasAntesDeFecha,
+  eliminarCountDeRegla,
+  extraerCountDeRegla,
+  normalizarFechaIso
+} from '../utils/recurrenceEngine';
 
 /**
  * ============================================================================
@@ -646,6 +654,7 @@ export async function editarActividadConAlcance(
   fechaReferencia: string
 ): Promise<{
   actividadPrincipal: ActividadPersonal;
+  serieAnteriorRecortada?: ActividadPersonal;
   instanciaDesacoplada?: ActividadPersonal;
   alcanceAplicado: 'SINGLE' | 'FUTURE' | 'ALL';
   calendarResult?: ResultadoCalendarSync;
@@ -657,9 +666,14 @@ export async function editarActividadConAlcance(
   );
 
   const nowIso = new Date().toISOString();
+  const fOrigInicio = normalizarFechaIso(actividadOriginal.fecha_programada);
+  const fRef = normalizarFechaIso(fechaReferencia) || fOrigInicio;
 
-  // Si no es recurrente o el alcance es ALL: mutación directa del registro maestro
-  if (!tieneRecurrencia || alcance === 'ALL') {
+  const esFutureDesdePrimeraOcurrencia =
+    alcance === 'FUTURE' && Boolean(fOrigInicio && fRef && fRef <= fOrigInicio);
+
+  // Si no es recurrente, el alcance es ALL o FUTURE inicia en la 1ra ocurrencia: mutación maestra directa
+  if (!tieneRecurrencia || alcance === 'ALL' || esFutureDesdePrimeraOcurrencia) {
     const actualizada: ActividadPersonal = {
       ...actividadOriginal,
       ...cambios,
@@ -669,6 +683,9 @@ export async function editarActividadConAlcance(
       updated_at: nowIso,
       sync_status: 'pending'
     };
+    if (extraerCountDeRegla(actualizada.regla_repeticion) !== null) {
+      actualizada.fecha_fin = undefined;
+    }
     await db.actividades_personales.put(actualizada);
     let calendarResult: ResultadoCalendarSync | undefined;
     if (actualizada.agendado_calendar === 'Sí' || Boolean(actualizada.id_evento_calendar)) {
@@ -677,22 +694,23 @@ export async function editarActividadConAlcance(
         return undefined;
       });
     }
+    void syncManager.sincronizarTodo().catch(() => {});
     return { actividadPrincipal: actualizada, alcanceAplicado: 'ALL', calendarResult };
   }
 
   if (alcance === 'SINGLE') {
     // Desacoplamiento de instancia:
-    // 1. Excluir fechaReferencia en la serie maestra
+    // 1. Excluir fRef en la serie maestra
     const excepciones = Array.isArray(actividadOriginal.excepciones_fechas)
       ? [...actividadOriginal.excepciones_fechas]
       : [];
-    if (!excepciones.includes(fechaReferencia)) {
-      excepciones.push(fechaReferencia);
+    if (fRef && !excepciones.includes(fRef)) {
+      excepciones.push(fRef);
     }
 
     let nuevaFechaMaestra = actividadOriginal.fecha_programada;
-    if (actividadOriginal.fecha_programada === fechaReferencia) {
-      const baseD = new Date(fechaReferencia + 'T12:00:00');
+    if (fOrigInicio === fRef && fRef) {
+      const baseD = new Date(`${fRef}T12:00:00`);
       baseD.setDate(baseD.getDate() + 1);
       nuevaFechaMaestra = calcularProximaFechaValida(
         formatFechaIsoLocal(baseD),
@@ -712,11 +730,14 @@ export async function editarActividadConAlcance(
     await db.actividades_personales.put(maestraActualizada);
 
     if (actividadOriginal.agendado_calendar === 'Sí' || Boolean(actividadOriginal.id_evento_calendar)) {
-      sincronizarEliminacionCalendar(maestraActualizada, 'SINGLE', fechaReferencia)
+      await sincronizarEliminacionCalendar(maestraActualizada, 'SINGLE', fRef)
         .catch((e) => console.warn('[habitosService] Fallo excluyendo instancia previa en Calendar (EDIT SINGLE):', e));
     }
 
     // 2. Crear una instancia puntual desacoplada para la fecha referenciada (Anti-colisión)
+    const fechaCambioNorm = normalizarFechaIso(cambios.fecha_programada);
+    const fechaInstancia =
+      fechaCambioNorm && fechaCambioNorm !== fOrigInicio ? fechaCambioNorm : fRef;
     const nuevoCodigo = await generarCodigoCorrelativoSeguro(db.actividades_personales, 'ACT', 3);
     const instanciaDesacoplada: ActividadPersonal = {
       ...actividadOriginal,
@@ -726,7 +747,9 @@ export async function editarActividadConAlcance(
       tipo_compromiso: 'PUNTUAL',
       frecuencia_ciclo: 'NINGUNA',
       regla_repeticion: '',
-      fecha_programada: fechaReferencia,
+      fecha_programada: fechaInstancia,
+      fecha_fin: undefined,
+      excepciones_fechas: [],
       actividad_padre_id: actividadOriginal.id,
       id_evento_calendar: undefined,
       version: 1,
@@ -744,6 +767,8 @@ export async function editarActividadConAlcance(
       });
     }
 
+    void syncManager.sincronizarTodo().catch(() => {});
+
     return {
       actividadPrincipal: maestraActualizada,
       instanciaDesacoplada,
@@ -753,15 +778,29 @@ export async function editarActividadConAlcance(
   }
 
   if (alcance === 'FUTURE') {
-    // Corte de serie:
-    // 1. Finalizar la serie anterior en fechaReferencia - 1 día
-    const dAnterior = new Date(fechaReferencia + 'T12:00:00');
+    // Corte real de serie (REQ-UX-RECURRENCIA-07):
+    // 1. Preservar intactas las sesiones #1..#N-1 en la serie original recortada hasta fRef - 1 día (o COUNT = N-1)
+    const dAnterior = new Date(`${fRef}T12:00:00`);
     dAnterior.setDate(dAnterior.getDate() - 1);
     const fechaFinAnterior = formatFechaIsoLocal(dAnterior);
 
+    const countOriginal = extraerCountDeRegla(actividadOriginal.regla_repeticion);
+    const sesionesAnteriores = contarOcurrenciasAntesDeFecha(actividadOriginal, fRef);
+
     const maestraAnterior: ActividadPersonal = {
       ...actividadOriginal,
-      fecha_fin: fechaFinAnterior,
+      ...(countOriginal !== null && sesionesAnteriores > 0
+        ? {
+            regla_repeticion: aplicarCountEnRegla(
+              actividadOriginal.regla_repeticion,
+              sesionesAnteriores
+            ),
+            fecha_fin: undefined
+          }
+        : {
+            fecha_fin: fechaFinAnterior,
+            regla_repeticion: eliminarCountDeRegla(actividadOriginal.regla_repeticion)
+          }),
       version: (actividadOriginal.version || 1) + 1,
       updated_at: nowIso,
       sync_status: 'pending'
@@ -769,18 +808,56 @@ export async function editarActividadConAlcance(
     await db.actividades_personales.put(maestraAnterior);
 
     if (actividadOriginal.agendado_calendar === 'Sí' || Boolean(actividadOriginal.id_evento_calendar)) {
-      sincronizarEliminacionCalendar(maestraAnterior, 'FUTURE', fechaReferencia)
+      await sincronizarEliminacionCalendar(maestraAnterior, 'FUTURE', fRef)
         .catch((e) => console.warn('[habitosService] Fallo recortando serie anterior en Calendar (EDIT FUTURE):', e));
     }
 
-    // 2. Crear una nueva serie recurrente que arranca en fechaReferencia con los cambios aplicados (Anti-colisión)
+    // 2. Crear nueva serie recurrente desde fRef (#N en adelante) con cambios aplicados y COUNT restante
+    const fechaCambioNorm = normalizarFechaIso(cambios.fecha_programada);
+    const fechaInicioNueva =
+      fechaCambioNorm && fechaCambioNorm !== fOrigInicio ? fechaCambioNorm : fRef;
+
+    let reglaNueva =
+      cambios.regla_repeticion !== undefined
+        ? cambios.regla_repeticion
+        : actividadOriginal.regla_repeticion || '';
+    let fechaFinNueva =
+      cambios.fecha_fin !== undefined ? cambios.fecha_fin : actividadOriginal.fecha_fin;
+
+    if (countOriginal !== null) {
+      const countEnCambios =
+        cambios.regla_repeticion !== undefined
+          ? extraerCountDeRegla(cambios.regla_repeticion)
+          : countOriginal;
+      const cambioExplicitamenteAFechaFin =
+        cambios.fecha_fin !== undefined && Boolean(normalizarFechaIso(cambios.fecha_fin));
+      const mantuvoMismoCount =
+        !cambioExplicitamenteAFechaFin && countEnCambios === countOriginal;
+
+      if (mantuvoMismoCount) {
+        const restantes = Math.max(1, countOriginal - sesionesAnteriores);
+        reglaNueva = aplicarCountEnRegla(reglaNueva, restantes);
+        fechaFinNueva = undefined;
+      } else if (extraerCountDeRegla(reglaNueva) !== null) {
+        fechaFinNueva = undefined;
+      }
+    } else if (extraerCountDeRegla(reglaNueva) !== null) {
+      fechaFinNueva = undefined;
+    }
+
     const nuevoCodigo = await generarCodigoCorrelativoSeguro(db.actividades_personales, 'ACT', 3);
     const nuevaSerieFutura: ActividadPersonal = {
       ...actividadOriginal,
       ...cambios,
       id: generateSafeUUID(),
       codigo_legado: nuevoCodigo,
-      fecha_programada: fechaReferencia,
+      fecha_programada: fechaInicioNueva,
+      fecha_fin: fechaFinNueva || undefined,
+      regla_repeticion: reglaNueva,
+      excepciones_fechas: [],
+      historial_fechas: [],
+      ultima_fecha_completado: undefined,
+      racha_actual: 0,
       actividad_padre_id: actividadOriginal.id,
       id_evento_calendar: undefined,
       version: 1,
@@ -798,8 +875,11 @@ export async function editarActividadConAlcance(
       });
     }
 
+    void syncManager.sincronizarTodo().catch(() => {});
+
     return {
       actividadPrincipal: nuevaSerieFutura,
+      serieAnteriorRecortada: maestraAnterior,
       alcanceAplicado: 'FUTURE',
       calendarResult
     };

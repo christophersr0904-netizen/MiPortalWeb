@@ -12328,3 +12328,25 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **38/38 suites aprobadas (401/401 tests al 100% verde)**, actualizando/añadiendo validaciones de `08:00–08:01` (`1 min`) en `recurrenceEngine.test.ts`, `calendarSyncService.test.ts` y `useCalendarEngine.test.ts`.
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ViewCalendario-*.js` en **84.55 kB**, `useCalendarEngine-*.js` en **67.77 kB**, `main-*.js` en **451.76 kB** < 500 kB).
+
+---
+
+### [REQ-UX-RECURRENCIA-07: Corrección de Split `FUTURE` ("Este y los siguientes"), Campo `HASTA` con 3 Modos (`COUNT`) y Diagnóstico/Corrección de Creación desde Calendario Interno hacia Google Calendar] (Fase 8.75)
+
+#### 1. Diagnóstico y Corrección Calendario Interno $\rightarrow$ Google Calendar (`calendarSyncService.ts`, `supabase/functions/gcal-auth/index.ts`, `useCalendarEngine.ts`)
+- **Colisión en `pmo_gcal_event_map` por `codigo_legado` reciclado:** `sincronizarCreacionCalendar` llamaba a `obtenerGoogleEventId`, que resolvía `mapa[act.codigo_legado]` incluso para UUIDs completamente nuevos sin `id_evento_calendar`, convirtiendo un `POST` legítimo en un `PATCH` sobre un evento histórico ajeno. Corregido mediante `obtenerGoogleEventIdParaCreacion()` (búsqueda estricta por `id_evento_calendar` y `mapa[act.id]`).
+- **Guarda de consulta a `gcal-auth` en arranque frío y `force_refresh` tras HTTP `401`:** `obtenerTokenGoogleCalendar()` ahora consulta `gcal-auth` en entorno navegador real aunque `localStorage` esté vacío (respetando 0 requests en tests unitarios y caché negativo `backendDesconectadoEnSesion` tras desconexión explícita). Al reintentar tras `401`, envía `force_refresh: true` y `gcal-auth/index.ts` omite el `access_token` cacheado en BD para renovar con `refresh_token`. Adicionalmente, el botón manual de sincronización en `useCalendarEngine.ts` rehidrata `consultarEstadoGoogleCalendarBackend()` si no había sesión local.
+
+#### 2. Corrección de Split `FUTURE` ("Este y los siguientes") (`ViewCalendario.tsx`, `App.tsx`, `useActividadForm.ts`, `ModalActividadFlow.tsx`, `habitosService.ts`, `calendarSyncService.ts`)
+- **Propagación End-to-End de `fechaOcurrencia`:** `ViewCalendario.tsx` ahora pasa `ev.fecha` en `onAbrirActividad(record, ev.fecha)` hacia `App.tsx` y `ModalActividadFlow` (`fechaOcurrencia`), evitando que `editarActividadConAlcance` recibiera siempre el `DTSTART` de la sesión #1. `ModalAlcanceRecurrencia` muestra la fecha real de la ocurrencia editada y `ALL` preserva el `DTSTART` original si la fecha no se movió.
+- **División Real en Dexie y Google Calendar (`habitosService.ts`):** En `alcance === 'FUTURE'`, las sesiones `#1..#N-1` permanecen intactas recortando la serie original (`COUNT = N-1` sin `fecha_fin`, o `fecha_fin = fechaOcurrencia - 1 día` si era sin `COUNT`), se aguarda `sincronizarEliminacionCalendar(..., 'FUTURE', fRef)` (`PATCH` respetando exclusión mutua `COUNT`/`UNTIL`), se crea la nueva serie desde `#N` heredando las sesiones restantes (`COUNT = total - (N-1)` salvo modificación manual del usuario), se aguarda `sincronizarCreacionCalendar(nuevaSerie)` y se dispara `syncManager.sincronizarTodo()`.
+
+#### 3. Campo `HASTA` con 3 Modos (`Nunca` / `En una fecha` / `Después de X veces`) (`recurrenceEngine.ts`, `useActividadForm.ts`, `ModalActividadFlow.tsx`)
+- **Motor RFC-5545 (`recurrenceEngine.ts`):** Nuevos helpers `extraerCountDeRegla`, `eliminarCountDeRegla`, `aplicarCountEnRegla` y `contarOcurrenciasAntesDeFecha`. `parsearReglaRecurrencia`, `evaluarOcurrenciaEnFecha` y `construirRRuleRFC5545` soportan `COUNT=N` en `regla_repeticion` (diaria, semanal con días activos, mensual e intervalos) garantizando exclusión mutua estricta entre `COUNT` y `UNTIL` en Google Calendar (cero HTTP `400`).
+- **UI `.portal-surface` en `ModalActividadFlow.tsx`:** Selector segmentado de 3 modos (`Nunca` / `En una fecha` / `Después de X`) con autodetección al editar, date picker para `FECHA` e input numérico entero (`min="1"`, `font-mono tabular-nums`) + etiqueta `veces` para `CONTEO`.
+
+#### 4. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en los 10 archivos intervenidos (`ZERO_ANY_OK`, 0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **38/38 suites aprobadas (405/405 tests al 100% verde)** (+4 nuevos tests cubriendo proyección `COUNT=30` diaria y `COUNT=5` semanal sin mezclar `UNTIL`, split `FUTURE` en sesión #5 de 30 $\rightarrow$ `#1–#4` + `#5–#30` con `COUNT=4`/`26`, `force_refresh` en 401 y prevención de colisión `codigo_legado` en `CREATE`).
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ModalActividadFlow-*.js` en **62.14 kB**, `useCalendarEngine-*.js` en **68.89 kB**, `ViewCalendario-*.js` en **84.56 kB**, `main-*.js` en **454.46 kB** < 500 kB).

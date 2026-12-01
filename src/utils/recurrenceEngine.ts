@@ -23,6 +23,46 @@ export interface ReglaRecurrenciaParsed {
   intervalo: number;
   diasIndices: number[];
   diasByDayRFC: string[];
+  count: number | null;
+}
+
+/**
+ * Extrae el límite entero positivo `COUNT=N` (RFC-5545) embebido en `regla_repeticion`.
+ * Soporta tanto `COUNT=30` como `COUNT:30`, con o sin prefijo `RRULE:`.
+ */
+export function extraerCountDeRegla(regla?: string | null): number | null {
+  if (!regla) return null;
+  const match = String(regla).trim().match(/(?:^|[;\s])COUNT[=:](\d+)(?:[;\s]|$)/i);
+  if (!match) return null;
+  const num = parseInt(match[1], 10);
+  return Number.isFinite(num) && num >= 1 ? num : null;
+}
+
+/**
+ * Elimina cualquier cláusula `COUNT=...` de `regla_repeticion`, dejando el resto limpio.
+ */
+export function eliminarCountDeRegla(regla?: string | null): string {
+  if (!regla) return '';
+  return String(regla)
+    .split(';')
+    .map((seg) => seg.trim())
+    .filter((seg) => seg !== '' && !/^COUNT[=:]\d+$/i.test(seg))
+    .join(';');
+}
+
+/**
+ * Inserta, actualiza o elimina `COUNT=N` dentro de `regla_repeticion`.
+ */
+export function aplicarCountEnRegla(
+  regla: string | undefined | null,
+  count: number | null
+): string {
+  const base = eliminarCountDeRegla(regla);
+  if (count === null || !Number.isFinite(count) || count < 1) {
+    return base;
+  }
+  const n = Math.floor(count);
+  return base ? `${base};COUNT=${n}` : `COUNT=${n}`;
 }
 
 export interface EventoGoogleCalendarV3 {
@@ -116,12 +156,12 @@ function obtenerLunesSemana(fecha: Date): Date {
 export type ActividadRecurrenciaInput =
   | Partial<ActividadPersonal>
   | (Partial<Omit<ActividadPersonal, 'tipo_compromiso' | 'frecuencia_ciclo' | 'categoria_vida' | 'estado'>> & {
-      tipo_compromiso?: string;
-      frecuencia_ciclo?: string;
-      categoria_vida?: string;
-      estado?: string;
-      [key: string]: unknown;
-    });
+    tipo_compromiso?: string;
+    frecuencia_ciclo?: string;
+    categoria_vida?: string;
+    estado?: string;
+    [key: string]: unknown;
+  });
 
 function resolverCampo(obj: ActividadRecurrenciaInput | undefined | null, ...keys: string[]): unknown {
   if (!obj) return undefined;
@@ -142,9 +182,11 @@ export function parsearReglaRecurrencia(
     resolverCampo(actividad, 'frecuencia_ciclo', 'Frecuencia_Ciclo') ?? 'NINGUNA'
   ).toUpperCase().trim();
 
-  const reglaRaw = String(
+  const reglaOriginal = String(
     resolverCampo(actividad, 'regla_repeticion', 'Regla_Repeticion') ?? ''
   ).toUpperCase().trim();
+  const count = extraerCountDeRegla(reglaOriginal);
+  const reglaRaw = eliminarCountDeRegla(reglaOriginal).toUpperCase().trim();
 
   const tipoRaw = String(
     resolverCampo(actividad, 'tipo_compromiso', 'Tipo_Compromiso', 'tipo_registro') ?? ''
@@ -161,7 +203,8 @@ export function parsearReglaRecurrencia(
       unidad: 'NONE',
       intervalo: 1,
       diasIndices: [],
-      diasByDayRFC: []
+      diasByDayRFC: [],
+      count: null
     };
   }
 
@@ -228,52 +271,18 @@ export function parsearReglaRecurrencia(
     unidad,
     intervalo,
     diasIndices,
-    diasByDayRFC
+    diasByDayRFC,
+    count
   };
 }
 
-/**
- * Evalúa con fidelidad 1:1 si una actividad puntual o recurrente ocurre en `fechaIso` ('YYYY-MM-DD'),
- * respetando inicio (`fecha_programada`), término (`fecha_fin`), exclusiones (`excepciones_fechas`),
- * días de semana, quincenas, meses e intervalos personalizados (`INTERVALO:N:...`).
- */
-export function evaluarOcurrenciaEnFecha(
-  actividad: ActividadRecurrenciaInput,
-  fechaIso: string
+function coincideCadenciaEnFecha(
+  parsed: ReglaRecurrenciaParsed,
+  dIni: Date,
+  dObj: Date
 ): boolean {
-  const fObjetivo = normalizarFechaIso(fechaIso);
-  const dObj = parsearFechaLocalMediodia(fObjetivo);
-  if (!fObjetivo || !dObj) return false;
-
-  const fInicio = normalizarFechaIso(
-    resolverCampo(actividad, 'fecha_programada', 'Fecha_Programada') as string | null | undefined
-  );
-  const fFin = normalizarFechaIso(
-    resolverCampo(actividad, 'fecha_fin', 'Fecha_Fin') as string | null | undefined
-  );
-
-  // 1. Verificar exclusiones explícitas (instancias eliminadas/editadas 'SINGLE')
-  const excRaw = resolverCampo(actividad, 'excepciones_fechas', 'Excepciones_Fechas');
-  if (Array.isArray(excRaw)) {
-    const esExcluida = excRaw.some((ex) => normalizarFechaIso(String(ex)) === fObjetivo);
-    if (esExcluida) return false;
-  }
-
-  // 2. Verificar rango temporal [fecha_programada, fecha_fin]
-  if (fInicio && fObjetivo < fInicio) return false;
-  if (fFin && fObjetivo > fFin) return false;
-
-  const parsed = parsearReglaRecurrencia(actividad);
-
-  // 3. Caso puntual: solo ocurre exactamente en fecha_programada
-  if (!parsed.esRecurrente) {
-    return Boolean(fInicio && fObjetivo === fInicio);
-  }
-
-  const dIni = parsearFechaLocalMediodia(fInicio) || dObj;
   const diaSemanaObj = dObj.getDay();
 
-  // 4. Evaluación por cadencia
   if (parsed.unidad === 'DIAS') {
     if (parsed.diasIndices.length > 0 && parsed.diasIndices.length < 7) {
       if (!parsed.diasIndices.includes(diaSemanaObj)) return false;
@@ -313,7 +322,149 @@ export function evaluarOcurrenciaEnFecha(
 }
 
 /**
+ * Calcula el índice 1-based de ocurrencia para una fecha `dObj` que ya satisface la cadencia,
+ * cortando de forma temprana si supera `maxLimite` para evitar recorridos innecesarios.
+ */
+function calcularIndiceOcurrenciaEnFecha(
+  parsed: ReglaRecurrenciaParsed,
+  dIni: Date,
+  dObj: Date,
+  maxLimite?: number
+): number {
+  if (dObj.getTime() < dIni.getTime()) return 0;
+
+  if (parsed.unidad === 'DIAS' && (parsed.diasIndices.length === 0 || parsed.diasIndices.length >= 7)) {
+    const diffDias = Math.round((dObj.getTime() - dIni.getTime()) / 86400000);
+    return Math.floor(diffDias / parsed.intervalo) + 1;
+  }
+
+  if (parsed.unidad === 'MESES') {
+    const diffMeses =
+      (dObj.getFullYear() - dIni.getFullYear()) * 12 +
+      (dObj.getMonth() - dIni.getMonth());
+    return Math.floor(diffMeses / parsed.intervalo) + 1;
+  }
+
+  // Recorrido determinista día a día para combinaciones de días de semana / semanas con intervalo
+  let conteo = 0;
+  const cursor = new Date(dIni.getFullYear(), dIni.getMonth(), dIni.getDate(), 12, 0, 0);
+  const tope = dObj.getTime();
+  while (cursor.getTime() <= tope) {
+    if (coincideCadenciaEnFecha(parsed, dIni, cursor)) {
+      conteo++;
+      if (maxLimite !== undefined && conteo > maxLimite) {
+        return conteo;
+      }
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return conteo;
+}
+
+/**
+ * Cuenta cuántas ocurrencias de la regla ocurren estrictamente antes de `fechaLimiteIso`
+ * (rango `[fecha_programada, fechaLimiteIso - 1 día]`). Útil para dividir `COUNT` en cortes `FUTURE`.
+ */
+export function contarOcurrenciasAntesDeFecha(
+  actividad: ActividadRecurrenciaInput,
+  fechaLimiteIso: string
+): number {
+  const fLim = normalizarFechaIso(fechaLimiteIso);
+  const fIni = normalizarFechaIso(
+    resolverCampo(actividad, 'fecha_programada', 'Fecha_Programada') as string | null | undefined
+  );
+  const dLim = parsearFechaLocalMediodia(fLim);
+  const dIni = parsearFechaLocalMediodia(fIni);
+  if (!dLim || !dIni || dLim.getTime() <= dIni.getTime()) return 0;
+
+  const parsed = parsearReglaRecurrencia(actividad);
+  if (!parsed.esRecurrente) {
+    return fIni < fLim ? 1 : 0;
+  }
+
+  const dPrevio = new Date(dLim.getFullYear(), dLim.getMonth(), dLim.getDate() - 1, 12, 0, 0);
+  if (dPrevio.getTime() < dIni.getTime()) return 0;
+
+  // Caso rápido O(1) para diaria continua
+  if (parsed.unidad === 'DIAS' && (parsed.diasIndices.length === 0 || parsed.diasIndices.length >= 7)) {
+    const diffDias = Math.round((dPrevio.getTime() - dIni.getTime()) / 86400000);
+    const total = Math.floor(diffDias / parsed.intervalo) + 1;
+    return parsed.count !== null ? Math.min(total, parsed.count) : total;
+  }
+
+  // Recorrido exacto desde dIni hasta dPrevio
+  let conteo = 0;
+  const cursor = new Date(dIni.getFullYear(), dIni.getMonth(), dIni.getDate(), 12, 0, 0);
+  const tope = dPrevio.getTime();
+  while (cursor.getTime() <= tope) {
+    if (coincideCadenciaEnFecha(parsed, dIni, cursor)) {
+      conteo++;
+      if (parsed.count !== null && conteo >= parsed.count) {
+        return parsed.count;
+      }
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return conteo;
+}
+
+/**
+ * Evalúa con fidelidad 1:1 si una actividad puntual o recurrente ocurre en `fechaIso` ('YYYY-MM-DD'),
+ * respetando inicio (`fecha_programada`), término (`fecha_fin` o `COUNT=N`), exclusiones (`excepciones_fechas`),
+ * días de semana, quincenas, meses e intervalos personalizados (`INTERVALO:N:...`).
+ */
+export function evaluarOcurrenciaEnFecha(
+  actividad: ActividadRecurrenciaInput,
+  fechaIso: string
+): boolean {
+  const fObjetivo = normalizarFechaIso(fechaIso);
+  const dObj = parsearFechaLocalMediodia(fObjetivo);
+  if (!fObjetivo || !dObj) return false;
+
+  const fInicio = normalizarFechaIso(
+    resolverCampo(actividad, 'fecha_programada', 'Fecha_Programada') as string | null | undefined
+  );
+  const fFin = normalizarFechaIso(
+    resolverCampo(actividad, 'fecha_fin', 'Fecha_Fin') as string | null | undefined
+  );
+
+  // 1. Verificar exclusiones explícitas (instancias eliminadas/editadas 'SINGLE')
+  const excRaw = resolverCampo(actividad, 'excepciones_fechas', 'Excepciones_Fechas');
+  if (Array.isArray(excRaw)) {
+    const esExcluida = excRaw.some((ex) => normalizarFechaIso(String(ex)) === fObjetivo);
+    if (esExcluida) return false;
+  }
+
+  // 2. Verificar rango temporal [fecha_programada, fecha_fin]
+  if (fInicio && fObjetivo < fInicio) return false;
+  if (fFin && fObjetivo > fFin) return false;
+
+  const parsed = parsearReglaRecurrencia(actividad);
+
+  // 3. Caso puntual: solo ocurre exactamente en fecha_programada
+  if (!parsed.esRecurrente) {
+    return Boolean(fInicio && fObjetivo === fInicio);
+  }
+
+  const dIni = parsearFechaLocalMediodia(fInicio) || dObj;
+
+  // 4. Evaluación por cadencia
+  if (!coincideCadenciaEnFecha(parsed, dIni, dObj)) {
+    return false;
+  }
+
+  // 5. Verificar límite por repeticiones (COUNT=N) en paridad 1:1 con RFC-5545
+  if (parsed.count !== null && parsed.count >= 1) {
+    const indice = calcularIndiceOcurrenciaEnFecha(parsed, dIni, dObj, parsed.count);
+    return indice >= 1 && indice <= parsed.count;
+  }
+
+  return true;
+}
+
+/**
  * Construye una cadena estándar RFC-5545 `RRULE:...` compatible con Google Calendar REST API v3.
+ * Garantiza exclusión mutua estricta entre `COUNT` y `UNTIL` (RFC-5545 prohíbe ambos juntos).
  * Retorna `null` si la actividad es puntual.
  */
 export function construirRRuleRFC5545(
@@ -343,8 +494,8 @@ export function construirRRuleRFC5545(
       parsed.diasByDayRFC.length > 0
         ? parsed.diasByDayRFC
         : dIni
-        ? [INDICE_A_RFC_BYDAY[dIni.getDay()]]
-        : ['MO'];
+          ? [INDICE_A_RFC_BYDAY[dIni.getDay()]]
+          : ['MO'];
     partes.push(`BYDAY=${byDay.join(',')}`);
   } else if (parsed.unidad === 'MESES') {
     partes.push('FREQ=MONTHLY');
@@ -353,13 +504,18 @@ export function construirRRuleRFC5545(
     return null;
   }
 
-  const fFin = normalizarFechaIso(resolverCampo(actividad, 'fecha_fin', 'Fecha_Fin') as string | null | undefined);
-  if (fFin) {
-    // Calcula límite del último día a las 23:59:59 hora de Lima, y lo pasa a formato UTC (Z) sin hardcodear 235959Z
-    const [fy, fm, fd] = fFin.split('-').map(Number);
-    const limiteDateLima = new Date(fy, fm - 1, fd, 23, 59, 59);
-    const untilUTC = limiteDateLima.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
-    partes.push(`UNTIL=${untilUTC}`);
+  // RFC-5545: COUNT y UNTIL son mutuamente excluyentes (mezclarlos causa HTTP 400 en Google Calendar)
+  if (parsed.count !== null && parsed.count >= 1) {
+    partes.push(`COUNT=${parsed.count}`);
+  } else {
+    const fFin = normalizarFechaIso(resolverCampo(actividad, 'fecha_fin', 'Fecha_Fin') as string | null | undefined);
+    if (fFin) {
+      // Calcula límite del último día a las 23:59:59 hora de Lima, y lo pasa a formato UTC (Z) sin hardcodear 235959Z
+      const [fy, fm, fd] = fFin.split('-').map(Number);
+      const limiteDateLima = new Date(fy, fm - 1, fd, 23, 59, 59);
+      const untilUTC = limiteDateLima.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+      partes.push(`UNTIL=${untilUTC}`);
+    }
   }
 
   return `RRULE:${partes.join(';')}`;

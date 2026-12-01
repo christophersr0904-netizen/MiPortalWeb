@@ -73,7 +73,7 @@ import { CalendarDatePickerPopover } from '../Calendario/CalendarDatePickerPopov
 export interface ViewCalendarioProps {
   onAbrirTarea?: (tareaId: string) => void;
   onCrearTareaConDetalles?: (prefill: CalendarSlotPrefill) => void;
-  onAbrirActividad?: (actividad: ActividadPersonal) => void;
+  onAbrirActividad?: (actividad: ActividadPersonal, fechaOcurrencia?: string) => void;
   onCrearActividadConDetalles?: (prefill: CalendarSlotPrefill) => void;
   onAbrirGasto?: (gasto?: GastoRecord | null, prefill?: CalendarSlotPrefill) => void;
   onAbrirIngreso?: (ingreso?: IngresoRecord | null, prefill?: CalendarSlotPrefill) => void;
@@ -782,7 +782,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
 
       if (ev.rawRef.kind === 'actividad' || ev.rawRef.kind === 'habito') {
         if (onAbrirActividad) {
-          onAbrirActividad(ev.rawRef.record);
+          onAbrirActividad(ev.rawRef.record, ev.fecha);
         } else if (onNavegarVista) {
           onNavegarVista('habitos');
         }

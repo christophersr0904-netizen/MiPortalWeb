@@ -20,6 +20,7 @@ import { crearTarea } from '../services/tareasService';
 import { crearGastoDetallado } from '../services/gastosService';
 import { crearIngresoDetallado } from '../services/ingresosService';
 import {
+  consultarEstadoGoogleCalendarBackend,
   listarEventosExternosGoogleCalendar,
   obtenerEstadoConexionGoogleCalendar,
   obtenerGoogleEventId,
@@ -1286,7 +1287,14 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     inFlightRangeRef.current = rangeKey;
     setGcalExternoEstado('loading');
 
-    void listarEventosExternosGoogleCalendar(inicioIso, finIso)
+    const cargarExternos = async () => {
+      if (esManual && !estadoPrevio.conectado) {
+        await consultarEstadoGoogleCalendarBackend().catch(() => {});
+      }
+      return listarEventosExternosGoogleCalendar(inicioIso, finIso);
+    };
+
+    void cargarExternos()
       .then((items) => {
         if (cancelado) return;
         const estadoAuth = obtenerEstadoConexionGoogleCalendar();

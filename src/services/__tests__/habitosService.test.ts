@@ -695,6 +695,113 @@ describe('Retención Visual de Hábitos Completados Hoy y Sincronización Calend
       putLogSpy.mockRestore();
     });
   });
+
+  describe('Split de Series con Alcance FUTURE y Reparto de COUNT [REQ-UX-RECURRENCIA-07]', () => {
+    it('editar ocurrencia #5 de una serie de 30 sesiones (COUNT=30) con alcance FUTURE recorta #1-#4 en original y crea #5+ con 26 sesiones restantes', async () => {
+      const { editarActividadConAlcance } = await import('../habitosService');
+      const { syncManager } = await import('../syncManager');
+      const calendarSync = await import('../calendarSyncService');
+      const { evaluarOcurrenciaEnFecha, extraerCountDeRegla } = await import('../../utils/recurrenceEngine');
+
+      const serieOriginal: import('../../types').ActividadPersonal = {
+        id: 'act-serie-30',
+        user_id: '00000000-0000-0000-0000-000000000001',
+        codigo_legado: 'ACT-300',
+        nombre_actividad: 'Reto 30 Días Lectura',
+        tipo_compromiso: 'HABITUAL',
+        categoria_vida: 'DESARROLLO_ESTUDIO',
+        estado: '02_Por_Hacer',
+        racha_actual: 4,
+        fecha_programada: '2026-12-01',
+        hora_inicio: '07:00',
+        duracion_horas: 0.5,
+        agendado_calendar: 'Sí',
+        id_evento_calendar: 'gcal_evt_serie_30',
+        frecuencia_ciclo: 'DIARIA',
+        regla_repeticion: 'DIAS:LU,MA,MI,JU,VI,SA,DO;COUNT=30',
+        updated_at: '2026-12-01T06:00:00Z',
+        version: 1,
+        sync_status: 'synced'
+      };
+
+      const putSpy = vi.spyOn(db.actividades_personales, 'put').mockResolvedValue('act-serie-30');
+      const addSpy = vi.spyOn(db.actividades_personales, 'add').mockResolvedValue('act-serie-26');
+      const toArrSpy = vi.spyOn(db.actividades_personales, 'toArray').mockResolvedValue([serieOriginal]);
+      const delCalSpy = vi
+        .spyOn(calendarSync, 'sincronizarEliminacionCalendar')
+        .mockResolvedValue({ success: true, mode: 'API_V3', eventId: 'gcal_evt_serie_30' });
+      const createCalSpy = vi
+        .spyOn(calendarSync, 'sincronizarCreacionCalendar')
+        .mockResolvedValue({ success: true, mode: 'API_V3', eventId: 'gcal_evt_serie_26' });
+      const syncTodoSpy = vi.spyOn(syncManager, 'sincronizarTodo').mockResolvedValue(undefined);
+
+      const res = await editarActividadConAlcance(
+        serieOriginal,
+        {
+          nombre_actividad: 'Reto Lectura Intensiva',
+          hora_inicio: '08:30',
+          duracion_horas: 1,
+          fecha_programada: '2026-12-05',
+          regla_repeticion: 'DIAS:LU,MA,MI,JU,VI,SA,DO;COUNT=30'
+        },
+        'FUTURE',
+        '2026-12-05'
+      );
+
+      const guardadoOriginal = putSpy.mock.calls[0]?.[0];
+      const guardadoNuevo = addSpy.mock.calls[0]?.[0];
+
+      expect(res.alcanceAplicado).toBe('FUTURE');
+      expect(guardadoOriginal).toBeDefined();
+      expect(guardadoNuevo).toBeDefined();
+
+      // 1. Serie original preservada en #1-#4 (título y hora intactos, COUNT=4, sin fecha_fin)
+      expect(guardadoOriginal?.nombre_actividad).toBe('Reto 30 Días Lectura');
+      expect(guardadoOriginal?.hora_inicio).toBe('07:00');
+      expect(extraerCountDeRegla(guardadoOriginal?.regla_repeticion)).toBe(4);
+      expect(guardadoOriginal?.fecha_fin).toBeUndefined();
+      expect(evaluarOcurrenciaEnFecha(guardadoOriginal!, '2026-12-04')).toBe(true); // #4
+      expect(evaluarOcurrenciaEnFecha(guardadoOriginal!, '2026-12-05')).toBe(false); // ya no ocurre en #5
+
+      // 2. Nueva serie desde #5 (2026-12-05) con cambios aplicados y 26 sesiones restantes (#5..#30)
+      expect(guardadoNuevo?.id).not.toBe(serieOriginal.id);
+      expect(guardadoNuevo?.nombre_actividad).toBe('Reto Lectura Intensiva');
+      expect(guardadoNuevo?.hora_inicio).toBe('08:30');
+      expect(guardadoNuevo?.duracion_horas).toBe(1);
+      expect(guardadoNuevo?.fecha_programada).toBe('2026-12-05');
+      expect(extraerCountDeRegla(guardadoNuevo?.regla_repeticion)).toBe(26);
+      expect(guardadoNuevo?.fecha_fin).toBeUndefined();
+      expect(evaluarOcurrenciaEnFecha(guardadoNuevo!, '2026-12-04')).toBe(false);
+      expect(evaluarOcurrenciaEnFecha(guardadoNuevo!, '2026-12-05')).toBe(true); // #5 (1ra de la nueva)
+      expect(evaluarOcurrenciaEnFecha(guardadoNuevo!, '2026-12-30')).toBe(true); // #30 (26ta de la nueva)
+      expect(evaluarOcurrenciaEnFecha(guardadoNuevo!, '2026-12-31')).toBe(false); // #31
+
+      // 3. Paridad Google Calendar (PATCH FUTURE en serie original + POST en nueva serie) y sync a Supabase
+      expect(delCalSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'act-serie-30',
+          regla_repeticion: 'DIAS:LU,MA,MI,JU,VI,SA,DO;COUNT=4'
+        }),
+        'FUTURE',
+        '2026-12-05'
+      );
+      expect(createCalSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          nombre_actividad: 'Reto Lectura Intensiva',
+          fecha_programada: '2026-12-05',
+          regla_repeticion: 'DIAS:LU,MA,MI,JU,VI,SA,DO;COUNT=26'
+        })
+      );
+      expect(syncTodoSpy).toHaveBeenCalledTimes(1);
+
+      putSpy.mockRestore();
+      addSpy.mockRestore();
+      toArrSpy.mockRestore();
+      delCalSpy.mockRestore();
+      createCalSpy.mockRestore();
+      syncTodoSpy.mockRestore();
+    });
+  });
 });
 
 

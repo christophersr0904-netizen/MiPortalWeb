@@ -122,10 +122,13 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
     setIntervaloRepeticion,
     unidadIntervalo,
     setUnidadIntervalo,
-    tieneFechaFin,
-    setTieneFechaFin,
+    modoFinRecurrencia,
+    setModoFinRecurrencia,
     fechaFin,
     setFechaFin,
+    cantidadRepeticiones,
+    setCantidadRepeticiones,
+    fechaOcurrenciaEfectiva,
     mostrarGasto,
     setMostrarGasto,
     tabGasto,
@@ -699,43 +702,93 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                 </div>
               )}
 
-              {/* Vencimiento */}
+              {/* Hasta: 3 Modos (Nunca / En una fecha / Después de X veces -> COUNT) */}
               {tipoRecurrencia !== 'NINGUNA' && (
-                <div className="pt-1.5 space-y-1.5 border-t border-slate-800/60">
-                  <label className="text-[10px] text-slate-400 block font-medium">Vencimiento</label>
-                  <div className="flex items-center gap-3">
-                    <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="finRecurrencia"
-                        checked={!tieneFechaFin}
-                        onChange={() => {
-                          setTieneFechaFin(false);
-                          setFechaFin('');
-                        }}
-                        className="text-sky-500 focus:ring-sky-500"
-                      />
-                      <span>Sin límite</span>
+                <div className="pt-2 space-y-2 border-t border-slate-800/60">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">
+                      Hasta
                     </label>
-                    <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="finRecurrencia"
-                        checked={tieneFechaFin}
-                        onChange={() => setTieneFechaFin(true)}
-                        className="text-sky-500 focus:ring-sky-500"
-                      />
-                      <span>Hasta</span>
-                    </label>
-                    {tieneFechaFin && (
-                      <div className="flex-1">
-                        <InputFechaCobalt
-                          value={fechaFin}
-                          onChange={setFechaFin}
-                        />
-                      </div>
+                    {modoFinRecurrencia === 'CONTEO' && (
+                      <span className="text-[10px] font-mono tabular-nums text-sky-400">
+                        {cantidadRepeticiones} {cantidadRepeticiones === 1 ? 'sesión' : 'sesiones'}
+                      </span>
                     )}
                   </div>
+
+                  <div
+                    role="radiogroup"
+                    aria-label="Límite de repetición"
+                    className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg bg-[#040711] border border-slate-800/80"
+                  >
+                    {(
+                      [
+                        { id: 'NUNCA', label: 'Nunca' },
+                        { id: 'FECHA', label: 'En una fecha' },
+                        { id: 'CONTEO', label: 'Después de X' }
+                      ] as const
+                    ).map((opt) => {
+                      const activo = modoFinRecurrencia === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={activo}
+                          onClick={() => {
+                            setModoFinRecurrencia(opt.id);
+                            if (opt.id === 'NUNCA') {
+                              setFechaFin('');
+                            } else if (opt.id === 'CONTEO') {
+                              setFechaFin('');
+                              if (!cantidadRepeticiones || cantidadRepeticiones < 1) {
+                                setCantidadRepeticiones(30);
+                              }
+                            }
+                          }}
+                          className={`py-1 px-1.5 rounded-md text-[10px] font-semibold transition cursor-pointer truncate ${
+                            activo
+                              ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40 shadow-xs'
+                              : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {modoFinRecurrencia === 'FECHA' && (
+                    <div>
+                      <InputFechaCobalt
+                        value={fechaFin}
+                        onChange={setFechaFin}
+                      />
+                    </div>
+                  )}
+
+                  {modoFinRecurrencia === 'CONTEO' && (
+                    <div className="flex items-center gap-2 bg-[#040711]/80 border border-slate-800/80 rounded-lg px-2.5 py-1.5">
+                      <span className="text-[11px] text-slate-400 shrink-0">Después de</span>
+                      <input
+                        type="number"
+                        id="act-flow-count-repeticiones"
+                        min={1}
+                        max={999}
+                        step={1}
+                        value={cantidadRepeticiones}
+                        onChange={(e) => {
+                          const parsed = parseInt(e.target.value, 10);
+                          setCantidadRepeticiones(
+                            Number.isFinite(parsed) && parsed >= 1 ? Math.min(999, parsed) : 1
+                          );
+                        }}
+                        aria-label="Cantidad de repeticiones"
+                        className="w-16 bg-[#0D1526] px-2 py-1 rounded-md border border-slate-700/80 text-xs font-mono tabular-nums font-bold text-center text-sky-200 outline-none focus:border-sky-500/60 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      />
+                      <span className="text-[11px] text-slate-300 font-medium">veces</span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1225,7 +1278,7 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
           isOpen={mostrarModalAlcance}
           accion="editar"
           tituloActividad={titulo || nombreDisplay || 'Actividad'}
-          fechaActual={actividadEditar.fecha_programada}
+          fechaActual={fechaOcurrenciaEfectiva || actividadEditar.fecha_programada}
           onSeleccionarAlcance={handleConfirmarAlcance}
           onClose={() => {
             setMostrarModalAlcance(false);

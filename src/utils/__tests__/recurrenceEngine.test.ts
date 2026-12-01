@@ -5,7 +5,10 @@ import {
   construirEventoGoogleCalendarV3,
   construirUrlGoogleCalendar,
   generarArchivoICS,
-  normalizarFechaIso
+  normalizarFechaIso,
+  extraerCountDeRegla,
+  aplicarCountEnRegla,
+  contarOcurrenciasAntesDeFecha
 } from '../recurrenceEngine';
 import {
   formatearFechaDdMmYyyy,
@@ -253,6 +256,54 @@ describe('Motor Unificado de Recurrencias y Estándar RFC-5545 [REQ-UI-38-EXEC]'
       expect(parsearFechaDdMmYyyyAIso('15/11/2026')).toBe('2026-11-15');
       expect(parsearFechaDdMmYyyyAIso('2026-11-15')).toBe('2026-11-15');
       expect(parsearFechaDdMmYyyyAIso('')).toBe('');
+    });
+  });
+
+  describe('Límite por Repeticiones (COUNT=N) y Exclusión Mutua con UNTIL [REQ-UX-RECURRENCIA-07]', () => {
+    it('proyecta exactamente 30 ocurrencias diarias (sesión #30 true, #31 false) y genera RRULE sin UNTIL', () => {
+      const serie30 = {
+        tipo_compromiso: 'HABITUAL',
+        frecuencia_ciclo: 'DIARIA',
+        regla_repeticion: aplicarCountEnRegla('DIAS:LU,MA,MI,JU,VI,SA,DO', 30),
+        fecha_programada: '2026-12-01',
+        // Incluso si hubiera fecha_fin residual, COUNT tiene precedencia y nunca se mezcla con UNTIL en RRULE
+        fecha_fin: '2027-06-01',
+        hora_inicio: '07:00',
+        duracion_horas: 0.5
+      };
+
+      expect(extraerCountDeRegla(serie30.regla_repeticion)).toBe(30);
+      expect(evaluarOcurrenciaEnFecha(serie30, '2026-11-30')).toBe(false);
+      expect(evaluarOcurrenciaEnFecha(serie30, '2026-12-01')).toBe(true); // #1
+      expect(evaluarOcurrenciaEnFecha(serie30, '2026-12-05')).toBe(true); // #5
+      expect(evaluarOcurrenciaEnFecha(serie30, '2026-12-30')).toBe(true); // #30
+      expect(evaluarOcurrenciaEnFecha(serie30, '2026-12-31')).toBe(false); // #31
+
+      expect(contarOcurrenciasAntesDeFecha(serie30, '2026-12-05')).toBe(4);
+
+      const rrule = construirRRuleRFC5545(serie30);
+      expect(rrule).toBe('RRULE:FREQ=DAILY;COUNT=30');
+      expect(rrule).not.toContain('UNTIL=');
+
+      const evGcal = construirEventoGoogleCalendarV3(serie30);
+      expect(evGcal.recurrence).toEqual(['RRULE:FREQ=DAILY;COUNT=30']);
+    });
+
+    it('respeta COUNT en series semanales con días específicos (ej. Lun/Mié/Vie x 5 sesiones)', () => {
+      // 2026-12-02 es Miércoles: #1 Mié 2, #2 Vie 4, #3 Lun 7, #4 Mié 9, #5 Vie 11, #6 Lun 14 (false)
+      const semanal5 = {
+        tipo_compromiso: 'HABITUAL',
+        frecuencia_ciclo: 'SEMANAL',
+        regla_repeticion: 'DIAS:LU,MI,VI;COUNT=5',
+        fecha_programada: '2026-12-02'
+      };
+
+      expect(evaluarOcurrenciaEnFecha(semanal5, '2026-12-02')).toBe(true); // #1
+      expect(evaluarOcurrenciaEnFecha(semanal5, '2026-12-03')).toBe(false); // Jueves no aplica
+      expect(evaluarOcurrenciaEnFecha(semanal5, '2026-12-04')).toBe(true); // #2
+      expect(evaluarOcurrenciaEnFecha(semanal5, '2026-12-11')).toBe(true); // #5
+      expect(evaluarOcurrenciaEnFecha(semanal5, '2026-12-14')).toBe(false); // #6 fuera de COUNT=5
+      expect(construirRRuleRFC5545(semanal5)).toBe('RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=5');
     });
   });
 });

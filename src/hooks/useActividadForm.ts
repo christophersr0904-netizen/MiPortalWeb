@@ -25,6 +25,12 @@ import {
 } from '../services/calendarSyncService';
 import { syncManager } from '../services/syncManager';
 import { generarCodigoCorrelativoSeguro } from '../utils/entityNormalizer';
+import {
+  aplicarCountEnRegla,
+  eliminarCountDeRegla,
+  extraerCountDeRegla,
+  normalizarFechaIso
+} from '../utils/recurrenceEngine';
 import { mostrarToastCobalt } from '../utils/toastCobalt';
 import {
   vincularHabitoAMetaLocal,
@@ -170,6 +176,8 @@ export function resolverNombreColumnaCanonico(
   );
 }
 
+export type ModoFinRecurrencia = 'NUNCA' | 'FECHA' | 'CONTEO';
+
 export type UseActividadFormProps = ModalActividadFlowProps;
 
 export interface ModalActividadFlowProps {
@@ -179,6 +187,7 @@ export interface ModalActividadFlowProps {
   actividad?: ActividadPersonal | null;
   categoriaInicial?: CategoriaVida;
   alcanceEdicion?: AlcanceRecurrencia;
+  fechaOcurrencia?: string | null;
   initialSlot?: CalendarSlotPrefill | null;
   onGuardadoExitoso?: (actividad: ActividadPersonal) => void;
   modo?: 'detalle' | 'edicion' | 'creacion';
@@ -192,6 +201,7 @@ export function useActividadForm({
   actividad: actividadProp,
   categoriaInicial = 'SALUD_DEPORTE',
   alcanceEdicion,
+  fechaOcurrencia = null,
   initialSlot = null,
   onGuardadoExitoso,
   modo,
@@ -203,6 +213,10 @@ export function useActividadForm({
   const actividadEditar = actividadEditarProp || actividadProp || null;
   const esModoDetalle = soloLectura || modo === 'detalle';
   const esEdicionODetalle = Boolean(actividadEditar);
+  const fechaOcurrenciaEfectiva =
+    normalizarFechaIso(fechaOcurrencia) ||
+    normalizarFechaIso(actividadEditar?.fecha_programada) ||
+    '';
 
   // Extracción defensiva del nombre
   const nombreDisplay = resolverNombreActividadDefensivo(actividadEditar);
@@ -224,8 +238,13 @@ export function useActividadForm({
   const [diasSemana, setDiasSemana] = useState<string[]>(['LU', 'MA', 'MI', 'JU', 'VI']);
   const [intervaloRepeticion, setIntervaloRepeticion] = useState<number>(1);
   const [unidadIntervalo, setUnidadIntervalo] = useState<'dias' | 'semanas' | 'meses'>('semanas');
-  const [tieneFechaFin, setTieneFechaFin] = useState<boolean>(false);
+  const [modoFinRecurrencia, setModoFinRecurrencia] = useState<ModoFinRecurrencia>('NUNCA');
   const [fechaFin, setFechaFin] = useState<string>('');
+  const [cantidadRepeticiones, setCantidadRepeticiones] = useState<number>(30);
+  const tieneFechaFin = modoFinRecurrencia === 'FECHA';
+  const setTieneFechaFin = (val: boolean) => {
+    setModoFinRecurrencia(val ? 'FECHA' : 'NUNCA');
+  };
 
   // Sección Gasto Asociado
   const [mostrarGasto, setMostrarGasto] = useState(false);
@@ -314,15 +333,17 @@ export function useActividadForm({
       const prioRaw = extEditar.prioridad || extEditar.prioridad_eisenhower || '02_P2_Media';
       setPrioridad(prioRaw as '01_P1_Alta' | '02_P2_Media' | '03_P3_Baja');
       setCalendarSync(actividadEditar.agendado_calendar || 'Sí');
-      setFecha((actividadEditar.fecha_programada || '').split(/[\sT]/)[0]);
+      setFecha(fechaOcurrenciaEfectiva || (actividadEditar.fecha_programada || '').split(/[\sT]/)[0]);
       setHora(actividadEditar.hora_inicio || '08:00');
       const dur = actividadEditar.duracion_horas ?? 0;
       setDuracionHoras(dur);
       setDuracionStr(convertirHorasDecimalAString(dur));
 
-      // Determinar Tipo de Recurrencia Google Style
+      // Determinar Tipo de Recurrencia Google Style (removiendo COUNT antes de inspeccionar regla)
       const freq = actividadEditar.frecuencia_ciclo;
-      const regla = actividadEditar.regla_repeticion || '';
+      const reglaCompleta = actividadEditar.regla_repeticion || '';
+      const countDetectado = extraerCountDeRegla(reglaCompleta);
+      const regla = eliminarCountDeRegla(reglaCompleta);
 
       if (freq === 'NINGUNA' || (!freq && !regla && actividadEditar.tipo_compromiso === 'PUNTUAL')) {
         setTipoRecurrencia('NINGUNA');
@@ -344,12 +365,18 @@ export function useActividadForm({
         setTipoRecurrencia('DIARIA');
       }
 
-      if (actividadEditar.fecha_fin) {
-        setTieneFechaFin(true);
-        setFechaFin((actividadEditar.fecha_fin || '').split(/[\sT]/)[0]);
-      } else {
-        setTieneFechaFin(false);
+      if (countDetectado !== null) {
+        setModoFinRecurrencia('CONTEO');
+        setCantidadRepeticiones(countDetectado);
         setFechaFin('');
+      } else if (actividadEditar.fecha_fin) {
+        setModoFinRecurrencia('FECHA');
+        setFechaFin((actividadEditar.fecha_fin || '').split(/[\sT]/)[0]);
+        setCantidadRepeticiones(30);
+      } else {
+        setModoFinRecurrencia('NUNCA');
+        setFechaFin('');
+        setCantidadRepeticiones(30);
       }
 
       if (regla.startsWith('INTERVALO:')) {
@@ -364,10 +391,10 @@ export function useActividadForm({
         setUnidadIntervalo('semanas');
       }
 
-      if (actividadEditar.regla_repeticion) {
-        const rawRegla = actividadEditar.regla_repeticion.includes('DIAS:')
-          ? actividadEditar.regla_repeticion.split('DIAS:')[1].split(';')[0]
-          : actividadEditar.regla_repeticion;
+      if (regla) {
+        const rawRegla = regla.includes('DIAS:')
+          ? regla.split('DIAS:')[1].split(';')[0]
+          : regla;
         const tokens = rawRegla.toUpperCase().split(',').map((t) => t.trim()).filter(Boolean);
         const mapDias: Record<string, string> = {
           'L': 'LU', 'LU': 'LU', 'LUN': 'LU',
@@ -472,8 +499,9 @@ export function useActividadForm({
       setDiasSemana(['LU', 'MA', 'MI', 'JU', 'VI']);
       setIntervaloRepeticion(1);
       setUnidadIntervalo('semanas');
-      setTieneFechaFin(false);
+      setModoFinRecurrencia('NUNCA');
       setFechaFin('');
+      setCantidadRepeticiones(30);
       setMostrarGasto(false);
       setGastoMonto('');
       setGastoConcepto('');
@@ -494,7 +522,7 @@ export function useActividadForm({
     }
     setMostrarModalAlcance(false);
     setPayloadPendiente(null);
-  }, [isOpen, actividadEditar, categoriaInicial, nombreDisplay, initialSlot]);
+  }, [isOpen, actividadEditar, categoriaInicial, nombreDisplay, initialSlot, fechaOcurrenciaEfectiva]);
 
   // Listener de Escape
   useEffect(() => {
@@ -596,14 +624,16 @@ export function useActividadForm({
     }
   };
 
-  // Detección de Dirty State normalizada
+  // Detección de Dirty State normalizada (preservando COUNT=N)
   const normalizarReglaParaDirty = (reglaStr?: string, freqStr?: string): string => {
-    const r = (reglaStr || '').trim().toUpperCase();
+    const cnt = extraerCountDeRegla(reglaStr);
+    const r = eliminarCountDeRegla(reglaStr).trim().toUpperCase();
     const f = (freqStr || 'DIARIA').trim().toUpperCase();
-    if (f === 'DIARIA' && (r === '' || r === 'DIAS:LU,MA,MI,JU,VI,SA,DO')) return 'DIARIA_FULL';
-    if (f === 'DIARIA_LABORAL' && (r === '' || r === 'L-V' || r === 'DIAS:LU,MA,MI,JU,VI')) return 'DIARIA_LAB';
-    if (f === 'FIN_SEMANA' && (r === '' || r === 'DIAS:S,D' || r === 'DIAS:SA,DO')) return 'FIN_SEM';
-    return r;
+    let base = r;
+    if (f === 'DIARIA' && (r === '' || r === 'DIAS:LU,MA,MI,JU,VI,SA,DO')) base = 'DIARIA_FULL';
+    else if (f === 'DIARIA_LABORAL' && (r === '' || r === 'L-V' || r === 'DIAS:LU,MA,MI,JU,VI')) base = 'DIARIA_LAB';
+    else if (f === 'FIN_SEMANA' && (r === '' || r === 'DIAS:S,D' || r === 'DIAS:SA,DO')) base = 'FIN_SEM';
+    return cnt !== null ? `${base};COUNT=${cnt}` : base;
   };
 
   const verificarSiHayCambios = (payload: ActividadPersonal): boolean => {
@@ -624,7 +654,7 @@ export function useActividadForm({
     ).trim();
     const nombreCambio = payload.nombre_actividad.trim() !== nombreInicial;
     const catCambio = payload.categoria_vida !== (actividadEditar.categoria_vida || categoriaInicial);
-    const fechaInicial = (actividadEditar.fecha_programada || '').split(/[\sT]/)[0];
+    const fechaInicial = fechaOcurrenciaEfectiva || (actividadEditar.fecha_programada || '').split(/[\sT]/)[0];
     const fechaCambio = (payload.fecha_programada || '').split(/[\sT]/)[0] !== fechaInicial;
     const fechaFinInicial = (actividadEditar.fecha_fin || '').split(/[\sT]/)[0];
     const fechaFinCambio = ((payload.fecha_fin || '').split(/[\sT]/)[0]) !== fechaFinInicial;
@@ -722,9 +752,20 @@ export function useActividadForm({
       }
     }
 
-    const fechaFinFinal = (tipoRecurrencia !== 'NINGUNA' && tieneFechaFin && fechaFin)
-      ? fechaFin
-      : undefined;
+    let fechaFinFinal: string | undefined = undefined;
+    if (tipoRecurrencia !== 'NINGUNA') {
+      if (modoFinRecurrencia === 'CONTEO') {
+        const vecesValidas = Math.max(1, Math.floor(Number(cantidadRepeticiones) || 1));
+        reglaFinal = aplicarCountEnRegla(reglaFinal, vecesValidas);
+        fechaFinFinal = undefined;
+      } else if (modoFinRecurrencia === 'FECHA' && fechaFin) {
+        reglaFinal = eliminarCountDeRegla(reglaFinal);
+        fechaFinFinal = fechaFin;
+      } else {
+        reglaFinal = eliminarCountDeRegla(reglaFinal);
+        fechaFinFinal = undefined;
+      }
+    }
 
     return { freqFinal, reglaFinal, fechaFinFinal };
   };
@@ -757,11 +798,21 @@ export function useActividadForm({
 
       if (actividadEditar) {
         try {
+          const fechaRefEfectiva = fechaOcurrenciaEfectiva || actividadEditar.fecha_programada;
+          // Si el usuario edita desde una ocurrencia intermedia (ej. sesión #5) y elige ALL sin cambiar la fecha,
+          // preservar el DTSTART maestro original (#1) para no borrar sesiones previas.
+          const payloadParaAplicar: ActividadPersonal =
+            alcance === 'ALL' &&
+            normalizarFechaIso(payloadAguardar.fecha_programada) === fechaOcurrenciaEfectiva &&
+            actividadEditar.fecha_programada
+              ? { ...payloadAguardar, fecha_programada: actividadEditar.fecha_programada }
+              : payloadAguardar;
+
           const editRes = await editarActividadConAlcance(
             actividadEditar,
-            payloadAguardar,
+            payloadParaAplicar,
             alcance,
-            actividadEditar.fecha_programada
+            fechaRefEfectiva
           );
           if (editRes.calendarResult) {
             if (editRes.calendarResult.success && editRes.calendarResult.mode === 'API_V3') {
@@ -1026,7 +1077,7 @@ export function useActividadForm({
     const actId = actividadEditar.id;
     const codLegado = actividadEditar.codigo_legado;
     const alcance = alcanceEdicion || 'ALL';
-    const fechaProg = actividadEditar.fecha_programada;
+    const fechaProg = fechaOcurrenciaEfectiva || actividadEditar.fecha_programada;
     const etiqueta = titulo.trim() || nombreDisplay.trim() || 'Actividad';
 
     programarEliminacion({
@@ -1090,8 +1141,13 @@ export function useActividadForm({
     setUnidadIntervalo,
     tieneFechaFin,
     setTieneFechaFin,
+    modoFinRecurrencia,
+    setModoFinRecurrencia,
     fechaFin,
     setFechaFin,
+    cantidadRepeticiones,
+    setCantidadRepeticiones,
+    fechaOcurrenciaEfectiva,
     mostrarGasto,
     setMostrarGasto,
     tabGasto,

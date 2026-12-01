@@ -369,6 +369,7 @@ export const App: React.FC = () => {
   const [drawerArchivadosAbierto, setDrawerArchivadosAbierto] = useState(false);
   const [modalHabitoGlobalAbierto, setModalHabitoGlobalAbierto] = useState(false);
   const [actividadEditarGlobal, setActividadEditarGlobal] = useState<ActividadPersonal | null>(null);
+  const [actividadFechaOcurrenciaGlobal, setActividadFechaOcurrenciaGlobal] = useState<string | null>(null);
   const [actividadPrefillGlobal, setActividadPrefillGlobal] = useState<CalendarSlotPrefill | null>(null);
   const [modalGastoGlobalAbierto, setModalGastoGlobalAbierto] = useState(false);
   const [gastoEditarGlobal, setGastoEditarGlobal] = useState<GastoRecord | null>(null);
@@ -711,13 +712,15 @@ export const App: React.FC = () => {
                               initialDuracionHoras: prefill.duracionHoras
                             });
                           }}
-                          onAbrirActividad={(actividad) => {
+                          onAbrirActividad={(actividad, fechaOcurrencia) => {
                             setActividadPrefillGlobal(null);
                             setActividadEditarGlobal(actividad);
+                            setActividadFechaOcurrenciaGlobal(fechaOcurrencia || null);
                             setModalHabitoGlobalAbierto(true);
                           }}
                           onCrearActividadConDetalles={(prefill) => {
                             setActividadEditarGlobal(null);
+                            setActividadFechaOcurrenciaGlobal(null);
                             setActividadPrefillGlobal(prefill);
                             setModalHabitoGlobalAbierto(true);
                           }}
@@ -861,10 +864,12 @@ export const App: React.FC = () => {
           <ModalActividadFlow
             isOpen={modalHabitoGlobalAbierto}
             actividadEditar={actividadEditarGlobal}
+            fechaOcurrencia={actividadFechaOcurrenciaGlobal}
             initialSlot={actividadPrefillGlobal}
             onClose={() => {
               setModalHabitoGlobalAbierto(false);
               setActividadEditarGlobal(null);
+              setActividadFechaOcurrenciaGlobal(null);
               setActividadPrefillGlobal(null);
             }}
           />

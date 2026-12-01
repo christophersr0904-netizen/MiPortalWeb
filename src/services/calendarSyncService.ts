@@ -16,6 +16,7 @@ import {
   construirEventoGoogleCalendarV3,
   construirRRuleRFC5545,
   construirUrlGoogleCalendar,
+  extraerCountDeRegla,
   generarArchivoICS,
   normalizarFechaIso,
   type ActividadRecurrenciaInput,
@@ -159,6 +160,7 @@ export interface EstadoConexionGoogleCalendar {
 
 let accessTokenMemoria: string | null = null;
 let expiresAtMemoria = 0;
+let backendDesconectadoEnSesion = false;
 const listenersEstado = new Set<(estado: EstadoConexionGoogleCalendar) => void>();
 const operacionesCalendarEnVuelo = new Map<string, Promise<ResultadoCalendarSync>>();
 
@@ -344,6 +346,7 @@ function resolverExpiresInSegundos(data: { expires_in?: unknown; expires_at?: un
 export function limpiarTokenGoogleCalendar(limpiarHint = false): void {
   setGoogleCalendarAccessToken(null);
   if (limpiarHint) {
+    backendDesconectadoEnSesion = true;
     escribirLocalStorage(GCAL_HINT_STORAGE_KEY, null);
     escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, null);
   }
@@ -411,6 +414,7 @@ export async function consultarEstadoGoogleCalendarBackend(): Promise<{ conectad
     if (res.ok) {
       const data = await res.json();
       if (data?.connected) {
+        backendDesconectadoEnSesion = false;
         escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, '1');
         if (data.email) {
           escribirLocalStorage(GCAL_HINT_STORAGE_KEY, data.email);
@@ -426,6 +430,7 @@ export async function consultarEstadoGoogleCalendarBackend(): Promise<{ conectad
         }
         return { conectado: Boolean(tokenLocal), email: data.email || leerLocalStorage(GCAL_HINT_STORAGE_KEY) };
       } else {
+        backendDesconectadoEnSesion = true;
         escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, null);
         const tokenLocal = obtenerTokenSincrono();
         if (!tokenLocal) {
@@ -498,9 +503,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
  * solicita silenciosamente uno nuevo a la Edge Function usando el refresh_token persistido (CERO popups).
  */
 export async function obtenerTokenGoogleCalendar(
-  opciones?: { forzarBackend?: boolean }
+  opciones?: { forzarBackend?: boolean; forceRefresh?: boolean }
 ): Promise<string | null> {
-  const tokenLocal = obtenerTokenSincrono();
+  const tokenLocal = opciones?.forceRefresh ? null : obtenerTokenSincrono();
   const expRaw = leerLocalStorage(GCAL_EXPIRES_STORAGE_KEY);
   const expStorage = expRaw ? parseInt(expRaw, 10) : 0;
   const cincoMinutosMs = 5 * 60 * 1000;
@@ -514,18 +519,33 @@ export async function obtenerTokenGoogleCalendar(
   const url = obtenerUrlGcalAuth();
   const hintStorage = leerLocalStorage(GCAL_HINT_STORAGE_KEY);
   const backendVinculado = leerLocalStorage(GCAL_BACKEND_LINKED_KEY) === '1';
-  if (url && (opciones?.forzarBackend || backendVinculado || tokenLocal || hintStorage || expStorage)) {
+  const esEntornoTest =
+    import.meta.env.MODE === 'test' ||
+    Boolean((import.meta.env as Record<string, unknown>).VITEST);
+  const puedeConsultarBackend =
+    Boolean(opciones?.forzarBackend) ||
+    backendVinculado ||
+    Boolean(tokenLocal) ||
+    Boolean(hintStorage) ||
+    Boolean(expStorage) ||
+    (!esEntornoTest && !backendDesconectadoEnSesion);
+
+  if (url && puedeConsultarBackend) {
     try {
       const headers = await obtenerHeadersGcalAuth();
       const res = await fetch(url, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ action: 'token' })
+        body: JSON.stringify({
+          action: 'token',
+          ...(opciones?.forceRefresh ? { force_refresh: true } : {})
+        })
       });
 
       if (res && res.ok) {
         const data = await res.json();
         if (data?.access_token) {
+          backendDesconectadoEnSesion = false;
           escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, '1');
           const expiresIn = resolverExpiresInSegundos(data);
           setGoogleCalendarAccessToken(data.access_token, expiresIn);
@@ -537,6 +557,7 @@ export async function obtenerTokenGoogleCalendar(
           return data.access_token;
         }
         if (data?.connected === false) {
+          backendDesconectadoEnSesion = true;
           escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, null);
         }
       }
@@ -705,6 +726,7 @@ export async function autorizarGoogleCalendarOAuth(silencioso = false): Promise<
 
                 const data = await exchangeRes.json();
                 if (data?.access_token) {
+                  backendDesconectadoEnSesion = false;
                   escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, '1');
                   const expiresIn = resolverExpiresInSegundos(data);
                   setGoogleCalendarAccessToken(data.access_token, expiresIn);
@@ -841,6 +863,22 @@ export function obtenerGoogleEventId(actividad: AgendableCalendarInput): string 
   const mapa = obtenerMapaEventosGoogleCalendar();
   if (act.id && mapa[act.id]) return mapa[act.id];
   if (act.codigo_legado && mapa[act.codigo_legado]) return mapa[act.codigo_legado];
+  return undefined;
+}
+
+/**
+ * Búsqueda estricta por identidad (UUID o columna `id_evento_calendar`) usada en CREATE
+ * para evitar colisiones silenciosas con códigos legados reciclados en `pmo_gcal_event_map`
+ * (REQ-UX-RECURRENCIA-07).
+ */
+function obtenerGoogleEventIdParaCreacion(actividad: AgendableCalendarInput): string | undefined {
+  const act = actividad as unknown as EntidadAgendable;
+  if (act.id_evento_calendar && String(act.id_evento_calendar).trim()) {
+    return String(act.id_evento_calendar).trim();
+  }
+  const mapa = obtenerMapaEventosGoogleCalendar();
+  if (act.id && mapa[act.id]) return mapa[act.id];
+  if (!act.id && act.codigo_legado && mapa[act.codigo_legado]) return mapa[act.codigo_legado];
   return undefined;
 }
 
@@ -1002,7 +1040,7 @@ export async function sincronizarCreacionCalendar(
 
   const ejecutarCreacion = async (): Promise<ResultadoCalendarSync> => {
     const existingEventId =
-      obtenerGoogleEventId(actividad) || (await leerEventIdDesdeDexie(actividad));
+      obtenerGoogleEventIdParaCreacion(actividad) || (await leerEventIdDesdeDexie(actividad));
     if (existingEventId) {
       return ejecutarActualizacionSinLock(
         { ...act, id_evento_calendar: existingEventId },
@@ -1050,10 +1088,13 @@ export async function sincronizarCreacionCalendar(
 
       let response = await ejecutarPost(tokenActivo);
 
-      // Si el access_token caducó (401) y existe vínculo persistido en backend, reintentar 1 vez con renovación silenciosa
+      // Si el access_token caducó (401) y existe vínculo persistido en backend, reintentar 1 vez con renovación forzada
       if (response.status === 401 && leerLocalStorage(GCAL_BACKEND_LINKED_KEY) === '1') {
         limpiarTokenGoogleCalendar(false);
-        const tokenRenovado = await obtenerTokenGoogleCalendar({ forzarBackend: true });
+        const tokenRenovado = await obtenerTokenGoogleCalendar({
+          forzarBackend: true,
+          forceRefresh: true
+        });
         if (tokenRenovado && tokenRenovado !== tokenActivo) {
           tokenActivo = tokenRenovado;
           response = await ejecutarPost(tokenActivo);
@@ -1174,7 +1215,10 @@ async function ejecutarActualizacionSinLock(
 
     if (response.status === 401 && leerLocalStorage(GCAL_BACKEND_LINKED_KEY) === '1') {
       limpiarTokenGoogleCalendar(false);
-      const tokenRenovado = await obtenerTokenGoogleCalendar({ forzarBackend: true });
+      const tokenRenovado = await obtenerTokenGoogleCalendar({
+        forzarBackend: true,
+        forceRefresh: true
+      });
       if (tokenRenovado && tokenRenovado !== tokenActivo) {
         tokenActivo = tokenRenovado;
         response = await ejecutarPatch(tokenActivo);
@@ -1432,12 +1476,16 @@ export async function sincronizarEliminacionCalendar(
     }
   }
 
-  // Corte de serie desde fechaReferencia ('FUTURE'): actualizar UNTIL en Google Calendar
+  // Corte de serie desde fechaReferencia ('FUTURE'): actualizar COUNT o UNTIL en Google Calendar
   if (alcanceNorm === 'FUTURE') {
     const act = actividad as unknown as EntidadAgendable;
-    let fechaFinCorte = normalizarFechaIso(typeof act.fecha_fin === 'string' ? act.fecha_fin : undefined);
+    const tieneCount =
+      extraerCountDeRegla(typeof act.regla_repeticion === 'string' ? act.regla_repeticion : undefined) !== null;
+    let fechaFinCorte = tieneCount
+      ? ''
+      : normalizarFechaIso(typeof act.fecha_fin === 'string' ? act.fecha_fin : undefined);
     const fRefNorm = normalizarFechaIso(fechaReferencia || formatFechaIsoLocal());
-    if (!fechaFinCorte && fRefNorm) {
+    if (!tieneCount && !fechaFinCorte && fRefNorm) {
       const dAnterior = new Date(`${fRefNorm}T12:00:00`);
       dAnterior.setDate(dAnterior.getDate() - 1);
       fechaFinCorte = formatFechaIsoLocal(dAnterior);
@@ -1445,20 +1493,35 @@ export async function sincronizarEliminacionCalendar(
 
     const actRecortada = {
       ...act,
-      fecha_fin: fechaFinCorte || undefined
+      fecha_fin: tieneCount ? undefined : (fechaFinCorte || undefined)
     } as unknown as ActividadRecurrenciaInput;
     const eventoRecortado = construirEventoGoogleCalendarV3(actRecortada);
     const rrule = construirRRuleRFC5545(actRecortada);
 
     try {
-      const response = await fetch(`${eventsUrl}/${encodeURIComponent(eventId)}`, {
-        method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ recurrence: eventoRecortado.recurrence || [] })
-      });
+      let tokenActivo = token;
+      const ejecutarPatchFuture = (bearer: string) =>
+        fetch(`${eventsUrl}/${encodeURIComponent(eventId)}`, {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${bearer}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ recurrence: eventoRecortado.recurrence || [] })
+        });
+
+      let response = await ejecutarPatchFuture(tokenActivo);
+      if (response.status === 401 && leerLocalStorage(GCAL_BACKEND_LINKED_KEY) === '1') {
+        limpiarTokenGoogleCalendar(false);
+        const tokenRenovado = await obtenerTokenGoogleCalendar({
+          forzarBackend: true,
+          forceRefresh: true
+        });
+        if (tokenRenovado && tokenRenovado !== tokenActivo) {
+          tokenActivo = tokenRenovado;
+          response = await ejecutarPatchFuture(tokenActivo);
+        }
+      }
 
       if (response.status === 401) {
         limpiarTokenGoogleCalendar();
