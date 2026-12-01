@@ -26,7 +26,51 @@ import {
   sanitizarIdeaPayload,
   sanitizarIdeaInbound
 } from './syncPayloadSanitizer';
-import type { TombstoneRecord, DesktopWidgetBridge, IdeaRecord } from '../types';
+import type {
+  TombstoneRecord,
+  DesktopWidgetBridge,
+  IdeaRecord,
+  ProyectoRecord,
+  HitoWbsRecord,
+  TareaRecord,
+  ActividadPersonal,
+  SubtareaPaso,
+  MetaPlanRecord,
+  HitoPlanRecord,
+  HabitoMetaVinculo,
+  NotaRecord,
+  ConfiguracionUsuarioRecord
+} from '../types';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Valida estrictamente si una cadena tiene formato UUID (RFC 4122 / PostgreSQL `uuid`)
+ * (REQ-FIX-SYNC-TOMBSTONE-UUID-01).
+ */
+export function esUuidValido(valor: string): boolean {
+  if (!valor || typeof valor !== 'string') return false;
+  return UUID_REGEX.test(valor.trim());
+}
+
+/**
+ * Tablas remotas en Supabase que disponen de columna `codigo_legado` para borrado seguro
+ * cuando un tombstone local contiene un código legado (ej. `ACT-021`) en lugar de UUID.
+ */
+export const TABLAS_CON_CODIGO_LEGADO: ReadonlySet<string> = new Set([
+  'proyectos',
+  'hitos_wbs',
+  'tareas',
+  'notas',
+  'actividades_personales',
+  'subtareas_pasos',
+  'gastos',
+  'ingresos',
+  'cuotas',
+  'metas_planes',
+  'planes_accion_hitos',
+  'ideas'
+]);
 
 export type SyncState = 'synced' | 'syncing' | 'offline' | 'error' | 'reconnecting';
 
@@ -957,8 +1001,26 @@ class SyncManager {
   // ============================================================================
 
   /**
+   * Detecta errores irrecuperables de sintaxis UUID en PostgreSQL (`22P02` / HTTP `400`)
+   * para purgar tombstones huérfanos en lugar de disparar el Circuit Breaker (REQ-FIX-SYNC-TOMBSTONE-UUID-01).
+   */
+  public esErrorSintaxisUuid(error: unknown): boolean {
+    if (!error) return false;
+    const err = error as SupabaseErrorLike;
+    const code = String(err.code || '').toUpperCase();
+    const status = Number(err.status || err.statusCode || 0);
+    const msg = `${err.message || ''} ${err.details || ''} ${err.hint || ''}`.toLowerCase();
+    return (
+      code === '22P02' ||
+      msg.includes('22p02') ||
+      msg.includes('invalid input syntax for type uuid') ||
+      (status === 400 && msg.includes('uuid'))
+    );
+  }
+
+  /**
    * 0. Sincroniza lápidas de registros eliminados hacia Supabase (Tombstones Push / sync_deletions)
-   * Previene resurrección remota y garantiza la consistencia del borrado físico (REQ-BUGFIX-74-EXEC).
+   * Previene resurrección remota y garantiza la consistencia del borrado físico (REQ-BUGFIX-74-EXEC / REQ-FIX-SYNC-TOMBSTONE-UUID-01).
    */
   public async sincronizarTombstones(): Promise<SyncResult> {
     const result: SyncResult = { success: 0, failed: 0 };
@@ -989,6 +1051,23 @@ class SyncManager {
       }
     };
 
+    const purgarTombstoneHuerfano = async (tombstone: TombstoneRecord, motivo: string) => {
+      console.warn(
+        `[SyncManager] Purgando tombstone no-UUID huérfano (${tombstone.tabla}:${tombstone.id}) — ${motivo}`
+      );
+      if (db.tombstones && typeof db.tombstones.delete === 'function') {
+        await db.tombstones.delete(tombstone.id).catch(async () => {
+          if (typeof db.tombstones.update === 'function') {
+            await db.tombstones.update(tombstone.id, { sync_status: 'synced' }).catch(() => { });
+          }
+        });
+      } else if (db.tombstones && typeof db.tombstones.update === 'function') {
+        await db.tombstones.update(tombstone.id, { sync_status: 'synced' }).catch(() => { });
+      }
+      await limpiarColaLocal(tombstone.id);
+      this.registrarExitoRegistro(tombstone.id);
+    };
+
     if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
       await Promise.all([
         ...pending.map((t) => (db.tombstones && typeof db.tombstones.update === 'function' ? db.tombstones.update(t.id, { sync_status: 'synced' }).catch(() => { }) : Promise.resolve())),
@@ -1005,18 +1084,45 @@ class SyncManager {
         result.success++;
         continue;
       }
+
+      const registroId = String(tombstone.id || '').trim();
+      if (!registroId) {
+        await purgarTombstoneHuerfano(tombstone, 'ID vacío');
+        result.success++;
+        continue;
+      }
+
+      const esUuid = esUuidValido(registroId);
+      let columnaFiltro: 'id' | 'codigo_legado' = 'id';
+
+      if (!esUuid) {
+        if (TABLAS_CON_CODIGO_LEGADO.has(tombstone.tabla)) {
+          columnaFiltro = 'codigo_legado';
+        } else {
+          await purgarTombstoneHuerfano(
+            tombstone,
+            `tabla "${tombstone.tabla}" no soporta columna codigo_legado para ID no-UUID`
+          );
+          result.success++;
+          continue;
+        }
+      }
+
       try {
-        this.registrarPushedId(tombstone.id);
+        this.registrarPushedId(registroId);
         const { error } = await this.supabase
           .from(tombstone.tabla)
           .delete()
-          .eq('id', tombstone.id);
+          .eq(columnaFiltro, registroId);
 
         if (error) {
           if (this.esErrorTablaInexistente(error)) {
             this.registrarTablaInexistente(tombstone.tabla);
             if (db.tombstones && typeof db.tombstones.update === 'function') await db.tombstones.update(tombstone.id, { sync_status: 'synced' }).catch(() => { });
             await limpiarColaLocal(tombstone.id);
+            result.success++;
+          } else if (this.esErrorSintaxisUuid(error)) {
+            await purgarTombstoneHuerfano(tombstone, 'error PostgreSQL 22P02 / sintaxis UUID inválida');
             result.success++;
           } else {
             console.error(
@@ -1039,6 +1145,9 @@ class SyncManager {
           if (db.tombstones && typeof db.tombstones.update === 'function') await db.tombstones.update(tombstone.id, { sync_status: 'synced' }).catch(() => { });
           await limpiarColaLocal(tombstone.id);
           result.success++;
+        } else if (this.esErrorSintaxisUuid(err)) {
+          await purgarTombstoneHuerfano(tombstone, 'excepción PostgreSQL 22P02 / sintaxis UUID inválida');
+          result.success++;
         } else {
           console.error(
             `[SyncManager] Excepción al sincronizar tombstone (${tombstone.tabla}:${tombstone.id}):`,
@@ -1059,7 +1168,7 @@ class SyncManager {
    */
   public async sincronizarProyectos(): Promise<SyncResult> {
     const result: SyncResult = { success: 0, failed: 0 };
-    const pending = await this.obtenerRegistrosPendientes<any>(db.proyectos);
+    const pending = await this.obtenerRegistrosPendientes<ProyectoRecord>(db.proyectos);
     if (pending.length === 0) return result;
 
     if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
@@ -1118,7 +1227,7 @@ class SyncManager {
    */
   public async sincronizarHitos(proyectoMap?: Map<string, string>): Promise<SyncResult> {
     const result: SyncResult = { success: 0, failed: 0 };
-    const pending = await this.obtenerRegistrosPendientes<any>(db.hitos_wbs);
+    const pending = await this.obtenerRegistrosPendientes<HitoWbsRecord>(db.hitos_wbs);
     if (pending.length === 0) return result;
 
     if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
@@ -1190,7 +1299,7 @@ class SyncManager {
     hitoMap?: Map<string, string>
   ): Promise<SyncResult> {
     const result: SyncResult = { success: 0, failed: 0 };
-    const pending = await this.obtenerRegistrosPendientes<any>(db.tareas);
+    const pending = await this.obtenerRegistrosPendientes<TareaRecord>(db.tareas);
     if (pending.length === 0) return result;
 
     if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
@@ -1261,7 +1370,7 @@ class SyncManager {
    */
   public async sincronizarActividades(): Promise<SyncResult> {
     const result: SyncResult = { success: 0, failed: 0 };
-    const pending = await this.obtenerRegistrosPendientes<any>(db.actividades_personales);
+    const pending = await this.obtenerRegistrosPendientes<ActividadPersonal>(db.actividades_personales);
     if (pending.length === 0) return result;
 
     if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
@@ -1323,7 +1432,7 @@ class SyncManager {
     actividadMap?: Map<string, string>
   ): Promise<SyncResult> {
     const result: SyncResult = { success: 0, failed: 0 };
-    const pending = await this.obtenerRegistrosPendientes<any>(db.subtareas_pasos);
+    const pending = await this.obtenerRegistrosPendientes<SubtareaPaso>(db.subtareas_pasos);
     if (pending.length === 0) return result;
 
     if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
@@ -1393,7 +1502,7 @@ class SyncManager {
    */
   public async sincronizarMetasPlanes(): Promise<SyncResult> {
     const result: SyncResult = { success: 0, failed: 0 };
-    const pending = await this.obtenerRegistrosPendientes<any>(db.metas_planes);
+    const pending = await this.obtenerRegistrosPendientes<MetaPlanRecord>(db.metas_planes);
     if (pending.length === 0) return result;
 
     if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
@@ -1452,7 +1561,7 @@ class SyncManager {
    */
   public async sincronizarHitosPlan(metaMap?: Map<string, string>): Promise<SyncResult> {
     const result: SyncResult = { success: 0, failed: 0 };
-    const pending = await this.obtenerRegistrosPendientes<any>(db.planes_accion_hitos);
+    const pending = await this.obtenerRegistrosPendientes<HitoPlanRecord>(db.planes_accion_hitos);
     if (pending.length === 0) return result;
 
     if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
@@ -1524,7 +1633,7 @@ class SyncManager {
     metaMap?: Map<string, string>
   ): Promise<SyncResult> {
     const result: SyncResult = { success: 0, failed: 0 };
-    const pending = await this.obtenerRegistrosPendientes<any>(db.habitos_metas_vinculos);
+    const pending = await this.obtenerRegistrosPendientes<HabitoMetaVinculo>(db.habitos_metas_vinculos);
     if (pending.length === 0) return result;
 
     if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
@@ -1694,7 +1803,7 @@ class SyncManager {
    */
   public async sincronizarNotas(): Promise<SyncResult> {
     const result: SyncResult = { success: 0, failed: 0 };
-    const pending = await this.obtenerRegistrosPendientes<any>(db.notas);
+    const pending = await this.obtenerRegistrosPendientes<NotaRecord>(db.notas);
     if (pending.length === 0) return result;
 
     if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
@@ -1833,7 +1942,7 @@ class SyncManager {
       return result;
     }
 
-    const pending = await this.obtenerRegistrosPendientes<any>(db.configuracion_usuario);
+    const pending = await this.obtenerRegistrosPendientes<ConfiguracionUsuarioRecord>(db.configuracion_usuario);
     if (pending.length === 0) return result;
 
     if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {

@@ -65,9 +65,10 @@ describe('REQ-SYS-009: Data Lifecycle, Tombstones y Garbage Collection', () => {
 
   describe('2. Push de Tombstones a Supabase (sincronizarTombstones)', () => {
     it('despacha eliminación remota .delete().eq("id", tombstone.id) y marca synced', async () => {
+      const uuidValido = '11111111-1111-4111-8111-111111111101';
       const mockTombstones: TombstoneRecord[] = [
         {
-          id: 'tar-rem-01',
+          id: uuidValido,
           tabla: 'tareas',
           deleted_at: new Date().toISOString(),
           sync_status: 'pending'
@@ -89,14 +90,15 @@ describe('REQ-SYS-009: Data Lifecycle, Tombstones y Garbage Collection', () => {
       expect(res.failed).toBe(0);
       expect(fromSpy).toHaveBeenCalledWith('tareas');
       expect(deleteSpy).toHaveBeenCalled();
-      expect(deleteEqSpy).toHaveBeenCalledWith('id', 'tar-rem-01');
-      expect(updateSpy).toHaveBeenCalledWith('tar-rem-01', { sync_status: 'synced' });
+      expect(deleteEqSpy).toHaveBeenCalledWith('id', uuidValido);
+      expect(updateSpy).toHaveBeenCalledWith(uuidValido, { sync_status: 'synced' });
     });
 
     it('aísla fallos en Supabase marcando sync_status error para reintento con backoff', async () => {
+      const uuidFallo = '11111111-1111-4111-8111-111111111102';
       const mockTombstones: TombstoneRecord[] = [
         {
-          id: 'tar-fail-01',
+          id: uuidFallo,
           tabla: 'tareas',
           deleted_at: new Date().toISOString(),
           sync_status: 'pending'
@@ -116,7 +118,7 @@ describe('REQ-SYS-009: Data Lifecycle, Tombstones y Garbage Collection', () => {
 
       expect(res.success).toBe(0);
       expect(res.failed).toBe(1);
-      expect(updateSpy).toHaveBeenCalledWith('tar-fail-01', { sync_status: 'error' });
+      expect(updateSpy).toHaveBeenCalledWith(uuidFallo, { sync_status: 'error' });
     });
   });
 

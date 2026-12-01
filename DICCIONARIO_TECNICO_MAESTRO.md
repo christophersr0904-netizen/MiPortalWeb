@@ -12365,3 +12365,23 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **38/38 suites aprobadas (406/406 tests al 100% verde)** (+1 nuevo test en `habitosService.test.ts` verificando la persistencia de `categoria_vida` en Dexie, sincronización y payload remoto Supabase).
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`ModalActividadFlow-*.js` en **62.09 kB**, `main-*.js` en **454.46 kB** < 500 kB).
+
+---
+
+### [REQ-FIX-SYNC-TOMBSTONE-UUID-01: Saneamiento de Tombstones No-UUID en SyncManager + Recuperación Automática ante Chunks Desactualizados (PWA)] (Fase 8.77)
+
+#### 1. Saneamiento de Tombstones No-UUID y Prevención de Bucle HTTP 400 (`src/services/syncManager.ts`)
+- **Validación RFC 4122 y Enrutamiento por `codigo_legado`:** Exportados `esUuidValido(valor: string)` y `TABLAS_CON_CODIGO_LEGADO` (`proyectos`, `hitos_wbs`, `tareas`, `notas`, `actividades_personales`, `subtareas_pasos`, `gastos`, `ingresos`, `cuotas`, `metas_planes`, `planes_accion_hitos`, `ideas`). En `sincronizarTombstones()`, si `tombstone.id` no es un UUID válido (ej. `ACT-021`, `ACT-029`, `ACT-037`):
+  - Si la tabla pertenece a `TABLAS_CON_CODIGO_LEGADO`, despacha `.delete().eq('codigo_legado', registroId)` en lugar de `.eq('id', registroId)`, evitando el error PostgreSQL `22P02` (`400 Bad Request`).
+  - Si la tabla no posee `codigo_legado`, purga localmente el tombstone huérfano (`db.tombstones.delete` + `db.sync_deletions.delete`) con `console.warn` trazable sin invocar Supabase ni disparar el Circuit Breaker.
+- **Red de Seguridad `esErrorSintaxisUuid(error)`:** Ante cualquier rechazo remoto `22P02` / `invalid input syntax for type uuid` / `400`, el tombstone se purga localmente de inmediato (`registrarExitoRegistro`), sin incrementar `result.failed` ni saturar el Circuit Breaker.
+- **Tipado Estricto en `SyncManager`:** Eliminadas las 10 coerciones `obtenerRegistrosPendientes<any>(...)` preexistentes en `syncManager.ts`, reemplazadas por sus interfaces canónicas (`ProyectoRecord`, `HitoWbsRecord`, `TareaRecord`, `ActividadPersonal`, `SubtareaPaso`, `MetaPlanRecord`, `HitoPlanRecord`, `HabitoMetaVinculo`, `NotaRecord`, `ConfiguracionUsuarioRecord`).
+
+#### 2. Auto-Recuperación ante Chunks Desactualizados PWA (`src/main.tsx`)
+- **Blindaje de `vite:preloadError`:** Agregada protección anti-bucle en `sessionStorage` (`pmo_vite_preload_reload_ts`, cooldown de 30 s = máximo 1 recarga automática cada 30 s) y limpieza best-effort de registros de Service Worker (`reg.update()`) y `window.caches` antes de `window.location.reload()`, eliminando además el cast `(window as any).IS_DESKTOP_WIDGET`.
+
+#### 3. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en `src/services/syncManager.ts` y `src/main.tsx` (`ZERO_ANY_OK`, 0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **38/38 suites aprobadas (410/410 tests al 100% verde)** (+4 nuevos tests en `syncManager.test.ts` validando `esUuidValido`, enrutamiento de `ACT-021` vía `codigo_legado`, purga local de tablas sin `codigo_legado` y manejo de error PostgreSQL `22P02` sin activar Circuit Breaker; IDs mock UUID normalizados en `dataLifecycleTombstones.test.ts` y `syncManager.test.ts`).
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-CGuQSezP.js` en **456.77 kB** < 500 kB; `public/sw.js` actualizado con nuevo `CACHE_NAME`).

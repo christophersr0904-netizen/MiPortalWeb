@@ -13,7 +13,7 @@ const esHostnameLocal =
   typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' ||
     window.location.hostname === '127.0.0.1' ||
-    (window as any).IS_DESKTOP_WIDGET === true);
+    Boolean((window as Window & { IS_DESKTOP_WIDGET?: boolean }).IS_DESKTOP_WIDGET));
 
 function purgarServiceWorkersYCachesLocales() {
   if (typeof window === 'undefined') return;
@@ -157,10 +157,46 @@ try {
   renderizarPantallaEmergencia('ReactDOM.createRoot', err);
 }
 
-// Prevención de ChunkLoadError por desincronización de caché en lazy loading
+// Auto-recuperación segura ante Chunk Outdated (404 tras despliegue en Cloudflare Pages)
+// con guarda anti-bucle en sessionStorage (máximo 1 recarga automática cada 30 segundos) (REQ-FIX-SYNC-TOMBSTONE-UUID-01)
+const PRELOAD_RELOAD_STORAGE_KEY = 'pmo_vite_preload_reload_ts';
+const PRELOAD_RELOAD_COOLDOWN_MS = 30_000;
+
 window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault();
-  window.location.reload();
+
+  const ahora = Date.now();
+  try {
+    const ultimoRaw = window.sessionStorage.getItem(PRELOAD_RELOAD_STORAGE_KEY);
+    const ultimoTs = ultimoRaw ? parseInt(ultimoRaw, 10) : 0;
+    if (Number.isFinite(ultimoTs) && ultimoTs > 0 && ahora - ultimoTs < PRELOAD_RELOAD_COOLDOWN_MS) {
+      console.warn(
+        '[PWA] Chunk desactualizado detectado dentro de la ventana anti-bucle (30s); recarga automática omitida.'
+      );
+      return;
+    }
+    window.sessionStorage.setItem(PRELOAD_RELOAD_STORAGE_KEY, String(ahora));
+  } catch {
+    // Continuar recarga en entornos con sessionStorage restringido
+  }
+
+  console.warn('[PWA] Chunk desactualizado (vite:preloadError). Actualizando caché y recargando...');
+  const limpiarYRecargar = async () => {
+    try {
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update().catch(() => {})));
+      }
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
+      }
+    } finally {
+      window.location.reload();
+    }
+  };
+
+  void limpiarYRecargar();
 });
 
 function inicializarServiceWorker() {

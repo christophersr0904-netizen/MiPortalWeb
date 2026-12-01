@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { db } from '../../db/db';
-import { syncManager, esEntornoEscritorioLocal } from '../syncManager';
+import { syncManager, esEntornoEscritorioLocal, esUuidValido } from '../syncManager';
 import {
   sanitizarProyectoPayload,
   sanitizarHitoPayload,
@@ -1436,8 +1436,9 @@ describe('REQ-SYNC-02: SyncManager (Replicación y Despacho Topológico)', () =>
 
   describe('REQ-BUGFIX-74-EXEC: Tombstones y Paginación en SyncManager', () => {
     it('Sprint 1: sincronizarTombstones procesa sync_deletions, ejecuta .delete() en Supabase y limpia la cola local', async () => {
+      const delUuidValido = '11111111-1111-4111-8111-111111111103';
       const mockDel = {
-        id: 'del-uuid-01',
+        id: delUuidValido,
         tabla: 'tareas',
         deleted_at: new Date().toISOString(),
         sync_status: 'pending' as const
@@ -1467,8 +1468,8 @@ describe('REQ-SYNC-02: SyncManager (Replicación y Despacho Topológico)', () =>
 
       expect(res.success).toBe(1);
       expect(fromSpy).toHaveBeenCalledWith('tareas');
-      expect(deleteEqSpy).toHaveBeenCalledWith('id', 'del-uuid-01');
-      expect(syncDelDeleteSpy).toHaveBeenCalledWith('del-uuid-01');
+      expect(deleteEqSpy).toHaveBeenCalledWith('id', delUuidValido);
+      expect(syncDelDeleteSpy).toHaveBeenCalledWith(delUuidValido);
     });
 
     it('Sprint 1: descargarDatosDescendientes ejecuta diffing y elimina registros locales synced ausentes en Supabase (Dispositivo B)', async () => {
@@ -1886,6 +1887,124 @@ describe('REQ-SYNC-02: SyncManager (Replicación y Despacho Topológico)', () =>
           }
         }
       }
+    });
+  });
+
+  describe('REQ-FIX-SYNC-TOMBSTONE-UUID-01: Saneamiento de Tombstones No-UUID en SyncManager', () => {
+    it('esUuidValido valida UUIDs RFC 4122 y rechaza códigos legados (ACT-021, ACT-029, ACT-037)', () => {
+      expect(esUuidValido('550e8400-e29b-41d4-a716-446655440000')).toBe(true);
+      expect(esUuidValido('550E8400-E29B-41D4-A716-446655440000')).toBe(true);
+      expect(esUuidValido('ACT-021')).toBe(false);
+      expect(esUuidValido('ACT-029')).toBe(false);
+      expect(esUuidValido('ACT-037')).toBe(false);
+      expect(esUuidValido('')).toBe(false);
+    });
+
+    it('enruta tombstone ACT-021 en actividades_personales por codigo_legado sin HTTP 400 ni Circuit Breaker', async () => {
+      const mockTombstones = [
+        {
+          id: 'ACT-021',
+          tabla: 'actividades_personales',
+          deleted_at: new Date().toISOString(),
+          sync_status: 'pending' as const
+        }
+      ];
+
+      vi.spyOn(syncManager, 'obtenerRegistrosPendientes').mockResolvedValueOnce(mockTombstones).mockResolvedValueOnce([]);
+      const updateSpy = vi.spyOn(db.tombstones, 'update').mockResolvedValue(1);
+      const falloSpy = vi.spyOn(syncManager, 'registrarFalloRegistro');
+      const deleteEqSpy = vi.fn().mockResolvedValue({ error: null });
+      const deleteSpy = vi.fn().mockReturnValue({ eq: deleteEqSpy });
+      const fromSpy = vi.fn().mockReturnValue({ delete: deleteSpy });
+
+      Object.defineProperty(syncManager, 'supabase', {
+        configurable: true,
+        writable: true,
+        value: { from: fromSpy }
+      });
+
+      const res = await syncManager.sincronizarTombstones();
+
+      expect(res.success).toBe(1);
+      expect(res.failed).toBe(0);
+      expect(fromSpy).toHaveBeenCalledWith('actividades_personales');
+      expect(deleteEqSpy).toHaveBeenCalledWith('codigo_legado', 'ACT-021');
+      expect(deleteEqSpy).not.toHaveBeenCalledWith('id', 'ACT-021');
+      expect(updateSpy).toHaveBeenCalledWith('ACT-021', { sync_status: 'synced' });
+      expect(falloSpy).not.toHaveBeenCalled();
+    });
+
+    it('purga localmente tombstones no-UUID de tablas sin codigo_legado sin invocar Supabase ni Circuit Breaker', async () => {
+      const mockTombstones = [
+        {
+          id: 'VINC-LEGADO-09',
+          tabla: 'habitos_metas_vinculos',
+          deleted_at: new Date().toISOString(),
+          sync_status: 'pending' as const
+        }
+      ];
+
+      vi.spyOn(syncManager, 'obtenerRegistrosPendientes').mockResolvedValueOnce(mockTombstones).mockResolvedValueOnce([]);
+      const deleteLocalSpy = vi.spyOn(db.tombstones, 'delete').mockResolvedValue(undefined);
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const falloSpy = vi.spyOn(syncManager, 'registrarFalloRegistro');
+      const fromSpy = vi.fn();
+
+      Object.defineProperty(syncManager, 'supabase', {
+        configurable: true,
+        writable: true,
+        value: { from: fromSpy }
+      });
+
+      const res = await syncManager.sincronizarTombstones();
+
+      expect(res.success).toBe(1);
+      expect(res.failed).toBe(0);
+      expect(fromSpy).not.toHaveBeenCalled();
+      expect(deleteLocalSpy).toHaveBeenCalledWith('VINC-LEGADO-09');
+      expect(warnSpy).toHaveBeenCalled();
+      expect(falloSpy).not.toHaveBeenCalled();
+    });
+
+    it('si Supabase responde error 22P02 (400 UUID inválido), purga tombstone localmente sin activar Circuit Breaker', async () => {
+      const uuidSospechoso = '22222222-2222-4222-8222-222222222222';
+      const mockTombstones = [
+        {
+          id: uuidSospechoso,
+          tabla: 'actividades_personales',
+          deleted_at: new Date().toISOString(),
+          sync_status: 'pending' as const
+        }
+      ];
+
+      vi.spyOn(syncManager, 'obtenerRegistrosPendientes').mockResolvedValueOnce(mockTombstones).mockResolvedValueOnce([]);
+      const deleteLocalSpy = vi.spyOn(db.tombstones, 'delete').mockResolvedValue(undefined);
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const falloSpy = vi.spyOn(syncManager, 'registrarFalloRegistro');
+
+      const deleteEqSpy = vi.fn().mockResolvedValue({
+        error: {
+          code: '22P02',
+          status: 400,
+          message: 'invalid input syntax for type uuid: "ACT-029"'
+        }
+      });
+      const deleteSpy = vi.fn().mockReturnValue({ eq: deleteEqSpy });
+      const fromSpy = vi.fn().mockReturnValue({ delete: deleteSpy });
+
+      Object.defineProperty(syncManager, 'supabase', {
+        configurable: true,
+        writable: true,
+        value: { from: fromSpy }
+      });
+
+      const res = await syncManager.sincronizarTombstones();
+
+      expect(res.success).toBe(1);
+      expect(res.failed).toBe(0);
+      expect(deleteLocalSpy).toHaveBeenCalledWith(uuidSospechoso);
+      expect(warnSpy).toHaveBeenCalled();
+      expect(falloSpy).not.toHaveBeenCalled();
     });
   });
 });
