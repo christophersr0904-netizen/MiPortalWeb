@@ -13,11 +13,15 @@ import {
   sincronizarCreacionCalendar,
   sincronizarActualizacionCalendar,
   sincronizarEliminacionCalendar,
+  sincronizarTareaCalendar,
   sincronizarGastoCalendar,
   sincronizarIngresoCalendar,
+  sincronizarPendientesHaciaGoogleCalendar,
   obtenerIdCalendarioParaEntidad
 } from '../calendarSyncService';
-import type { ActividadPersonal } from '../../types';
+import { db } from '../../db/db';
+import { syncManager } from '../syncManager';
+import type { ActividadPersonal, TareaRecord, GastoRecord, IngresoRecord } from '../../types';
 
 function crearMemoryStorage(): Storage {
   const store = new Map<string, string>();
@@ -551,6 +555,294 @@ describe('Google Calendar REST API v3 Real Sync [REQ-UI-39-GCAL-REAL-SYNC]', () 
     expect(res.eventId).toBe('gcal_new_fresh_event_777');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe(GOOGLE_CALENDAR_API_BASE);
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+  });
+
+  it('14. sincronizarPendientesHaciaGoogleCalendar sube pendientes sin id_evento_calendar vía POST y persiste id_evento_calendar en Dexie (REQ-FEAT-GCAL-SYNC-BIDIRECCIONAL-01)', async () => {
+    setGoogleCalendarAccessToken('ya29.test-retro-push', 3600);
+
+    const actPendiente: ActividadPersonal = {
+      ...actividadPuntual,
+      id: 'act-retro-001',
+      codigo_legado: 'ACT-701',
+      agendado_calendar: 'Sí',
+      id_evento_calendar: undefined
+    };
+    const tarPendiente: TareaRecord = {
+      id: 'tar-retro-001',
+      user_id: 'user-001',
+      codigo_legado: 'TAR-701',
+      proyecto_codigo: '',
+      nombre_tarea_actividad: 'Revisar entrega',
+      estado_tarea: '02_Por_Hacer',
+      prioridad_eisenhower: '02_P2_Media',
+      nivel_energia_requerido: 'Media_Operativa',
+      horas_estimadas: 1,
+      horas_reales: 0,
+      fecha_programada: '2026-12-05',
+      hora_inicio: '10:00',
+      agendado_calendar: 'Sí',
+      id_evento_calendar: undefined,
+      updated_at: '2026-12-01T10:00:00Z',
+      sync_status: 'synced'
+    };
+
+    const actToArr = vi.spyOn(db.actividades_personales, 'toArray').mockResolvedValue([actPendiente]);
+    const tarToArr = vi.spyOn(db.tareas, 'toArray').mockResolvedValue([tarPendiente]);
+    const gasToArr = vi.spyOn(db.gastos, 'toArray').mockResolvedValue([]);
+    const ingToArr = vi.spyOn(db.ingresos, 'toArray').mockResolvedValue([]);
+    const actGet = vi.spyOn(db.actividades_personales, 'get').mockResolvedValue(actPendiente);
+    const tarGet = vi.spyOn(db.tareas, 'get').mockResolvedValue(tarPendiente);
+    const actUpdate = vi.spyOn(db.actividades_personales, 'update').mockResolvedValue(1);
+    const tarUpdate = vi.spyOn(db.tareas, 'update').mockResolvedValue(1);
+    const syncTodoSpy = vi.spyOn(syncManager, 'sincronizarTodo').mockResolvedValue(undefined);
+
+    const fetchMock = vi
+      .fn()
+      // 1. Pre-check inventario remoto (vacío -> ninguno existe en GCal)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ items: [] })
+      })
+      // 2. POST actividad
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 'gcal_retro_act_701' })
+      })
+      // 3. POST tarea
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 'gcal_retro_tar_701' })
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await sincronizarPendientesHaciaGoogleCalendar();
+
+    expect(res.ok).toBe(true);
+    expect(res.subidos).toBe(2);
+    expect(res.reconciliados).toBe(0);
+    expect(res.errores).toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[1][1].method).toBe('POST');
+    expect(fetchMock.mock.calls[2][1].method).toBe('POST');
+    expect(actUpdate).toHaveBeenCalledWith(
+      'act-retro-001',
+      expect.objectContaining({ id_evento_calendar: 'gcal_retro_act_701', sync_status: 'pending' })
+    );
+    expect(tarUpdate).toHaveBeenCalledWith(
+      'tar-retro-001',
+      expect.objectContaining({ id_evento_calendar: 'gcal_retro_tar_701', sync_status: 'pending' })
+    );
+    expect(obtenerMapaEventosGoogleCalendar()['act-retro-001']).toBe('gcal_retro_act_701');
+    expect(obtenerMapaEventosGoogleCalendar()['tar-retro-001']).toBe('gcal_retro_tar_701');
+    expect(syncTodoSpy).toHaveBeenCalledTimes(1);
+
+    actToArr.mockRestore();
+    tarToArr.mockRestore();
+    gasToArr.mockRestore();
+    ingToArr.mockRestore();
+    actGet.mockRestore();
+    tarGet.mockRestore();
+    actUpdate.mockRestore();
+    tarUpdate.mockRestore();
+    syncTodoSpy.mockRestore();
+  });
+
+  it('15. sincronizarPendientesHaciaGoogleCalendar reconcilia localmente vía pmoId si ya existe en Google Calendar y NUNCA ejecuta POST (cero duplicados)', async () => {
+    setGoogleCalendarAccessToken('ya29.test-retro-reconcile', 3600);
+
+    const actYaEnRemoto: ActividadPersonal = {
+      ...actividadPuntual,
+      id: 'act-ya-remoto-002',
+      codigo_legado: 'ACT-702',
+      agendado_calendar: 'Sí',
+      id_evento_calendar: undefined
+    };
+
+    const actToArr = vi.spyOn(db.actividades_personales, 'toArray').mockResolvedValue([actYaEnRemoto]);
+    const tarToArr = vi.spyOn(db.tareas, 'toArray').mockResolvedValue([]);
+    const gasToArr = vi.spyOn(db.gastos, 'toArray').mockResolvedValue([]);
+    const ingToArr = vi.spyOn(db.ingresos, 'toArray').mockResolvedValue([]);
+    const actUpdate = vi.spyOn(db.actividades_personales, 'update').mockResolvedValue(1);
+    const syncTodoSpy = vi.spyOn(syncManager, 'sincronizarTodo').mockResolvedValue(undefined);
+
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        items: [
+          {
+            id: 'gcal_master_existente_999',
+            status: 'confirmed',
+            extendedProperties: {
+              private: {
+                pmoId: 'act-ya-remoto-002',
+                codigoLegado: 'ACT-702'
+              }
+            }
+          }
+        ]
+      })
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await sincronizarPendientesHaciaGoogleCalendar();
+
+    expect(res.ok).toBe(true);
+    expect(res.subidos).toBe(0);
+    expect(res.reconciliados).toBe(1);
+    expect(res.errores).toBe(0);
+    // Solo se ejecutó el GET de inventario; NUNCA un POST
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].method).toBe('GET');
+    expect(actUpdate).toHaveBeenCalledWith(
+      'act-ya-remoto-002',
+      expect.objectContaining({ id_evento_calendar: 'gcal_master_existente_999', sync_status: 'pending' })
+    );
+    expect(obtenerMapaEventosGoogleCalendar()['act-ya-remoto-002']).toBe('gcal_master_existente_999');
+    expect(syncTodoSpy).toHaveBeenCalledTimes(1);
+
+    actToArr.mockRestore();
+    tarToArr.mockRestore();
+    gasToArr.mockRestore();
+    ingToArr.mockRestore();
+    actUpdate.mockRestore();
+    syncTodoSpy.mockRestore();
+  });
+
+  it('16. sincronizarPendientesHaciaGoogleCalendar omite archivados, agendado_calendar "No" y tareas backlog sin hora_inicio', async () => {
+    setGoogleCalendarAccessToken('ya29.test-retro-skip', 3600);
+
+    const actArchivada: ActividadPersonal = {
+      ...actividadPuntual,
+      id: 'act-arch-1',
+      estado: '05_Archivado',
+      agendado_calendar: 'Sí'
+    };
+    const actNoCalendar: ActividadPersonal = {
+      ...actividadPuntual,
+      id: 'act-nocal-1',
+      agendado_calendar: 'No'
+    };
+    const tarSinHoraBacklog: TareaRecord = {
+      id: 'tar-backlog-1',
+      user_id: 'user-001',
+      codigo_legado: 'TAR-801',
+      proyecto_codigo: '',
+      nombre_tarea_actividad: 'Tarea en backlog sin hora',
+      estado_tarea: '01_Backlog',
+      prioridad_eisenhower: '02_P2_Media',
+      nivel_energia_requerido: 'Media_Operativa',
+      horas_estimadas: 1,
+      horas_reales: 0,
+      fecha_programada: '2026-12-05',
+      hora_inicio: undefined,
+      agendado_calendar: 'Sí',
+      updated_at: '2026-12-01T10:00:00Z',
+      sync_status: 'synced'
+    };
+    const gasNoCalendar: GastoRecord = {
+      id: 'gas-nocal-1',
+      user_id: 'user-001',
+      codigo_legado: 'GAS-801',
+      tipo_origen: 'Personal',
+      categoria_gasto: 'General',
+      fecha_gasto: '2026-12-05',
+      descripcion_gasto: 'Gasto sin calendar',
+      moneda_original: 'PEN',
+      monto_original: 20,
+      tipo_cambio: 1,
+      monto_pen: 20,
+      metodo_pago: 'Efectivo',
+      estado_pago: 'PAGADO',
+      agendar_calendar: false,
+      agendado_calendar: 'No',
+      updated_at: '2026-12-01T10:00:00Z',
+      sync_status: 'synced'
+    };
+    const ingArchivado: IngresoRecord = {
+      id: 'ing-arch-1',
+      user_id: 'user-001',
+      codigo_legado: 'ING-801',
+      tipo_origen: 'Honorario',
+      categoria_ingreso: 'Principal',
+      fecha_ingreso: '2026-12-05',
+      descripcion_ingreso: 'Ingreso archivado',
+      moneda_original: 'PEN',
+      monto_original: 100,
+      tipo_cambio: 1,
+      monto_pen: 100,
+      cuenta_destino: 'BCP',
+      estado_cobro: '05_Archivado',
+      agendar_calendar: true,
+      agendado_calendar: 'Sí',
+      updated_at: '2026-12-01T10:00:00Z',
+      sync_status: 'synced'
+    };
+
+    const actToArr = vi.spyOn(db.actividades_personales, 'toArray').mockResolvedValue([actArchivada, actNoCalendar]);
+    const tarToArr = vi.spyOn(db.tareas, 'toArray').mockResolvedValue([tarSinHoraBacklog]);
+    const gasToArr = vi.spyOn(db.gastos, 'toArray').mockResolvedValue([gasNoCalendar]);
+    const ingToArr = vi.spyOn(db.ingresos, 'toArray').mockResolvedValue([ingArchivado]);
+    const syncTodoSpy = vi.spyOn(syncManager, 'sincronizarTodo').mockResolvedValue(undefined);
+
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ items: [] })
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await sincronizarPendientesHaciaGoogleCalendar();
+
+    expect(res.ok).toBe(true);
+    expect(res.subidos).toBe(0);
+    expect(res.reconciliados).toBe(0);
+    expect(res.errores).toBe(0);
+    // Solo el GET de inventario; 0 POSTs
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(syncTodoSpy).not.toHaveBeenCalled();
+
+    actToArr.mockRestore();
+    tarToArr.mockRestore();
+    gasToArr.mockRestore();
+    ingToArr.mockRestore();
+    syncTodoSpy.mockRestore();
+  });
+
+  it('17. Brecha 1A: sincronizarTareaCalendar UPSERT ignora codigo_legado reciclado en pmo_gcal_event_map y despacha POST limpio', async () => {
+    setGoogleCalendarAccessToken('ya29.test-brecha-1a', 3600);
+    localStorage.setItem(
+      GCAL_EVENT_MAP_KEY,
+      JSON.stringify({ 'tar-antigua-borrada': 'gcal_old_tar_111', 'TAR-900': 'gcal_old_tar_111' })
+    );
+
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: 'gcal_fresh_tar_900' })
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await sincronizarTareaCalendar(
+      {
+        id: 'tar-uuid-nuevo-900',
+        codigo_legado: 'TAR-900',
+        nombre_tarea_actividad: 'Nueva tarea con correlativo reciclado',
+        fecha_programada: '2026-12-06',
+        hora_inicio: '11:00',
+        horas_estimadas: 1,
+        agendado_calendar: 'Sí'
+      },
+      'UPSERT'
+    );
+
+    expect(res.success).toBe(true);
+    expect(res.eventId).toBe('gcal_fresh_tar_900');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][1].method).toBe('POST');
   });
 });

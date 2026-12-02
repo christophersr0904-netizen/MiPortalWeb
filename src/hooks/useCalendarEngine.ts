@@ -30,10 +30,12 @@ import {
   sincronizarEliminacionCalendar,
   sincronizarGastoCalendar,
   sincronizarIngresoCalendar,
+  sincronizarPendientesHaciaGoogleCalendar,
   sincronizarTareaCalendar,
   suscribirEstadoGoogleCalendar,
   type GoogleCalendarExternalEvent,
-  type ResultadoCalendarSync
+  type ResultadoCalendarSync,
+  type ResultadoPushRetroactivoGcal
 } from '../services/calendarSyncService';
 import { esElementoArchivado, generarCodigoCorrelativoSeguro } from '../utils/entityNormalizer';
 import { generateSafeUUID } from '../utils/uuidGenerator';
@@ -1229,15 +1231,68 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
   const cacheExternosRef = useRef<Map<string, GoogleCalendarExternalEvent[]>>(new Map());
   const inFlightRangeRef = useRef<string | null>(null);
   const manualRefreshPendingRef = useRef<boolean>(false);
+  const syncBidireccionalEnCursoRef = useRef<boolean>(false);
   const [refreshTickGcal, setRefreshTickGcal] = useState(0);
 
-  const recargarEventosExternos = useCallback(() => {
-    const key = `${inicioIso}::${finIso}`;
-    cacheExternosRef.current.delete(key);
-    inFlightRangeRef.current = null;
-    manualRefreshPendingRef.current = true;
-    setRefreshTickGcal((prev) => prev + 1);
+  /**
+   * Sincronización bidireccional explícita (REQ-FEAT-GCAL-SYNC-BIDIRECCIONAL-01):
+   * - Paso A: Push retroactivo anti-duplicados con reconciliación `pmoId` (Interno -> Google Calendar).
+   * - Paso B: Pull fresco de eventos externos en el rango visible (Google Calendar -> Interno).
+   */
+  const sincronizarGoogleCalendarBidireccional = useCallback(async (): Promise<ResultadoPushRetroactivoGcal> => {
+    if (syncBidireccionalEnCursoRef.current) {
+      return { ok: true, subidos: 0, reconciliados: 0, errores: 0 };
+    }
+
+    const rangeKey = `${inicioIso}::${finIso}`;
+    syncBidireccionalEnCursoRef.current = true;
+    cacheExternosRef.current.delete(rangeKey);
+    inFlightRangeRef.current = rangeKey;
+    setGcalExternoEstado('loading');
+
+    try {
+      // Paso A: Push retroactivo con pre-check remoto anti-duplicados
+      const pushRes = await sincronizarPendientesHaciaGoogleCalendar();
+
+      // Paso B: Pull de eventos externos del rango visible
+      if (pushRes.offline) {
+        setGcalExternoEstado('disconnected');
+        return pushRes;
+      }
+
+      if (pushRes.requiereAuth) {
+        setEventosExternosGcal([]);
+        setGcalExternoEstado('disconnected');
+        return pushRes;
+      }
+
+      const items = await listarEventosExternosGoogleCalendar(inicioIso, finIso);
+      const estadoAuth = obtenerEstadoConexionGoogleCalendar();
+      if (estadoAuth.conectado) {
+        cacheExternosRef.current.set(rangeKey, items);
+        setEventosExternosGcal(items);
+        setGcalExternoEstado('connected');
+      } else {
+        setEventosExternosGcal([]);
+        setGcalExternoEstado('disconnected');
+      }
+
+      return pushRes;
+    } catch {
+      const estadoAuth = obtenerEstadoConexionGoogleCalendar();
+      setGcalExternoEstado(estadoAuth.conectado ? 'connected' : 'disconnected');
+      return { ok: false, subidos: 0, reconciliados: 0, errores: 1 };
+    } finally {
+      syncBidireccionalEnCursoRef.current = false;
+      if (inFlightRangeRef.current === rangeKey) {
+        inFlightRangeRef.current = null;
+      }
+    }
   }, [inicioIso, finIso]);
+
+  const recargarEventosExternos = useCallback(() => {
+    void sincronizarGoogleCalendarBidireccional();
+  }, [sincronizarGoogleCalendarBidireccional]);
 
   useEffect(() => {
     return suscribirEstadoGoogleCalendar((estado) => {
@@ -2070,6 +2125,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     cargaDiariaPorFecha,
     gcalExternoEstado,
     recargarEventosExternos,
+    sincronizarGoogleCalendarBidireccional,
     puedeDeshacer: undoStackSize > 0,
     deshacerUltimaAccion,
     toggleCompletarEvento,

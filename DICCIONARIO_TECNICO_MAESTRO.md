@@ -12404,3 +12404,27 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **38/38 suites aprobadas (411/411 tests al 100% verde)**, verificando en `metasService.test.ts` que no se insertan metas automáticas en `db.metas_planes` y en `useCalendarEngine.test.ts` que `crearEventoRapidoLocal` crea actividades con `categoria_vida: ''` y tareas con `proyecto_codigo: ''`.
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-v8adSPU8.js` en **457.34 kB** < 500 kB).
+
+---
+
+### [REQ-FEAT-GCAL-SYNC-BIDIRECCIONAL-01: Botón de Sincronización Bidireccional Google Calendar (Push Retroactivo con Reconciliación `pmoId` + Pull Externos) y Cierre de Brechas 1A/1B] (Fase 8.79)
+
+#### 1. Cierre de Brechas 1A y 1B (`src/services/calendarSyncService.ts`)
+- **Brecha 1A (`sincronizarActividadCalendar`):** Sustituido `obtenerGoogleEventId` por `obtenerGoogleEventIdParaCreacion` en `UPSERT`, eliminando colisiones por `codigo_legado` reciclado en `pmo_gcal_event_map` para Tareas, Gastos e Ingresos.
+- **Brecha 1B (`listarEventosExternosGoogleCalendar`):** Añadido 1 reintento silencioso con `obtenerTokenGoogleCalendar({ forzarBackend: true, forceRefresh: true })` ante HTTP `401` antes de limpiar el token y degradar a `[]`.
+
+#### 2. Push Retroactivo Anti-Duplicados (`src/services/calendarSyncService.ts`)
+- **Nueva función `sincronizarPendientesHaciaGoogleCalendar()`:** Protegida con lock *single-flight* global (`pushRetroactivoEnVuelo`):
+  - **Pre-Check Remoto (`obtenerInventarioRemotoPmoEventos`):** Rehidrata sesión backend si hace falta y consulta `'primary'` (`showDeleted=false&maxResults=250&fields=items(id,status,extendedProperties/private),nextPageToken`, sin `singleEvents=true` para obtener IDs maestros de series recurrentes) construyendo el índice `pmoId -> googleEventId`.
+  - **Selección Segura en Dexie:** Evalúa `actividades_personales`, `tareas` (exigiendo `hora_inicio` para excluir backlog), `gastos` e `ingresos` vigentes (no archivados, `agendado_calendar !== 'No'` / `agendar_calendar !== false`, fecha ISO válida) sin `id_evento_calendar` ni entrada por UUID en `pmo_gcal_event_map`.
+  - **Reconciliación vs Creación:** Si `pmoId` ya existe en remoto, reconcilia localmente vía `guardarGoogleEventId` + `persistirEventIdEnDexie` sin disparar `POST` (cero duplicados); si no existe, sube mediante `sincronizarCreacionCalendar` (lock *single-flight* por `${tipoEntidad}:${id}`), corta limpio ante `AUTH_REQUIRED` o `HTTP 429` y dispara `syncManager.sincronizarTodo()` si `subidos + reconciliados > 0`.
+
+#### 3. Botón Bidireccional en Calendario (`src/hooks/useCalendarEngine.ts`, `src/components/Views/ViewCalendario.tsx`)
+- **`sincronizarGoogleCalendarBidireccional()`:** Ejecuta secuencialmente **Paso A** (`sincronizarPendientesHaciaGoogleCalendar()`) y **Paso B** (invalidación de caché + Pull de eventos externos `listarEventosExternosGoogleCalendar`), actualizando `eventosExternosGcal` y `gcalExternoEstado`.
+- **Feedback UI (`ViewCalendario.tsx`):** Tooltip actualizado a `"Google Calendar conectado · Clic para sincronizar (subir pendientes y refrescar externos)"` y toast Cobalt con el conteo exacto de `subidos`, `reconciliados`, `errores` o aviso de reconexión/límite `429`.
+
+#### 4. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en los 4 archivos intervenidos (`ZERO_ANY_OK`, 0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **38/38 suites aprobadas (415/415 tests al 100% verde)** (+4 nuevos tests en `calendarSyncService.test.ts` cubriendo push retroactivo con persistencia en Dexie, reconciliación `pmoId` sin `POST`, exclusión de archivados/`No`/backlog sin hora y cierre de Brecha 1A).
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-p8UHzb8l.js` en **461.73 kB** < 500 kB, `ViewCalendario-*.js` en **85.70 kB**, `useCalendarEngine-*.js` en **68.43 kB**).

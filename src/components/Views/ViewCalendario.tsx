@@ -173,7 +173,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     tareasSinHora,
     cargaDiariaPorFecha,
     gcalExternoEstado,
-    recargarEventosExternos,
+    sincronizarGoogleCalendarBidireccional,
     puedeDeshacer,
     deshacerUltimaAccion,
     toggleCompletarEvento,
@@ -699,6 +699,58 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     onNavegarVista
   ]);
 
+  const handleSincronizarGoogleCalendar = useCallback(async () => {
+    if (gcalExternoEstado === 'loading') return;
+    const res = await sincronizarGoogleCalendarBidireccional();
+    if (res.offline) {
+      mostrarToastCobalt('Sin conexión a internet para sincronizar Google Calendar', 'warning', 3500);
+      return;
+    }
+    if (res.requiereAuth) {
+      mostrarToastCobalt(
+        'Google Calendar desconectado · Reconecta tu cuenta en el menú superior',
+        'warning',
+        4500
+      );
+      return;
+    }
+    if (res.rateLimited) {
+      mostrarToastCobalt(
+        'Google Calendar limitó las solicitudes (429) · Reintenta en unos segundos',
+        'warning',
+        4500
+      );
+      return;
+    }
+    if (res.subidos > 0 && res.reconciliados > 0) {
+      mostrarToastCobalt(
+        `Google Calendar sincronizado · ${res.subidos} subido(s), ${res.reconciliados} reconciliado(s) y externos actualizados`,
+        'success',
+        4000
+      );
+    } else if (res.subidos > 0) {
+      mostrarToastCobalt(
+        `Google Calendar sincronizado · ${res.subidos} evento(s) pendiente(s) subidos y externos actualizados`,
+        'success',
+        4000
+      );
+    } else if (res.reconciliados > 0) {
+      mostrarToastCobalt(
+        `Google Calendar sincronizado · ${res.reconciliados} vínculo(s) reconciliados y externos actualizados`,
+        'success',
+        3500
+      );
+    } else if (res.errores > 0) {
+      mostrarToastCobalt(
+        `Google Calendar actualizado con ${res.errores} aviso(s) en eventos pendientes`,
+        'warning',
+        4000
+      );
+    } else {
+      mostrarToastCobalt('Google Calendar actualizado · Todo sincronizado', 'info', 2500);
+    }
+  }, [gcalExternoEstado, sincronizarGoogleCalendarBidireccional]);
+
   const handleIniciarPomodoro = useCallback(
     (ev: CalendarEventItem) => {
       setFocoEvento(ev);
@@ -1131,16 +1183,17 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
               )}
             </button>
 
-            {/* Indicador / Botón Ghost de Estado Google Calendar */}
+            {/* Indicador / Botón Ghost de Sincronización Bidireccional Google Calendar */}
             <button
               type="button"
-              onClick={recargarEventosExternos}
-              className="relative h-7 w-7 rounded-lg text-slate-400 hover:text-slate-200 bg-transparent hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+              onClick={handleSincronizarGoogleCalendar}
+              disabled={gcalExternoEstado === 'loading'}
+              className="relative h-7 w-7 rounded-lg text-slate-400 hover:text-slate-200 bg-transparent hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer disabled:opacity-60 disabled:cursor-wait shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
               title={
                 gcalExternoEstado === 'connected'
-                  ? 'Google Calendar conectado · Clic para refrescar eventos externos'
+                  ? 'Google Calendar conectado · Clic para sincronizar (subir pendientes y refrescar externos)'
                   : gcalExternoEstado === 'loading'
-                  ? 'Sincronizando eventos de Google Calendar...'
+                  ? 'Sincronizando Google Calendar (pendientes y externos)...'
                   : 'Google Calendar sin sesión activa · Clic para reintentar'
               }
               aria-label="Sincronizar Google Calendar"
