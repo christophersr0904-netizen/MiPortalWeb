@@ -175,7 +175,7 @@ const TablaRendimientoComponent: React.FC<TablaRendimientoProps> = ({ actividade
             ) : (
               actividadesFiltradas.map((a) => {
                 const titulo = resolverTituloHabito(a);
-                const cfg = CATEGORIAS_VIDA_MAP[a.categoria_vida];
+                const cfg = a.categoria_vida ? CATEGORIAS_VIDA_MAP[a.categoria_vida] : undefined;
                 const racha = a.racha_actual || 0;
                 const completadaHoy =
                   a.estado === '04_Completado' ||
@@ -209,7 +209,7 @@ const TablaRendimientoComponent: React.FC<TablaRendimientoProps> = ({ actividade
                           <span>{cfg.nombre.split(' ')[0]}</span>
                         </span>
                       ) : (
-                        <span className="text-slate-400 text-[10px]">{a.categoria_vida || 'General'}</span>
+                        <span className="text-slate-400 text-[10px]">{a.categoria_vida || 'Sin pilar'}</span>
                       )}
                     </td>
 

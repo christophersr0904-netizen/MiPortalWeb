@@ -448,14 +448,21 @@ export function sanitizarTareaInbound(
   let proyUuid = remoto.proyecto_id || localPrevio?.proyecto_id;
   let hitoUuid = remoto.hito_id || localPrevio?.hito_id;
 
-  const resolvedProyCod = String(
-    localPrevio?.proyecto_codigo ||
+  const proyRemotoCod = String(
     (proyUuid && proyUuidToCod
       ? proyUuidToCod.get(String(proyUuid).toUpperCase()) || proyUuidToCod.get(String(proyUuid))
       : undefined) ||
     remoto.proyecto_codigo ||
     ''
   );
+  const localSinProyectoExplicito =
+    Boolean(localPrevio) &&
+    Object.prototype.hasOwnProperty.call(localPrevio, 'proyecto_codigo') &&
+    localPrevio?.proyecto_codigo === '';
+  const resolvedProyCod =
+    localSinProyectoExplicito && (!proyRemotoCod || proyRemotoCod === 'PRO-001')
+      ? ''
+      : String(localPrevio?.proyecto_codigo || proyRemotoCod || '');
 
   const resolvedHitoCod = String(
     localPrevio?.hito_codigo ||
@@ -658,6 +665,15 @@ export function sanitizarNotaInbound(
 // 5. SANITIZADOR DE ACTIVIDADES PERSONALES (HÁBITOS)
 // ============================================================================
 
+const CATEGORIAS_VIDA_SUPABASE_VALIDAS = new Set<string>([
+  'SALUD_DEPORTE',
+  'DESARROLLO_ESTUDIO',
+  'FINANZAS_TRAMITES',
+  'SOCIAL_FAMILIA',
+  'PERSONAL_DESCANSO',
+  'LABORAL_HONORARIO'
+]);
+
 export function sanitizarActividadPayload(raw: ActividadPersonal, userId: string = DEFAULT_USER_ID) {
   const tipoRegistroNormalizado = (item: Record<string, unknown> | ActividadPersonal): 'HABITUAL' | 'PUNTUAL' | 'META' => {
     const itemRec = item as unknown as Record<string, unknown>;
@@ -672,13 +688,19 @@ export function sanitizarActividadPayload(raw: ActividadPersonal, userId: string
     return st || '02_Por_Hacer';
   };
 
+  // Compatibilidad con CHECK (categoria_vida IN (...)) de Supabase cuando la actividad local no tiene pilar asignado ('')
+  const catRaw = String(raw.categoria_vida || '').trim().toUpperCase();
+  const categoriaRemotaSegura = CATEGORIAS_VIDA_SUPABASE_VALIDAS.has(catRaw)
+    ? catRaw
+    : 'PERSONAL_DESCANSO';
+
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
     user_id: isUuid(raw.user_id) ? raw.user_id : userId,
     codigo_legado: raw.codigo_legado,
     nombre: truncar(raw.nombre_actividad || ((raw as unknown as Record<string, unknown>).nombre as string), 255) || 'Actividad sin nombre',
     tipo_registro: tipoRegistroNormalizado(raw),
-    categoria_vida: raw.categoria_vida,
+    categoria_vida: categoriaRemotaSegura,
     meta_macro_nombre: raw.meta_macro_nombre?.trim() || null,
     unidad_medida: raw.unidad_medida?.trim() || null,
     meta_objetivo_total: Math.max(0, Number(raw.meta_objetivo_total) || 0),
@@ -732,6 +754,15 @@ export function sanitizarActividadInbound(
     else tipoComp = String(remoto.tipo_compromiso || remoto.tipo_registro || 'HABITUAL');
   }
 
+  const localSinPilarExplicito =
+    Boolean(localPrevio) &&
+    Object.prototype.hasOwnProperty.call(localPrevio, 'categoria_vida') &&
+    localPrevio?.categoria_vida === '';
+  const categoriaInbound =
+    localSinPilarExplicito && (!remoto.categoria_vida || remoto.categoria_vida === 'PERSONAL_DESCANSO')
+      ? ''
+      : (remoto.categoria_vida || localPrevio?.categoria_vida || '');
+
   return {
     ...localPrevio,
     ...remoto,
@@ -740,7 +771,7 @@ export function sanitizarActividadInbound(
     codigo_legado: remoto.codigo_legado || localPrevio?.codigo_legado || '',
     nombre_actividad: nombreAct,
     tipo_compromiso: tipoComp,
-    categoria_vida: remoto.categoria_vida || localPrevio?.categoria_vida || 'SALUD_DEPORTE',
+    categoria_vida: categoriaInbound,
     meta_macro_nombre: remoto.meta_macro_nombre ?? localPrevio?.meta_macro_nombre,
     unidad_medida: remoto.unidad_medida ?? localPrevio?.unidad_medida,
     meta_objetivo_total: Math.max(0, Number(remoto.meta_objetivo_total ?? localPrevio?.meta_objetivo_total ?? 0)),

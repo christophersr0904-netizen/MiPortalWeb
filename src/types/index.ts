@@ -6,6 +6,8 @@ export type CategoriaVida =
   | 'SOCIAL_FAMILIA'
   | 'PERSONAL_DESCANSO';
 
+export type CategoriaVidaOpcional = CategoriaVida | '';
+
 export type TipoCompromiso = 'HABITUAL' | 'PUNTUAL' | 'META';
 
 export type FrecuenciaCiclo =
@@ -34,7 +36,7 @@ export interface ActividadPersonal {
   codigo_legado: string; // ACT-XXX
   nombre_actividad: string;
   tipo_compromiso: TipoCompromiso;
-  categoria_vida: CategoriaVida;
+  categoria_vida: CategoriaVidaOpcional;
   meta_macro_nombre?: string;
   unidad_medida?: string;
   meta_objetivo_total?: number;

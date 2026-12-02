@@ -89,35 +89,35 @@ export interface CargaDiariaInfo {
 
 export type QuickCreateCalendarParams =
   | {
-      tipo: 'tarea';
-      titulo: string;
-      fecha: string;
-      horaInicio: string;
-      duracionMinutos: number;
-    }
+    tipo: 'tarea';
+    titulo: string;
+    fecha: string;
+    horaInicio: string;
+    duracionMinutos: number;
+  }
   | {
-      tipo: 'actividad';
-      titulo: string;
-      fecha: string;
-      horaInicio: string;
-      duracionMinutos: number;
-    }
+    tipo: 'actividad';
+    titulo: string;
+    fecha: string;
+    horaInicio: string;
+    duracionMinutos: number;
+  }
   | {
-      tipo: 'gasto';
-      titulo: string;
-      fecha: string;
-      horaInicio?: string;
-      monto: number;
-      moneda?: 'PEN' | 'USD' | 'EUR';
-    }
+    tipo: 'gasto';
+    titulo: string;
+    fecha: string;
+    horaInicio?: string;
+    monto: number;
+    moneda?: 'PEN' | 'USD' | 'EUR';
+  }
   | {
-      tipo: 'ingreso';
-      titulo: string;
-      fecha: string;
-      horaInicio?: string;
-      monto: number;
-      moneda?: 'PEN' | 'USD' | 'EUR';
-    };
+    tipo: 'ingreso';
+    titulo: string;
+    fecha: string;
+    horaInicio?: string;
+    monto: number;
+    moneda?: 'PEN' | 'USD' | 'EUR';
+  };
 
 export interface QuickCreateCalendarResult {
   ok: boolean;
@@ -159,31 +159,31 @@ export interface IngresoUndoSnapshot {
 
 export type CalendarUndoEntry =
   | {
-      entidad: 'tarea';
-      id: string;
-      etiqueta: string;
-      snapshot: TareaUndoSnapshot;
-    }
+    entidad: 'tarea';
+    id: string;
+    etiqueta: string;
+    snapshot: TareaUndoSnapshot;
+  }
   | {
-      entidad: 'actividad' | 'habito';
-      id: string;
-      etiqueta: string;
-      snapshot: ActividadUndoSnapshot;
-    }
+    entidad: 'actividad' | 'habito';
+    id: string;
+    etiqueta: string;
+    snapshot: ActividadUndoSnapshot;
+  }
   | {
-      entidad: 'gasto';
-      id: string;
-      etiqueta: string;
-      snapshot: GastoUndoSnapshot;
-      propagarGcal?: boolean;
-    }
+    entidad: 'gasto';
+    id: string;
+    etiqueta: string;
+    snapshot: GastoUndoSnapshot;
+    propagarGcal?: boolean;
+  }
   | {
-      entidad: 'ingreso';
-      id: string;
-      etiqueta: string;
-      snapshot: IngresoUndoSnapshot;
-      propagarGcal?: boolean;
-    };
+    entidad: 'ingreso';
+    id: string;
+    etiqueta: string;
+    snapshot: IngresoUndoSnapshot;
+    propagarGcal?: boolean;
+  };
 
 const MAX_UNDO_STACK = 20;
 
@@ -581,9 +581,9 @@ export async function devolverTareaABacklogLocal(tareaId: string): Promise<boole
     const tareaActual = await db.tareas.get(tareaId).catch(() => undefined);
     const tieneVinculoGcal = Boolean(
       tareaActual &&
-        (tareaActual.agendado_calendar === 'Sí' ||
-          Boolean(tareaActual.id_evento_calendar && tareaActual.id_evento_calendar.trim() !== '') ||
-          Boolean(obtenerGoogleEventId(tareaActual)))
+      (tareaActual.agendado_calendar === 'Sí' ||
+        Boolean(tareaActual.id_evento_calendar && tareaActual.id_evento_calendar.trim() !== '') ||
+        Boolean(obtenerGoogleEventId(tareaActual)))
     );
 
     const nowIso = new Date().toISOString();
@@ -595,10 +595,10 @@ export async function devolverTareaABacklogLocal(tareaId: string): Promise<boole
     });
 
     if (tareaActual && tieneVinculoGcal) {
-      await sincronizarEliminacionCalendar(tareaActual, 'ALL').catch(() => {});
+      await sincronizarEliminacionCalendar(tareaActual, 'ALL').catch(() => { });
     }
 
-    void syncManager.sincronizarTodo().catch(() => {});
+    void syncManager.sincronizarTodo().catch(() => { });
     return true;
   } catch (err) {
     console.error('[useCalendarEngine] Error al devolver tarea a Por Agendar:', err);
@@ -703,7 +703,7 @@ export async function reprogramarFinanzaLocal(
       }
     }
 
-    void syncManager.sincronizarTodo().catch(() => {});
+    void syncManager.sincronizarTodo().catch(() => { });
     return true;
   } catch (err) {
     console.error(`[useCalendarEngine] Error al reprogramar ${tipo}:`, err);
@@ -735,6 +735,8 @@ export async function crearEventoRapidoLocal(
       );
       const resTarea = await crearTarea({
         nombre_tarea_actividad: tituloLimpio,
+        proyecto_codigo: '',
+        hito_codigo: '',
         fecha_programada: fechaNorm,
         hora_inicio: rangoCalc.horaInicio,
         horas_estimadas: rangoCalc.horasDecimal,
@@ -760,7 +762,7 @@ export async function crearEventoRapidoLocal(
         codigo_legado: codigoLegado,
         nombre_actividad: tituloLimpio,
         tipo_compromiso: 'PUNTUAL',
-        categoria_vida: 'PERSONAL_DESCANSO',
+        categoria_vida: '',
         estado: '02_Por_Hacer',
         racha_actual: 0,
         fecha_programada: fechaNorm,
@@ -778,7 +780,7 @@ export async function crearEventoRapidoLocal(
         console.warn('[useCalendarEngine] Error al sincronizar actividad rápida con Google Calendar:', err);
         return undefined;
       });
-      void syncManager.sincronizarTodo().catch(() => {});
+      void syncManager.sincronizarTodo().catch(() => { });
     } else if (params.tipo === 'gasto') {
       const montoSeguro = Math.max(0, Number(params.monto) || 0);
       const horaNorm = normalizarHora24(params.horaInicio, '09:00');
@@ -797,7 +799,7 @@ export async function crearEventoRapidoLocal(
         agendado_calendar: 'Sí'
       });
       calendarResult = resGasto.calendarResult;
-      void syncManager.sincronizarTodo().catch(() => {});
+      void syncManager.sincronizarTodo().catch(() => { });
     } else if (params.tipo === 'ingreso') {
       const montoSeguro = Math.max(0, Number(params.monto) || 0);
       const horaNorm = normalizarHora24(params.horaInicio, '09:00');
@@ -816,7 +818,7 @@ export async function crearEventoRapidoLocal(
         agendado_calendar: 'Sí'
       });
       calendarResult = resIngreso.calendarResult;
-      void syncManager.sincronizarTodo().catch(() => {});
+      void syncManager.sincronizarTodo().catch(() => { });
     }
 
     return { ok: true, calendarResult };
@@ -901,7 +903,7 @@ export async function aplicarUndoEntryLocal(entry: CalendarUndoEntry): Promise<b
       }
     }
 
-    void syncManager.sincronizarTodo().catch(() => {});
+    void syncManager.sincronizarTodo().catch(() => { });
     return true;
   } catch (err) {
     console.error('[useCalendarEngine] Error al restaurar snapshot Undo:', err);
@@ -1289,7 +1291,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
 
     const cargarExternos = async () => {
       if (esManual && !estadoPrevio.conectado) {
-        await consultarEstadoGoogleCalendarBackend().catch(() => {});
+        await consultarEstadoGoogleCalendarBackend().catch(() => { });
       }
       return listarEventosExternosGoogleCalendar(inicioIso, finIso);
     };
@@ -1804,7 +1806,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
           });
         }
 
-        void syncManager.sincronizarTodo().catch(() => {});
+        void syncManager.sincronizarTodo().catch(() => { });
         return true;
       } catch (err) {
         console.error('[useCalendarEngine] Error al actualizar estado del evento:', err);
@@ -1941,7 +1943,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
           return false;
         }
 
-        void syncManager.sincronizarTodo().catch(() => {});
+        void syncManager.sincronizarTodo().catch(() => { });
         return true;
       } catch (err) {
         console.error('[useCalendarEngine] Error al reprogramar evento:', err);
@@ -2004,7 +2006,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
           sync_status: 'pending'
         };
         void propagarCambioAGoogleCalendar('tarea', tareaActualizada);
-        void syncManager.sincronizarTodo().catch(() => {});
+        void syncManager.sincronizarTodo().catch(() => { });
         return true;
       } catch (err) {
         console.error('[useCalendarEngine] Error al agendar tarea desde backlog:', err);

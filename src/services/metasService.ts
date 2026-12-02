@@ -1,5 +1,4 @@
-import { db, sanearDuplicadosDexie, registrarTombstone } from '../db/db';
-import { deduplicarPorCodigoCanonico, deduplicarMetasPlanes } from '../utils/entityNormalizer';
+import { db, registrarTombstone } from '../db/db';
 import type {
   MetaPlanRecord,
   HitoPlanRecord,
@@ -563,86 +562,15 @@ export async function crearMetaRapidaDesdeActividadLocal(params: {
   return nuevaMeta;
 }
 
-let syncMetasInternasEnCurso: Promise<number> | null = null;
-
 /**
- * REQ-HABITS-CREATE-METAS-INLINE-15: Promoción automática de metas internas preexistentes hacia metas_planes
- * Protegido con candado de concurrencia para evitar duplicación en doble montaje (StrictMode).
+ * REQ-FIX-HABITOS-META-CAL-DEFAULTS: Promoción automática desactivada.
+ * Las actividades recurrentes o con métricas propias NO deben crear registros automáticos
+ * en `db.metas_planes` ni `db.habitos_metas_vinculos`. La creación y vinculación de Metas
+ * es exclusivamente explícita y manual (ModalMetaPlanFlow / ModalDetalleMeta360 / selector
+ * explícito en ModalActividadFlow).
  */
 export async function sincronizarMetasInternasHaciaPlanesLocal(): Promise<number> {
-  if (syncMetasInternasEnCurso) {
-    return syncMetasInternasEnCurso;
-  }
-
-  syncMetasInternasEnCurso = (async () => {
-    try {
-      await sanearDuplicadosDexie();
-
-      const [rawActividades, vinculos, rawMetasExistentes] = await Promise.all([
-        db.actividades_personales.toArray(),
-        db.habitos_metas_vinculos.toArray(),
-        db.metas_planes.toArray()
-      ]);
-
-      const actividades = deduplicarPorCodigoCanonico(rawActividades);
-      const metasExistentes = deduplicarMetasPlanes(rawMetasExistentes);
-
-      const vinculosSet = new Set(vinculos.map((v) => v.habito_id));
-      const metasPorNombre = new Map<string, MetaPlanRecord>();
-      for (const m of metasExistentes) {
-        metasPorNombre.set(m.nombre_meta.trim().toLowerCase(), m);
-      }
-
-      let metasPromovidas = 0;
-
-      for (const act of actividades) {
-        const tieneMetaMacro = Boolean(act.meta_macro_nombre && act.meta_macro_nombre.trim().length > 0);
-        const esTipoMeta = act.tipo_compromiso === 'META';
-
-        if ((tieneMetaMacro || esTipoMeta) && !vinculosSet.has(act.id)) {
-          const nombreMeta = (act.meta_macro_nombre?.trim()) || act.nombre_actividad.trim();
-          const nombreKey = nombreMeta.toLowerCase();
-
-          let metaDestino = metasPorNombre.get(nombreKey);
-
-          if (!metaDestino) {
-            metaDestino = await crearMetaRapidaDesdeActividadLocal({
-              nombre: nombreMeta,
-              categoria: act.categoria_vida,
-              metaTotal: act.meta_objetivo_total || 100,
-              valorAcumulado: act.valor_acumulado_actual || 0,
-              unidad: act.unidad_medida || 'unidades',
-              nivelRescate: act.nivel_rescate_minimo || 0,
-              habitoId: act.id,
-              syncStatus: 'synced',
-              dispararSync: false
-            });
-            metasPorNombre.set(nombreKey, metaDestino);
-            metasPromovidas++;
-          } else {
-            await vincularHabitoAMetaLocal(
-              act.id,
-              metaDestino.id,
-              'VOLUMEN_DIRECTO',
-              1.0,
-              100,
-              act.meta_objetivo_total || metaDestino.meta_objetivo_total,
-              'synced'
-            );
-            await recalcularProgresoMetaLocal(metaDestino.id);
-          }
-
-          vinculosSet.add(act.id);
-        }
-      }
-
-      return metasPromovidas;
-    } finally {
-      syncMetasInternasEnCurso = null;
-    }
-  })();
-
-  return syncMetasInternasEnCurso;
+  return 0;
 }
 
 export interface ProyeccionMetaResult {

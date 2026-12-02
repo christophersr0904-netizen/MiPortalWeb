@@ -18,13 +18,13 @@ const formatearCicloLegible = (frecuencia?: string, regla?: string): string => {
   const f = String(frecuencia || '').toUpperCase().trim();
   const base =
     f === 'DIARIA' ? 'Diario' :
-    f === 'DIARIA_LABORAL' ? 'Lunes a Viernes' :
-    f === 'FIN_SEMANA' ? 'Fines de semana' :
-    f === 'SEMANAL' ? 'Semanal' :
-    f === 'QUINCENAL' ? 'Quincenal' :
-    f === 'MENSUAL' ? 'Mensual' :
-    f === 'PERSONALIZADA' ? 'Personalizada' :
-    f ? f.replace(/_/g, ' ').toLowerCase() : 'Recurrente';
+      f === 'DIARIA_LABORAL' ? 'Lunes a Viernes' :
+        f === 'FIN_SEMANA' ? 'Fines de semana' :
+          f === 'SEMANAL' ? 'Semanal' :
+            f === 'QUINCENAL' ? 'Quincenal' :
+              f === 'MENSUAL' ? 'Mensual' :
+                f === 'PERSONALIZADA' ? 'Personalizada' :
+                  f ? f.replace(/_/g, ' ').toLowerCase() : 'Recurrente';
   const r = String(regla || '').trim();
   return r ? `${base} (${r.replace(/^DIAS:/i, '')})` : base;
 };
@@ -122,7 +122,14 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
     leerTextoExtra(actividad, 'Codigo') ||
     '';
 
-  const catConfig = CATEGORIAS_VIDA_MAP[actividad.categoria_vida] || CATEGORIAS_VIDA_MAP.SALUD_DEPORTE;
+  const catConfig = (actividad.categoria_vida && CATEGORIAS_VIDA_MAP[actividad.categoria_vida]) || {
+    clave: 'PERSONAL_DESCANSO' as const,
+    nombre: 'Sin pilar',
+    icono: 'Compass',
+    colorBarra: 'bg-slate-500',
+    badgeClase: 'bg-slate-800/60 text-slate-300 border-slate-700/60',
+    accentBorder: 'hover:border-slate-500/50'
+  };
   const hoyStr = formatFechaIsoLocal();
   const tieneRecurrencia = Boolean(
     (actividad.frecuencia_ciclo && actividad.frecuencia_ciclo !== 'NINGUNA') ||
@@ -269,9 +276,8 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
       style={{ contain: 'layout paint' }}
       whileHover={{ y: -1, transition: { duration: 0.12, ease: [0.22, 1, 0.36, 1] } }}
       whileTap={{ scale: 0.992, transition: { duration: 0.08 } }}
-      className={`group shrink-0 h-auto portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 pl-4 space-y-2.5 transition-colors duration-200 relative will-change-[transform,opacity] select-none ${
-        esCompletada ? 'opacity-80' : ''
-      }`}
+      className={`group shrink-0 h-auto portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 pl-4 space-y-2.5 transition-colors duration-200 relative will-change-[transform,opacity] select-none ${esCompletada ? 'opacity-80' : ''
+        }`}
     >
       {/* Barra lateral absoluta izquierda (w-1 ADN TarjetaProyecto/Kanban) */}
       <div
@@ -388,13 +394,11 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
           disabled={toggleInFlight}
           aria-busy={toggleInFlight}
           aria-label={esCompletada ? 'Marcar como pendiente' : 'Completar avance diario'}
-          className={`group/chk w-5 h-5 min-w-[20px] min-h-[20px] rounded-md flex items-center justify-center mt-[1px] shrink-0 border transition-[transform,colors] duration-150 active:scale-90 ${
-            toggleInFlight ? 'opacity-60 cursor-wait' : 'cursor-pointer'
-          } ${
-            esCompletada
+          className={`group/chk w-5 h-5 min-w-[20px] min-h-[20px] rounded-md flex items-center justify-center mt-[1px] shrink-0 border transition-[transform,colors] duration-150 active:scale-90 ${toggleInFlight ? 'opacity-60 cursor-wait' : 'cursor-pointer'
+            } ${esCompletada
               ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
               : 'bg-[#040711]/60 border-slate-700 hover:border-sky-400 text-slate-300'
-          }`}
+            }`}
           title={esCompletada ? 'Completado hoy (clic para desmarcar)' : 'Marcar como completado hoy'}
         >
           <motion.span
@@ -409,9 +413,8 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
 
         <h4
           onClick={handleSolicitarEditar}
-          className={`text-[13.5px] font-bold leading-snug line-clamp-2 flex-1 select-none transition-colors mb-0 break-words ${
-            esCompletada ? 'line-through text-slate-500' : 'text-slate-100'
-          } ${onEditar ? 'cursor-pointer hover:text-sky-300' : ''}`}
+          className={`text-[13.5px] font-bold leading-snug line-clamp-2 flex-1 select-none transition-colors mb-0 break-words ${esCompletada ? 'line-through text-slate-500' : 'text-slate-100'
+            } ${onEditar ? 'cursor-pointer hover:text-sky-300' : ''}`}
           title={onEditar ? `${tituloHabito} (Click para editar)` : tituloHabito}
         >
           {tituloHabito}
@@ -430,9 +433,8 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
                   onAbrirMeta360(metaAsociada);
                 }
               }}
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-violet-500/15 border border-violet-500/30 text-violet-300 min-w-0 max-w-full ${
-                metaAsociada && onAbrirMeta360 ? 'cursor-pointer hover:bg-violet-500/25 transition-colors' : ''
-              }`}
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-violet-500/15 border border-violet-500/30 text-violet-300 min-w-0 max-w-full ${metaAsociada && onAbrirMeta360 ? 'cursor-pointer hover:bg-violet-500/25 transition-colors' : ''
+                }`}
               title={metaAsociada ? `${metaAsociada.nombre_meta} (Clic para Vista 360°)` : metaEfectiva.titulo}
             >
               <Target className="w-3 h-3 text-violet-300 shrink-0" strokeWidth={1.75} />
@@ -474,9 +476,8 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
               {metaTotal > 0 && (
                 <div className="w-full bg-slate-800/70 h-1.5 rounded-full overflow-hidden">
                   <div
-                    className={`h-full rounded-full transition-[width] duration-300 ease-out ${
-                      pctAvance >= 100 ? 'bg-emerald-400' : 'bg-sky-500'
-                    }`}
+                    className={`h-full rounded-full transition-[width] duration-300 ease-out ${pctAvance >= 100 ? 'bg-emerald-400' : 'bg-sky-500'
+                      }`}
                     style={{ width: `${pctAvance}%` }}
                   />
                 </div>
@@ -542,11 +543,10 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
               return (
                 <span
                   key={actItem.id || idx}
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono border transition-colors ${
-                    completado
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono border transition-colors ${completado
                       ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 line-through opacity-75'
                       : 'bg-[#040711]/80 text-slate-300 border-slate-800/80'
-                  }`}
+                    }`}
                   title={nombre}
                 >
                   <span className="truncate max-w-[120px]">{nombre}</span>
@@ -574,11 +574,10 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
           </span>
         ) : (
           <span
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] ${
-              diasMora > 0
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] ${diasMora > 0
                 ? 'bg-rose-500/10 border-rose-500/30 text-rose-400 font-medium'
                 : 'bg-[#040711]/70 border-slate-800/80 text-slate-300'
-            }`}
+              }`}
             title={`Fecha programada: ${actividad.proxima_fecha_programada ? formatearFechaDdMmYyyy(actividad.proxima_fecha_programada) : (actividad.fecha_programada ? formatearFechaDdMmYyyy(actividad.fecha_programada) : 'Sin fecha')}`}
           >
             <Calendar
@@ -643,7 +642,7 @@ export const areHabitoPropsEqual = (prev: TarjetaHabitoProps, next: TarjetaHabit
     prev.subtareas?.length === next.subtareas?.length &&
     prev.metaVinculada?.id === next.metaVinculada?.id &&
     (prev.metaVinculada?.valor_acumulado_actual ?? leerNumeroExtra(prev.metaVinculada, 'valor_acumulado')) ===
-      (next.metaVinculada?.valor_acumulado_actual ?? leerNumeroExtra(next.metaVinculada, 'valor_acumulado'))
+    (next.metaVinculada?.valor_acumulado_actual ?? leerNumeroExtra(next.metaVinculada, 'valor_acumulado'))
   );
 };
 

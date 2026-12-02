@@ -881,4 +881,65 @@ describe('REQ-FEAT-CAL-01: Motor Unificado useCalendarEngine', () => {
     syncTodoSpy.mockRestore();
     gcalActSpy.mockRestore();
   });
+
+  it('crearEventoRapidoLocal inicializa actividades con categoria_vida vacía ("") y tareas con proyecto_codigo vacío ("") sin crear metas (REQ-FIX-HABITOS-META-CAL-DEFAULTS)', async () => {
+    const actPutSpy = vi.spyOn(db.actividades_personales, 'put').mockResolvedValue('act-empty-pilar');
+    const actToArrSpy = vi.spyOn(db.actividades_personales, 'toArray').mockResolvedValue([]);
+    const tareaAddSpy = vi.spyOn(db.tareas, 'add').mockResolvedValue('tar-empty-proy');
+    const tareaToArrSpy = vi.spyOn(db.tareas, 'toArray').mockResolvedValue([]);
+    const metasPutSpy = vi.spyOn(db.metas_planes, 'put').mockResolvedValue('meta-none');
+    const metasAddSpy = vi.spyOn(db.metas_planes, 'add').mockResolvedValue('meta-none');
+    const syncTodoSpy = vi.spyOn(syncManager, 'sincronizarTodo').mockResolvedValue(undefined);
+    const syncPendSpy = vi.spyOn(syncManager, 'syncPendingRecords').mockResolvedValue(undefined);
+    const gcalActSpy = vi
+      .spyOn(calendarSyncService, 'sincronizarCreacionCalendar')
+      .mockResolvedValue({ success: true, mode: 'API_V3', eventId: 'gcal-act-empty' });
+    const gcalTarSpy = vi
+      .spyOn(calendarSyncService, 'sincronizarTareaCalendar')
+      .mockResolvedValue({ success: true, mode: 'API_V3', eventId: 'gcal-tar-empty' });
+
+    const resAct = await crearEventoRapidoLocal({
+      tipo: 'actividad',
+      titulo: 'Lectura nocturna',
+      fecha: '2026-12-01',
+      horaInicio: '21:00',
+      duracionMinutos: 30
+    });
+    expect(resAct.ok).toBe(true);
+    expect(actPutSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nombre_actividad: 'Lectura nocturna',
+        categoria_vida: ''
+      })
+    );
+
+    const resTar = await crearEventoRapidoLocal({
+      tipo: 'tarea',
+      titulo: 'Revisar borrador',
+      fecha: '2026-12-01',
+      horaInicio: '10:00',
+      duracionMinutos: 60
+    });
+    expect(resTar.ok).toBe(true);
+    expect(tareaAddSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nombre_tarea_actividad: 'Revisar borrador',
+        proyecto_codigo: '',
+        hito_codigo: undefined
+      })
+    );
+    expect(metasPutSpy).not.toHaveBeenCalled();
+    expect(metasAddSpy).not.toHaveBeenCalled();
+
+    actPutSpy.mockRestore();
+    actToArrSpy.mockRestore();
+    tareaAddSpy.mockRestore();
+    tareaToArrSpy.mockRestore();
+    metasPutSpy.mockRestore();
+    metasAddSpy.mockRestore();
+    syncTodoSpy.mockRestore();
+    syncPendSpy.mockRestore();
+    gcalActSpy.mockRestore();
+    gcalTarSpy.mockRestore();
+  });
 });

@@ -7,7 +7,13 @@ import { TarjetaHabito, renderIconoCategoriaVida } from './TarjetaHabito';
 import { ModalActividadFlow } from '../Modals/ModalActividadFlow';
 import { ModalDetalleMeta360 } from './Metas/ModalDetalleMeta360';
 import { calcularProgresoBimodal, type MetaConDetalle } from '../../services/metasService';
-import { CATEGORIAS_VIDA_MAP, type CategoriaVida, type ActividadPersonal, type AlcanceRecurrencia } from '../../types';
+import {
+  CATEGORIAS_VIDA_MAP,
+  type CategoriaVida,
+  type CategoriaVidaOpcional,
+  type ActividadPersonal,
+  type AlcanceRecurrencia
+} from '../../types';
 import {
   esElementoArchivado,
   evaluarFiltroTemporal,
@@ -78,6 +84,21 @@ const CATEGORIAS_CANONICAS: CategoriaVida[] = [
   'SOCIAL_FAMILIA',
   'PERSONAL_DESCANSO'
 ];
+
+type CategoriaColumnaTablero = CategoriaVida | 'SIN_PILAR';
+
+const CONFIG_SIN_PILAR = {
+  clave: 'SIN_PILAR' as const,
+  nombre: 'Sin Pilar',
+  icono: 'Compass',
+  colorBarra: 'bg-slate-500',
+  badgeClase: 'bg-slate-800/60 text-slate-300 border-slate-700/60',
+  accentBorder: 'hover:border-slate-500/50'
+};
+
+function resolverConfigColumna(catKey: CategoriaColumnaTablero) {
+  return catKey === 'SIN_PILAR' ? CONFIG_SIN_PILAR : CATEGORIAS_VIDA_MAP[catKey];
+}
 
 type ModoOrden = 'TIME' | 'GOAL' | 'ALPHA' | 'STREAK' | 'PRIORITY';
 type FiltroCompromiso = 'TODOS' | 'HABITUAL' | 'UNICO' | 'RACHA';
@@ -200,10 +221,10 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
   // Estados Modal Canónico ActividadFlow
   const [modalActividadAbierto, setModalActividadAbierto] = useState(false);
   const [actividadEditar, setActividadEditar] = useState<ActividadPersonal | null>(null);
-  const [categoriaSeleccionada, setCategoriaSeleccionada] = useState<CategoriaVida>('SALUD_DEPORTE');
+  const [categoriaSeleccionada, setCategoriaSeleccionada] = useState<CategoriaVidaOpcional>('SALUD_DEPORTE');
   const [alcanceEdicion, setAlcanceEdicion] = useState<AlcanceRecurrencia>('ALL');
   // Selector de categoría activa en móvil (REQ-PWA-07)
-  const [categoriaMovilActiva, setCategoriaMovilActiva] = useState<CategoriaVida>('SALUD_DEPORTE');
+  const [categoriaMovilActiva, setCategoriaMovilActiva] = useState<CategoriaColumnaTablero>('SALUD_DEPORTE');
 
   const limpiarFiltros = useCallback(() => {
     setFiltroTexto('');
@@ -289,7 +310,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
       if (racha > 0) res.countRacha++;
       if (racha > res.maxRacha) res.maxRacha = racha;
 
-      if (a.categoria_vida in res.pilarCounts) {
+      if (a.categoria_vida && a.categoria_vida in res.pilarCounts) {
         res.pilarCounts[a.categoria_vida]++;
       }
 
@@ -449,9 +470,10 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
     return list;
   }, [actividades, filtroMetaId, metasPorHabitoId, metasPlanes, filtroCompromiso, filtroTemporal, modoOrden, hoyStr, diasSemanaActual]);
 
-  // Pre-cálculo O(N) por Categoría para erradicar re-cálculos anidados en el render (REQ-SYS-005-HABITOS)
-  const actividadesPorCategoria = useMemo<Record<CategoriaVida, ColumnaHabitosData>>(() => {
-    const mapa: Record<CategoriaVida, ColumnaHabitosData> = {
+  // Pre-cálculo O(N) por Categoría (incluye columna condicional SIN_PILAR para actividades sin pilar asignado)
+  const actividadesPorCategoria = useMemo<Record<CategoriaColumnaTablero, ColumnaHabitosData>>(() => {
+    const mapa: Record<CategoriaColumnaTablero, ColumnaHabitosData> = {
+      SIN_PILAR: { pendientes: [], completadas: [], total: 0, pctCompletado: 0, horasHoy: 0, horasPlanificadas: 0 },
       SALUD_DEPORTE: { pendientes: [], completadas: [], total: 0, pctCompletado: 0, horasHoy: 0, horasPlanificadas: 0 },
       DESARROLLO_ESTUDIO: { pendientes: [], completadas: [], total: 0, pctCompletado: 0, horasHoy: 0, horasPlanificadas: 0 },
       LABORAL_HONORARIO: { pendientes: [], completadas: [], total: 0, pctCompletado: 0, horasHoy: 0, horasPlanificadas: 0 },
@@ -464,7 +486,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
       if (estaOculto(act.id) || hiddenIdsSet.has(act.id) || (act.codigo_legado && hiddenIdsSet.has(act.codigo_legado))) continue;
 
       const rawCat = (act.categoria_vida || '').toUpperCase().trim() as CategoriaVida;
-      const catFinal: CategoriaVida = CATEGORIAS_CANONICAS.includes(rawCat) ? rawCat : 'SALUD_DEPORTE';
+      const catFinal: CategoriaColumnaTablero = CATEGORIAS_CANONICAS.includes(rawCat) ? rawCat : 'SIN_PILAR';
 
       const completada =
         optimisticCompletados[act.id] !== undefined
@@ -482,7 +504,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
       }
     }
 
-    for (const cat of CATEGORIAS_CANONICAS) {
+    for (const cat of ['SIN_PILAR', ...CATEGORIAS_CANONICAS] as CategoriaColumnaTablero[]) {
       const col = mapa[cat];
       col.total = col.pendientes.length + col.completadas.length;
       col.pctCompletado = col.total > 0 ? Math.round((col.completadas.length / col.total) * 100) : 0;
@@ -491,10 +513,18 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
     return mapa;
   }, [actividadesProcesadas, hiddenIdsSet, estaOculto, optimisticCompletados, hoyStr]);
 
-  const handleCrearActividad = useCallback((categoriaPrevia?: CategoriaVida) => {
+  const columnasVisiblesTablero = useMemo<CategoriaColumnaTablero[]>(() => {
+    return actividadesPorCategoria.SIN_PILAR.total > 0
+      ? ['SIN_PILAR', ...CATEGORIAS_CANONICAS]
+      : CATEGORIAS_CANONICAS;
+  }, [actividadesPorCategoria.SIN_PILAR.total]);
+
+  const handleCrearActividad = useCallback((categoriaPrevia?: CategoriaColumnaTablero) => {
     setActividadEditar(null);
     setAlcanceEdicion('ALL');
-    setCategoriaSeleccionada(categoriaPrevia || 'SALUD_DEPORTE');
+    setCategoriaSeleccionada(
+      categoriaPrevia === 'SIN_PILAR' ? '' : (categoriaPrevia || 'SALUD_DEPORTE')
+    );
     setModalActividadAbierto(true);
   }, []);
 
@@ -1125,11 +1155,11 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
         id="selector-categorias-habitos-movil"
         className="md:hidden flex items-center gap-1.5 overflow-x-auto [&::-webkit-scrollbar]:hidden py-1 mb-2 shrink-0 select-none overscroll-contain"
       >
-        {CATEGORIAS_CANONICAS.map((catKey) => {
-          const cfg = CATEGORIAS_VIDA_MAP[catKey];
+        {columnasVisiblesTablero.map((catKey) => {
+          const cfg = resolverConfigColumna(catKey);
           const colData = actividadesPorCategoria[catKey] || { total: 0 };
           const esActiva = categoriaMovilActiva === catKey;
-          const label = cfg.nombre.split(' ')[0];
+          const label = catKey === 'SIN_PILAR' ? 'Sin Pilar' : cfg.nombre.split(' ')[0];
           return (
             <button
               key={catKey}
@@ -1196,8 +1226,8 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
         </div>
       ) : (
         <div className="w-full flex-1 overflow-x-hidden md:overflow-x-auto overscroll-contain pb-24 md:pb-8 flex flex-col md:flex-row md:gap-5 min-h-0 h-full custom-scrollbar items-stretch">
-          {CATEGORIAS_CANONICAS.map((catKey) => {
-            const cfg = CATEGORIAS_VIDA_MAP[catKey];
+          {columnasVisiblesTablero.map((catKey) => {
+            const cfg = resolverConfigColumna(catKey);
             const colData = actividadesPorCategoria[catKey] || {
               completadas: EMPTY_ARRAY,
               pendientes: EMPTY_ARRAY,
@@ -1414,7 +1444,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
           setActividadEditar(null);
         }}
         actividadEditar={actividadEditar}
-        categoriaInicial={categoriaSeleccionada || actividadEditar?.categoria_vida || 'SALUD_DEPORTE'}
+        categoriaInicial={actividadEditar ? actividadEditar.categoria_vida : categoriaSeleccionada}
         alcanceEdicion={alcanceEdicion}
       />
 

@@ -42,6 +42,7 @@ import {
   CATEGORIAS_VIDA_MAP,
   type ActividadPersonal,
   type CategoriaVida,
+  type CategoriaVidaOpcional,
   type TipoCompromiso,
   type FrecuenciaCiclo,
   type SubtareaPaso,
@@ -64,7 +65,8 @@ import {
   Wallet,
   Users,
   Coffee,
-  Target
+  Target,
+  Compass
 } from 'lucide-react';
 
 export type TipoRecurrenciaOpcion =
@@ -94,7 +96,7 @@ type ActividadConCamposLegados = Partial<ActividadPersonal> & {
 };
 
 export interface CategoriaConfigItem {
-  clave: CategoriaVida;
+  clave: CategoriaVidaOpcional;
   nombre: string;
   dotColor: string;
   badgeClase: string;
@@ -166,13 +168,16 @@ export function resolverNombreActividadDefensivo(actividad?: Partial<ActividadPe
 
 export function resolverNombreColumnaCanonico(
   categoriaVida?: string | null,
-  categoriaFallback: CategoriaVida = 'SALUD_DEPORTE'
+  categoriaFallback: CategoriaVidaOpcional = ''
 ): string {
-  const catKeyUpper = String(categoriaVida || categoriaFallback).toUpperCase().trim();
+  const raw = String(categoriaVida !== undefined && categoriaVida !== null ? categoriaVida : categoriaFallback)
+    .toUpperCase()
+    .trim();
+  if (!raw) return 'Sin pilar';
   return (
-    CATEGORIAS_VIDA_MAP[catKeyUpper as CategoriaVida]?.nombre ||
-    CATEGORIAS_FLOW.find((c) => c.clave === catKeyUpper)?.nombre ||
-    'Salud & Deporte'
+    CATEGORIAS_VIDA_MAP[raw as CategoriaVida]?.nombre ||
+    CATEGORIAS_FLOW.find((c) => c.clave === raw)?.nombre ||
+    'Sin pilar'
   );
 }
 
@@ -185,7 +190,7 @@ export interface ModalActividadFlowProps {
   onClose: () => void;
   actividadEditar?: ActividadPersonal | null;
   actividad?: ActividadPersonal | null;
-  categoriaInicial?: CategoriaVida;
+  categoriaInicial?: CategoriaVidaOpcional;
   alcanceEdicion?: AlcanceRecurrencia;
   fechaOcurrencia?: string | null;
   initialSlot?: CalendarSlotPrefill | null;
@@ -199,7 +204,7 @@ export function useActividadForm({
   onClose,
   actividadEditar: actividadEditarProp,
   actividad: actividadProp,
-  categoriaInicial = 'SALUD_DEPORTE',
+  categoriaInicial,
   alcanceEdicion,
   fechaOcurrencia = null,
   initialSlot = null,
@@ -221,9 +226,14 @@ export function useActividadForm({
   // Extracción defensiva del nombre
   const nombreDisplay = resolverNombreActividadDefensivo(actividadEditar);
 
+  const categoriaCreacionPorDefecto: CategoriaVidaOpcional =
+    categoriaInicial !== undefined ? categoriaInicial : initialSlot ? '' : 'SALUD_DEPORTE';
+
   // Estados base del formulario
   const [titulo, setTitulo] = useState(nombreDisplay);
-  const [categoria, setCategoria] = useState<CategoriaVida>(categoriaInicial);
+  const [categoria, setCategoria] = useState<CategoriaVidaOpcional>(
+    actividadEditar ? (actividadEditar.categoria_vida ?? '') : categoriaCreacionPorDefecto
+  );
   const [tipoCompromiso, setTipoCompromiso] = useState<TipoCompromiso>('HABITUAL');
   const [prioridad, setPrioridad] = useState<'01_P1_Alta' | '02_P2_Media' | '03_P3_Baja'>('02_P2_Media');
   const [calendarSync, setCalendarSync] = useState<'Sí' | 'No'>('Sí');
@@ -282,6 +292,12 @@ export function useActividadForm({
 
   // Opciones para selector de categoría/pilar de vida
   const opcionesCategoriasCobalt = useMemo(() => [
+    {
+      valor: '',
+      etiqueta: 'Sin pilar',
+      subtitulo: 'Sin asignar',
+      icono: Compass
+    },
     ...CATEGORIAS_FLOW.map((c) => ({
       valor: c.clave,
       etiqueta: c.nombre,
@@ -327,7 +343,7 @@ export function useActividadForm({
 
     if (actividadEditar) {
       setTitulo(nombreDisplay);
-      setCategoria(actividadEditar.categoria_vida || categoriaInicial);
+      setCategoria(actividadEditar.categoria_vida ?? '');
       setTipoCompromiso(actividadEditar.tipo_compromiso || 'HABITUAL');
       const extEditar = actividadEditar as ActividadConCamposLegados;
       const prioRaw = extEditar.prioridad || extEditar.prioridad_eisenhower || '02_P2_Media';
@@ -485,7 +501,7 @@ export function useActividadForm({
           ? Number((initialSlot.duracionMinutos / 60).toFixed(2))
           : 0;
       setTitulo(initialSlot?.titulo?.trim() || '');
-      setCategoria(categoriaInicial);
+      setCategoria(categoriaInicial !== undefined ? categoriaInicial : initialSlot ? '' : 'SALUD_DEPORTE');
       setTipoCompromiso('HABITUAL');
       setPrioridad('02_P2_Media');
       setCalendarSync('Sí');
@@ -542,19 +558,18 @@ export function useActividadForm({
   // Consultas reactivas en Dexie para vinculaciones
   const listaGastos = useLiveQuery(() => db.gastos.orderBy('fecha_gasto').reverse().limit(50).toArray()) || [];
 
-  const catClaveNormalizada = String(
-    categoria || actividadEditar?.categoria_vida || categoriaInicial || 'SALUD_DEPORTE'
-  ).toUpperCase().trim();
+  const catClaveNormalizada = String(categoria || '').toUpperCase().trim();
 
-  const categoriaActual =
-    CATEGORIAS_FLOW.find((c) => c.clave === catClaveNormalizada) ||
-    CATEGORIAS_FLOW.find((c) => c.clave === categoria) ||
-    CATEGORIAS_FLOW[0];
+  const categoriaActual: CategoriaConfigItem =
+    CATEGORIAS_FLOW.find((c) => c.clave === catClaveNormalizada) || {
+      clave: '',
+      nombre: 'Sin pilar',
+      dotColor: 'bg-slate-500',
+      badgeClase: 'bg-slate-900/60 text-slate-300 border-slate-700/60',
+      iconoComp: Compass
+    };
 
-  const nombreColumnaCanonico = resolverNombreColumnaCanonico(
-    categoria || actividadEditar?.categoria_vida,
-    categoriaInicial
-  );
+  const nombreColumnaCanonico = resolverNombreColumnaCanonico(categoria, '');
 
   // Gestión de pasos
   const agregarPaso = () => {
@@ -653,7 +668,7 @@ export function useActividadForm({
       ''
     ).trim();
     const nombreCambio = payload.nombre_actividad.trim() !== nombreInicial;
-    const catCambio = payload.categoria_vida !== (actividadEditar.categoria_vida || categoriaInicial);
+    const catCambio = (payload.categoria_vida || '') !== (actividadEditar.categoria_vida || '');
     const fechaInicial = fechaOcurrenciaEfectiva || (actividadEditar.fecha_programada || '').split(/[\sT]/)[0];
     const fechaCambio = (payload.fecha_programada || '').split(/[\sT]/)[0] !== fechaInicial;
     const fechaFinInicial = (actividadEditar.fecha_fin || '').split(/[\sT]/)[0];
@@ -786,7 +801,7 @@ export function useActividadForm({
         const nombreFinal = nombreNuevaMeta.trim() || titulo.trim() || payloadAguardar.nombre_actividad;
         const metaCreada = await crearMetaRapidaDesdeActividadLocal({
           nombre: nombreFinal,
-          categoria: payloadAguardar.categoria_vida,
+          categoria: (payloadAguardar.categoria_vida || 'PERSONAL_DESCANSO') as CategoriaVida,
           metaTotal: parseFloat(metaTotal) || undefined,
           unidad: unidadMedida.trim() || undefined,
           nivelRescate: parseFloat(rescateMinimo) || undefined,
@@ -994,8 +1009,9 @@ export function useActividadForm({
 
     const { freqFinal, reglaFinal, fechaFinFinal } = construirReglaYFrecuencia();
 
+    // REQ-FIX-HABITOS-META-CAL-DEFAULTS: Una actividad recurrente es HABITUAL (nunca se auto-promueve a META)
     const tipoCompromisoFinal: TipoCompromiso =
-      tipoRecurrencia === 'NINGUNA' ? 'PUNTUAL' : metaTotal ? 'META' : tipoCompromiso === 'PUNTUAL' ? 'HABITUAL' : tipoCompromiso;
+      tipoRecurrencia === 'NINGUNA' ? 'PUNTUAL' : 'HABITUAL';
 
     const payload: ActividadPersonal & {
       prioridad?: '01_P1_Alta' | '02_P2_Media' | '03_P3_Baja';

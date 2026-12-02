@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../../db/db';
 import {
@@ -40,7 +40,6 @@ import {
   conmutarHitoPlanLocal,
   eliminarMetaPlanLocal,
   calcularProgresoBimodal,
-  sincronizarMetasInternasHaciaPlanesLocal,
   calcularProyeccionMeta,
   type MetaConDetalle
 } from '../../../services/metasService';
@@ -58,13 +57,6 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
   const [metaParaEditar, setMetaParaEditar] = useState<MetaPlanRecord | null>(null);
   const [metaSeleccionada360Id, setMetaSeleccionada360Id] = useState<string | null>(null);
   const [hitosExpandidosMap, setHitosExpandidosMap] = useState<Record<string, boolean>>({});
-
-  // Promoción automática de metas internas preexistentes hacia metas_planes (REQ-HABITS-CREATE-METAS-INLINE-15)
-  useEffect(() => {
-    sincronizarMetasInternasHaciaPlanesLocal().catch((e) => {
-      console.warn('[ViewMetasPlanes] Error al sincronizar metas internas:', e);
-    });
-  }, []);
 
   // Consultas reactivas en vivo a Dexie con latencia 0 ms y deduplicación canónica
   const rawTodasLasMetas = useLiveQuery(() => db.metas_planes.toArray(), [], [] as MetaPlanRecord[]);
@@ -112,18 +104,18 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
       .filter((m) => !estaOculto(m.id))
       .map((m) => {
         const hitosMeta = (mapHitos.get(m.id) || []).sort(
-        (a, b) => (a.orden_secuencia || 0) - (b.orden_secuencia || 0)
-      );
-      const vinculosMeta = mapVin.get(m.id) || [];
-      const calculo = calcularProgresoBimodal(m, hitosMeta, vinculosMeta);
+          (a, b) => (a.orden_secuencia || 0) - (b.orden_secuencia || 0)
+        );
+        const vinculosMeta = mapVin.get(m.id) || [];
+        const calculo = calcularProgresoBimodal(m, hitosMeta, vinculosMeta);
 
-      return {
-        ...m,
-        hitos: hitosMeta,
-        vinculos: vinculosMeta,
-        ...calculo
-      };
-    });
+        return {
+          ...m,
+          hitos: hitosMeta,
+          vinculos: vinculosMeta,
+          ...calculo
+        };
+      });
   }, [todasLasMetas, todosLosHitos, todosLosVinculos, todasLasActividades]);
 
   // Filtrado reactivo por categoría
@@ -297,11 +289,10 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
           <button
             type="button"
             onClick={() => setFiltroCategoria('TODAS')}
-            className={`h-9 text-xs transition-colors px-3 rounded-lg cursor-pointer inline-flex items-center ${
-              filtroCategoria === 'TODAS'
+            className={`h-9 text-xs transition-colors px-3 rounded-lg cursor-pointer inline-flex items-center ${filtroCategoria === 'TODAS'
                 ? 'text-sky-300 font-semibold bg-sky-950/40 border border-sky-500/40'
                 : 'text-slate-400 font-medium hover:text-sky-300 border border-transparent'
-            }`}
+              }`}
           >
             Todas ({metasDetalladas.length})
           </button>
@@ -317,11 +308,10 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
                 key={catKey}
                 type="button"
                 onClick={() => setFiltroCategoria(catKey)}
-                className={`h-9 text-xs transition-colors px-3 rounded-lg cursor-pointer flex items-center gap-1.5 shrink-0 ${
-                  activa
+                className={`h-9 text-xs transition-colors px-3 rounded-lg cursor-pointer flex items-center gap-1.5 shrink-0 ${activa
                     ? 'text-sky-300 font-semibold bg-sky-950/40 border border-sky-500/40'
                     : 'text-slate-400 font-medium hover:text-sky-300 border border-transparent'
-                }`}
+                  }`}
               >
                 <span>{cfg.nombre.split(' ')[0]}</span>
                 <span className="font-mono tabular-nums text-[10px] text-slate-500">({count})</span>
@@ -436,17 +426,16 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
                       </span>
                       {/* Badge de Proyección y Velocidad Real */}
                       <span
-                        className={`text-[10px] font-semibold font-mono tabular-nums px-2 py-0.5 rounded-md border flex items-center gap-1 ${
-                          proyeccion.estadoSalud === 'ADELANTADO'
+                        className={`text-[10px] font-semibold font-mono tabular-nums px-2 py-0.5 rounded-md border flex items-center gap-1 ${proyeccion.estadoSalud === 'ADELANTADO'
                             ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
                             : proyeccion.estadoSalud === 'A_TIEMPO'
-                            ? 'bg-sky-500/10 text-sky-300 border-sky-500/30'
-                            : proyeccion.estadoSalud === 'RIESGO'
-                            ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                            : proyeccion.estadoSalud === 'CRITICO'
-                            ? 'bg-rose-500/10 text-rose-300 border-rose-500/30'
-                            : 'bg-[#040711]/70 text-slate-400 border-slate-800/80'
-                        }`}
+                              ? 'bg-sky-500/10 text-sky-300 border-sky-500/30'
+                              : proyeccion.estadoSalud === 'RIESGO'
+                                ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                                : proyeccion.estadoSalud === 'CRITICO'
+                                  ? 'bg-rose-500/10 text-rose-300 border-rose-500/30'
+                                  : 'bg-[#040711]/70 text-slate-400 border-slate-800/80'
+                          }`}
                         title={`Ritmo: ${proyeccion.velocidadDiaria.toFixed(1)} ${meta.unidad_medida || 'unid'}/día · Proyectado: ${proyeccion.fechaProyectada || 'Indeterminado'}`}
                       >
                         {proyeccion.mensajeBadge}
@@ -579,11 +568,10 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
                                 <button
                                   type="button"
                                   onClick={() => handleToggleHito(h)}
-                                  className={`w-4 h-4 rounded-sm flex items-center justify-center transition cursor-pointer shrink-0 ${
-                                    h.completado
+                                  className={`w-4 h-4 rounded-sm flex items-center justify-center transition cursor-pointer shrink-0 ${h.completado
                                       ? 'bg-emerald-500 text-white'
                                       : 'border border-slate-600 text-slate-500 hover:border-sky-400'
-                                  }`}
+                                    }`}
                                 >
                                   {h.completado ? (
                                     <CheckSquare className="w-3.5 h-3.5" strokeWidth={2} />
@@ -592,9 +580,8 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = () => {
                                   )}
                                 </button>
                                 <span
-                                  className={`text-xs truncate ${
-                                    h.completado ? 'line-through text-slate-500' : 'text-slate-200'
-                                  }`}
+                                  className={`text-xs truncate ${h.completado ? 'line-through text-slate-500' : 'text-slate-200'
+                                    }`}
                                 >
                                   {h.titulo_hito}
                                 </span>

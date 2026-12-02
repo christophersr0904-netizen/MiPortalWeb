@@ -242,49 +242,16 @@ describe('Servicio de Metas y Planes (metasService)', () => {
       }));
     });
 
-    it('sincronizarMetasInternasHaciaPlanesLocal promueve actividades internas a metas_planes si no están vinculadas', async () => {
-      const mockActividades: any[] = [
-        {
-          id: 'act-unlinked-1',
-          nombre_actividad: 'Práctica de Piano',
-          tipo_compromiso: 'HABITUAL',
-          meta_macro_nombre: 'Aprender Piano',
-          categoria_vida: 'CREATIVIDAD_ARTE',
-          meta_objetivo_total: 100,
-          unidad_medida: 'horas',
-          nivel_rescate_minimo: 10
-        },
-        {
-          id: 'act-already-linked',
-          nombre_actividad: 'Rutina gym',
-          tipo_compromiso: 'HABITUAL',
-          meta_macro_nombre: 'Pérdida de Peso',
-          categoria_vida: 'SALUD_DEPORTE'
-        }
-      ];
-
-      const mockVinculos: any[] = [
-        { id: 'v-1', habito_id: 'act-already-linked', meta_id: 'm-peso' }
-      ];
-
-      const mockMetas: any[] = [];
-
-      vi.spyOn(db.actividades_personales, 'toArray').mockResolvedValue(mockActividades as any);
-      vi.spyOn(db.habitos_metas_vinculos, 'toArray').mockResolvedValue(mockVinculos as any);
-      vi.spyOn(db.metas_planes, 'toArray').mockResolvedValue(mockMetas as any);
-      vi.spyOn(db.metas_planes, 'put').mockResolvedValue('new-m' as any);
-      vi.spyOn(db.habitos_metas_vinculos, 'put').mockResolvedValue('new-v' as any);
-      vi.spyOn(db.planes_accion_hitos, 'where').mockReturnValue({ toArray: async () => [] } as any);
-      vi.spyOn(db.habitos_metas_vinculos, 'where').mockReturnValue({
-        equals: () => ({
-          and: () => ({ first: async () => null })
-        }),
-        toArray: async () => []
-      } as any);
-      vi.spyOn(db.metas_planes, 'get').mockResolvedValue(null);
+    it('REQ-FIX-HABITOS-META-CAL-DEFAULTS: sincronizarMetasInternasHaciaPlanesLocal NO auto-crea metas en db.metas_planes a partir de actividades recurrentes', async () => {
+      const putMetaSpy = vi.spyOn(db.metas_planes, 'put').mockResolvedValue('new-m' as any);
+      const addMetaSpy = vi.spyOn(db.metas_planes, 'add').mockResolvedValue('new-m' as any);
+      const putVinculoSpy = vi.spyOn(db.habitos_metas_vinculos, 'put').mockResolvedValue('new-v' as any);
 
       const promovidas = await sincronizarMetasInternasHaciaPlanesLocal();
-      expect(promovidas).toBe(1);
+      expect(promovidas).toBe(0);
+      expect(putMetaSpy).not.toHaveBeenCalled();
+      expect(addMetaSpy).not.toHaveBeenCalled();
+      expect(putVinculoSpy).not.toHaveBeenCalled();
     });
   });
 

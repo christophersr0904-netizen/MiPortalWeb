@@ -232,32 +232,13 @@ export function useHabitos() {
         }
       }
 
-      // Si el hábito tiene meta_macro_nombre, buscar por coincidencia exacta o normalizada
+      // Si el hábito tiene meta_macro_nombre, resolver únicamente si coincide con una meta real en metas_planes
+      // (REQ-FIX-HABITOS-META-CAL-DEFAULTS: no sintetizar metas virtuales automáticas)
       if (!meta && h.meta_macro_nombre && h.meta_macro_nombre.trim() !== '') {
         const nombreBuscado = h.meta_macro_nombre.trim().toLowerCase();
         meta = metasPlanes.find(
           (m) => m.nombre_meta && m.nombre_meta.trim().toLowerCase() === nombreBuscado
         );
-
-        // Fallback preventivo: meta virtual inmediata en memoria mientras concluye la sincronización Dexie
-        if (!meta) {
-          meta = {
-            id: `meta-auto-${h.id}`,
-            user_id: h.user_id || '00000000-0000-0000-0000-000000000001',
-            codigo_legado: `MET-${h.codigo_legado || 'AUTO'}`,
-            nombre_meta: h.meta_macro_nombre,
-            categoria_vida: h.categoria_vida,
-            meta_objetivo_total: h.meta_objetivo_total || 100,
-            valor_acumulado_actual: h.valor_acumulado_actual || 0,
-            nivel_rescate_minimo: h.nivel_rescate_minimo || 0,
-            peso_hitos_pct: 50,
-            peso_habitos_pct: 50,
-            estado: h.estado === '04_Completado' ? '03_Completado' : '02_En_Progreso',
-            updated_at: h.updated_at || new Date().toISOString(),
-            version: 1,
-            sync_status: 'synced'
-          };
-        }
       }
 
       if (meta) {
@@ -408,7 +389,7 @@ export function useHabitos() {
       if (racha > 0) res.countRacha++;
       if (racha > res.maxRacha) res.maxRacha = racha;
 
-      if (a.categoria_vida in res.pilarCounts) {
+      if (a.categoria_vida && a.categoria_vida in res.pilarCounts) {
         res.pilarCounts[a.categoria_vida]++;
       }
 

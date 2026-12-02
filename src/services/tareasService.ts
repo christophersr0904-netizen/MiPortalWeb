@@ -48,7 +48,7 @@ export async function crearTarea(
     id: idFinal,
     user_id: datos.user_id || '00000000-0000-0000-0000-000000000001',
     codigo_legado: codigoLegadoFinal,
-    proyecto_codigo: datos.proyecto_codigo || 'PRO-001',
+    proyecto_codigo: datos.proyecto_codigo !== undefined ? datos.proyecto_codigo : '',
     hito_codigo: datos.hito_codigo || undefined,
     id_dependencia: datos.id_dependencia || undefined,
     nombre_tarea_actividad: (datos.nombre_tarea_actividad || 'Nueva Tarea').trim(),

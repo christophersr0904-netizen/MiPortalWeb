@@ -10,7 +10,6 @@ import {
   type ResultadoCalendarSync
 } from './calendarSyncService';
 import { syncManager } from './syncManager';
-import { sincronizarMetasInternasHaciaPlanesLocal } from './metasService';
 import {
   aplicarCountEnRegla,
   contarOcurrenciasAntesDeFecha,
@@ -900,8 +899,9 @@ export async function autoHidratarVinculosHabitosActividades(): Promise<{
   let tareasVinculadas = 0;
 
   try {
-    // 1. Promover metas internas hacia metas_planes y habitos_metas_vinculos
-    metasPromovidas = await sincronizarMetasInternasHaciaPlanesLocal();
+    // 1. REQ-FIX-HABITOS-META-CAL-DEFAULTS: No auto-crear metas desde actividades recurrentes.
+    // La vinculación con metas_planes es estrictamente manual/explícita.
+    metasPromovidas = 0;
 
     // 2. Cargar hábitos y tareas desde Dexie
     const [habitos, tareas] = await Promise.all([

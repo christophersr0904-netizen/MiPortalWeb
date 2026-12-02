@@ -382,6 +382,7 @@ export const App: React.FC = () => {
     isOpen: boolean;
     tareaId: string | null;
     initialColumna?: string;
+    initialProyectoCodigo?: string | null;
     initialTitulo?: string;
     initialNotas?: string;
     initialFechaProgramada?: string;
@@ -704,6 +705,7 @@ export const App: React.FC = () => {
                               isOpen: true,
                               tareaId: null,
                               initialColumna: '02_Por_Hacer',
+                              initialProyectoCodigo: '',
                               initialTitulo: prefill.titulo,
                               initialFechaProgramada: prefill.fecha,
                               initialHoraInicio: prefill.horaInicio,
@@ -822,6 +824,7 @@ export const App: React.FC = () => {
               onClose={() => setModalTareaProps(null)}
               tareaId={modalTareaProps.tareaId}
               initialColumna={modalTareaProps.initialColumna}
+              initialProyectoCodigo={modalTareaProps.initialProyectoCodigo}
               initialTitulo={modalTareaProps.initialTitulo}
               initialNotas={modalTareaProps.initialNotas}
               initialFechaProgramada={modalTareaProps.initialFechaProgramada}

@@ -455,7 +455,7 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                     setHitoCodigo('');
                   }}
                   opciones={opcionesProyectosCobalt}
-                  placeholder="Seleccionar Proyecto..."
+                  placeholder="Sin proyecto / Tarea suelta"
                 />
                 <SelectIconicoCobalt
                   label="Paquete de Trabajo / Hito WBS"

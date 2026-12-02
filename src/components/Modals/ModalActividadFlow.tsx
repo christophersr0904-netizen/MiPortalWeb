@@ -28,7 +28,7 @@ import { SwitchCobalt } from '../UI/SwitchCobalt';
 import { InputFechaCobalt } from '../UI/InputFechaCobalt';
 import { InputHoraCobalt } from '../UI/InputHoraCobalt';
 import {
-  type CategoriaVida
+  type CategoriaVidaOpcional
 } from '../../types';
 import {
   X,
@@ -514,9 +514,9 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                 <SelectIconicoCobalt
                   label=""
                   valor={categoria}
-                  onChange={(nuevaCat) => setCategoria(nuevaCat as CategoriaVida)}
+                  onChange={(nuevaCat) => setCategoria(nuevaCat as CategoriaVidaOpcional)}
                   opciones={opcionesCategoriasCobalt}
-                  placeholder="Seleccionar Pilar de Vida..."
+                  placeholder="Sin pilar"
                 />
               )}
             </div>

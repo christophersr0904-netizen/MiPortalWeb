@@ -173,6 +173,7 @@ export function useTareaForm({
   }, [hitos, proyectos, proyectoCodigo]);
 
   const opcionesProyectosCobalt = useMemo(() => [
+    { valor: '', etiqueta: 'Sin proyecto / Tarea suelta', subtitulo: 'Sin asignar', icono: FolderKanban },
     ...proyectos.map((p) => ({
       valor: p.codigo_legado || p.id,
       etiqueta: p.nombre_proyecto,
@@ -335,7 +336,14 @@ export function useTareaForm({
       setCodigoLegado('NUEVA TAREA');
       setNombre(initialTitulo || '');
       setEstado(estadoBase);
-      setProyectoCodigo(initialProyectoCodigo || (proyectos[0]?.codigo_legado ?? 'PRO-001'));
+      const esCreacionDesdeCalendario = Boolean(initialFechaProgramada || initialHoraInicio);
+      const proyInicialEfectivo =
+        initialProyectoCodigo !== undefined && initialProyectoCodigo !== null
+          ? initialProyectoCodigo
+          : esCreacionDesdeCalendario
+          ? ''
+          : (proyectos[0]?.codigo_legado ?? '');
+      setProyectoCodigo(proyInicialEfectivo);
       setHitoCodigo('');
       setIdDependencia('');
       setPrioridad('02_P2_Media');
@@ -503,7 +511,7 @@ export function useTareaForm({
         const res = await crearTarea({
           nombre_tarea_actividad: nombre.trim(),
           estado_tarea: estado,
-          proyecto_codigo: proyectoCodigo || 'PRO-001',
+          proyecto_codigo: proyectoCodigo || '',
           hito_codigo: hitoCodigo || undefined,
           id_dependencia: idDependencia || undefined,
           prioridad_eisenhower: prioridad,
