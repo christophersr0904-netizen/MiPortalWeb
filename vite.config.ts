@@ -81,6 +81,14 @@ export default defineConfig({
             if (nid.includes('/lucide-react/')) {
               return 'vendor-ui';
             }
+            if (
+              nid.includes('/motion/') ||
+              nid.includes('/motion-dom/') ||
+              nid.includes('/motion-utils/') ||
+              nid.includes('/framer-motion/')
+            ) {
+              return 'vendor-motion';
+            }
             if (nid.includes('/dexie/') || nid.includes('/dexie-react-hooks/') || nid.includes('/@supabase/')) {
               return 'vendor-data';
             }

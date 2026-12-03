@@ -12,8 +12,8 @@
  */
 
 import React from 'react';
-import { createPortal } from 'react-dom';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { SelectIconicoCobalt } from '../UI/SelectIconicoCobalt';
 import {
   OPCIONES_RECURRENCIA_ACTIVIDAD_COBALT,
@@ -185,19 +185,30 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
     listaGastos
   } = useActividadForm(props);
 
-  if (!isOpen) return null;
-  return createPortal(
-    <div
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
       id="modal-actividad-flow"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="fixed inset-0 z-[10000] bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 transition-opacity duration-200"
+      cardId="modal-actividad-flow-card"
+      backdropClassName="fixed inset-0 z-[10000] bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      cardClassName="portal-surface elevation-3 w-full max-w-5xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-2xl border border-slate-800/80 bg-[#0D1526] shadow-2xl overflow-hidden relative"
+      portalSiblings={
+        mostrarModalAlcance && actividadEditar ? (
+          <ModalAlcanceRecurrencia
+            isOpen={mostrarModalAlcance}
+            accion="editar"
+            tituloActividad={titulo || nombreDisplay || 'Actividad'}
+            fechaActual={fechaOcurrenciaEfectiva || actividadEditar.fecha_programada}
+            onSeleccionarAlcance={handleConfirmarAlcance}
+            onClose={() => {
+              setMostrarModalAlcance(false);
+              setPayloadPendiente(null);
+            }}
+          />
+        ) : null
+      }
     >
-      <div
-        id="modal-actividad-flow-card"
-        className="portal-surface elevation-3 w-full max-w-5xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-2xl border border-slate-800/80 bg-[#0D1526] shadow-2xl overflow-hidden relative transform-gpu transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]"
-      >
         {/* Drag handle móvil */}
         <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto my-2.5 block sm:hidden shrink-0" />
 
@@ -1269,23 +1280,6 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
             </button>
           </div>
         </div>
-      </div>
-
-      {/* Modal de Alcance de Recurrencia al Guardar */}
-      {mostrarModalAlcance && actividadEditar && (
-        <ModalAlcanceRecurrencia
-          isOpen={mostrarModalAlcance}
-          accion="editar"
-          tituloActividad={titulo || nombreDisplay || 'Actividad'}
-          fechaActual={fechaOcurrenciaEfectiva || actividadEditar.fecha_programada}
-          onSeleccionarAlcance={handleConfirmarAlcance}
-          onClose={() => {
-            setMostrarModalAlcance(false);
-            setPayloadPendiente(null);
-          }}
-        />
-      )}
-    </div>,
-    document.body
+    </ModalMotionShell>
   );
 };

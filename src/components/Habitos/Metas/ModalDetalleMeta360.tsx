@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { motion } from 'motion/react';
+import { EASE_IOS, SPRING_IOS_SHEET } from '../../../constants/motionPresets';
 import {
   X,
   Target,
@@ -284,14 +286,20 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
   const cfgCat = CATEGORIAS_VIDA_MAP[meta.categoria_vida];
 
   const modalContent = (
-    <div
+    <motion.div
       id="modal-detalle-meta-360"
       role="dialog"
       aria-modal="true"
       aria-label={`Vista Detallada 360° de ${meta.nombre_meta}`}
-      className="fixed inset-0 z-[120] bg-[#070C18]/95 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1, transition: { duration: 0.16, ease: EASE_IOS } }}
+      className="fixed inset-0 z-[120] bg-[#070C18]/95 backdrop-blur-md overflow-y-auto will-change-[opacity]"
     >
-      <div className="max-w-7xl mx-auto p-4 lg:p-6 space-y-6">
+      <motion.div
+        initial={{ opacity: 0, y: 10, scale: 0.99 }}
+        animate={{ opacity: 1, y: 0, scale: 1, transition: SPRING_IOS_SHEET }}
+        className="max-w-7xl mx-auto p-4 lg:p-6 space-y-6 will-change-[transform,opacity]"
+      >
         {/* ================================================================= */}
         {/* 1. CABECERA TÁCTICA (TÍTULO, CATEGORÍA, CÓDIGO, ESTADO, CIERRE)   */}
         {/* ================================================================= */}
@@ -1003,8 +1011,8 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
             </form>
           </div>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 
   if (typeof document !== 'undefined' && document.body) {

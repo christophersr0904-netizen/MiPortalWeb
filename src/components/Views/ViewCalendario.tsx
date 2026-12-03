@@ -10,6 +10,8 @@
  */
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { DURATION_MICRO, EASE_IOS, EASE_IOS_EXIT, SPRING_IOS_TIGHT } from '../../constants/motionPresets';
 import {
   ChevronLeft,
   ChevronRight,
@@ -1009,14 +1011,22 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
                 type="button"
                 onClick={() => setVista(opt.id)}
                 aria-pressed={activo}
-                className={`h-7 px-2.5 rounded-md text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                className={`relative h-7 px-2.5 rounded-md text-xs font-medium transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
                   activo
-                    ? 'bg-white/[0.09] text-slate-100 shadow-sm'
+                    ? 'text-slate-100'
                     : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
                 }`}
                 title={`Vista ${opt.label} (Atajo: ${opt.k})`}
               >
-                {opt.label}
+                {activo && (
+                  <motion.span
+                    layoutId="calendario-vista-pill"
+                    transition={SPRING_IOS_TIGHT}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-md bg-white/[0.09] shadow-sm pointer-events-none"
+                  />
+                )}
+                <span className="relative z-10">{opt.label}</span>
               </button>
             );
           })}
@@ -1072,12 +1082,28 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
                 )}
               </button>
 
-              {capasAbierto && (
-                <div
-                  role="dialog"
-                  aria-label="Selector de capas del calendario"
-                  className="absolute right-0 top-full mt-1.5 w-64 rounded-2xl bg-[#0D1526] border border-slate-800/80 shadow-[0_14px_35px_-5px_rgba(2,6,23,0.92),0_8px_15px_-6px_rgba(30,58,138,0.28)] p-2.5 z-[9990]"
-                >
+              <AnimatePresence>
+                {capasAbierto && (
+                  <motion.div
+                    key="calendario-capas-popover"
+                    role="dialog"
+                    aria-label="Selector de capas del calendario"
+                    initial={{ opacity: 0, scale: 0.97, y: -4 }}
+                    animate={{
+                      opacity: 1,
+                      scale: 1,
+                      y: 0,
+                      transition: { duration: DURATION_MICRO, ease: EASE_IOS }
+                    }}
+                    exit={{
+                      opacity: 0,
+                      scale: 0.97,
+                      y: -3,
+                      transition: { duration: 0.11, ease: EASE_IOS_EXIT }
+                    }}
+                    style={{ transformOrigin: 'top right' }}
+                    className="absolute right-0 top-full mt-1.5 w-64 rounded-2xl bg-[#0D1526] border border-slate-800/80 shadow-[0_14px_35px_-5px_rgba(2,6,23,0.92),0_8px_15px_-6px_rgba(30,58,138,0.28)] p-2.5 z-[9990] transform-gpu will-change-[transform,opacity]"
+                  >
                   {/* Presets rápidos: Todo / Enfoque */}
                   <div className="flex items-center justify-between gap-1 pb-2 mb-2 border-b border-slate-800/70">
                     <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 pl-1">
@@ -1150,8 +1176,9 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
                       );
                     })}
                   </div>
-                </div>
-              )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
             {/* Botón Por Agendar (Escritorio — Icono + Pill Numérico Compacto) */}
@@ -1249,49 +1276,57 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
           />
         )}
 
-        {esMovil ? (
-          <CalendarMobileAgenda
-            fechasSemana={fechasSemanaMovil}
-            fechaSeleccionada={fechaAnclaIso}
-            hoyIso={hoyIso}
-            eventosPorFecha={eventosPorFecha}
-            onSelectDay={seleccionarFecha}
-            onSelectEvent={handleSeleccionarEvento}
-            onToggleCompletar={handleToggleCompletar}
-            onCrearEnDia={handleAbrirNuevoEnDia}
-          />
-        ) : vista === 'mes' ? (
-          <CalendarMonthGrid
-            fechas={rango.fechas}
-            mesActivo={fechaAncla.getMonth()}
-            hoyIso={hoyIso}
-            eventosPorFecha={eventosPorFecha}
-            onSelectEvent={handleSeleccionarEvento}
-            onSelectDay={handleSeleccionarDiaDesdeMes}
-          />
-        ) : (
-          <CalendarTimeGrid
-            fechas={rango.fechas}
-            hoyIso={hoyIso}
-            eventosPorFecha={eventosPorFecha}
-            cargaDiariaPorFecha={cargaDiariaPorFecha}
-            activeDragPayload={activeDragPayload}
-            onDragStartEvent={setActiveDragPayload}
-            onDragEndEvent={() => setActiveDragPayload(null)}
-            onDropItem={handleDropItem}
-            onResizeEvent={handleResizeEvent}
-            onSelectEmptySlot={handleSelectEmptySlot}
-            onSelectEvent={handleSeleccionarEvento}
-            onToggleCompletar={handleToggleCompletar}
-            bloqueadoPorPopover={Boolean(
-              slotNuevo || eventoActivo || capasAbierto || datePickerAbierto
-            )}
-            onSelectDay={(f) => {
-              seleccionarFecha(f);
-              if (vista === 'semana') setVista('dia');
-            }}
-          />
-        )}
+        <motion.div
+          key={`${esMovil ? 'movil' : vista}-${rango.fechas[0] ?? fechaAnclaIso}`}
+          initial={{ opacity: 0.72, x: 4 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.12, ease: EASE_IOS }}
+          className="flex-1 flex min-w-0 min-h-0"
+        >
+          {esMovil ? (
+            <CalendarMobileAgenda
+              fechasSemana={fechasSemanaMovil}
+              fechaSeleccionada={fechaAnclaIso}
+              hoyIso={hoyIso}
+              eventosPorFecha={eventosPorFecha}
+              onSelectDay={seleccionarFecha}
+              onSelectEvent={handleSeleccionarEvento}
+              onToggleCompletar={handleToggleCompletar}
+              onCrearEnDia={handleAbrirNuevoEnDia}
+            />
+          ) : vista === 'mes' ? (
+            <CalendarMonthGrid
+              fechas={rango.fechas}
+              mesActivo={fechaAncla.getMonth()}
+              hoyIso={hoyIso}
+              eventosPorFecha={eventosPorFecha}
+              onSelectEvent={handleSeleccionarEvento}
+              onSelectDay={handleSeleccionarDiaDesdeMes}
+            />
+          ) : (
+            <CalendarTimeGrid
+              fechas={rango.fechas}
+              hoyIso={hoyIso}
+              eventosPorFecha={eventosPorFecha}
+              cargaDiariaPorFecha={cargaDiariaPorFecha}
+              activeDragPayload={activeDragPayload}
+              onDragStartEvent={setActiveDragPayload}
+              onDragEndEvent={() => setActiveDragPayload(null)}
+              onDropItem={handleDropItem}
+              onResizeEvent={handleResizeEvent}
+              onSelectEmptySlot={handleSelectEmptySlot}
+              onSelectEvent={handleSeleccionarEvento}
+              onToggleCompletar={handleToggleCompletar}
+              bloqueadoPorPopover={Boolean(
+                slotNuevo || eventoActivo || capasAbierto || datePickerAbierto
+              )}
+              onSelectDay={(f) => {
+                seleccionarFecha(f);
+                if (vista === 'semana') setVista('dia');
+              }}
+            />
+          )}
+        </motion.div>
       </div>
 
       {/* 3. POPOVER LIGERO DE ACCIÓN RÁPIDA EN EVENTO */}
@@ -1307,18 +1342,33 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
       />
 
       {/* 4. MINI-POPOVER DE CREACIÓN AL VUELO DE 4 ENTIDADES (UNIFICADO REQ-UX-CAL-10) */}
-      {slotNuevo && quickCreatePosition && (
-        <div
-          ref={quickCreateRef}
-          role="dialog"
-          aria-label="Crear registro rápido en calendario"
-          style={{
-            top: quickCreatePosition.top,
-            left: quickCreatePosition.left,
-            width: 328
-          }}
-          className="fixed z-[9995] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
-        >
+      <AnimatePresence>
+        {slotNuevo && quickCreatePosition && (
+          <motion.div
+            key="calendario-quick-create-popover"
+            ref={quickCreateRef}
+            role="dialog"
+            aria-label="Crear registro rápido en calendario"
+            initial={{ opacity: 0, scale: 0.97, y: 4 }}
+            animate={{
+              opacity: 1,
+              scale: 1,
+              y: 0,
+              transition: { duration: DURATION_MICRO, ease: EASE_IOS }
+            }}
+            exit={{
+              opacity: 0,
+              scale: 0.97,
+              y: 3,
+              transition: { duration: 0.11, ease: EASE_IOS_EXIT }
+            }}
+            style={{
+              top: quickCreatePosition.top,
+              left: quickCreatePosition.left,
+              width: 328
+            }}
+            className="fixed z-[9995] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none transform-gpu will-change-[transform,opacity]"
+          >
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-1.5 text-xs font-mono tabular-nums text-slate-400 min-w-0">
               <Clock className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -1460,8 +1510,9 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
               </button>
             </div>
           </form>
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* 5. CÁPSULA FLOTANTE POMODORO ACTIVO */}
       {focoEvento && (

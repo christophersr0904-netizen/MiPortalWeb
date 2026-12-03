@@ -9,7 +9,9 @@
  */
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ChevronLeft, ChevronRight, Calendar, X } from 'lucide-react';
+import { DURATION_MICRO, EASE_IOS, EASE_IOS_EXIT } from '../../constants/motionPresets';
 import {
   obtenerRangoVisible,
   crearFechaMediodia
@@ -85,8 +87,6 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
     [cursorMes]
   );
 
-  if (!isOpen) return null;
-
   const fechaAnclaIso = formatFechaIsoLocal(fechaAncla);
   const anioCursor = cursorMes.getFullYear();
   const mesCursor = cursorMes.getMonth();
@@ -109,12 +109,29 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
   };
 
   return (
-    <div
-      ref={containerRef}
-      role="dialog"
-      aria-label="Selector rápido de fecha, mes y año"
-      className="absolute left-0 top-full mt-1.5 w-[276px] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 z-[9990] text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
-    >
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="cal-date-picker-popover"
+          ref={containerRef}
+          role="dialog"
+          aria-label="Selector rápido de fecha, mes y año"
+          initial={{ opacity: 0, scale: 0.97, y: -4 }}
+          animate={{
+            opacity: 1,
+            scale: 1,
+            y: 0,
+            transition: { duration: DURATION_MICRO, ease: EASE_IOS }
+          }}
+          exit={{
+            opacity: 0,
+            scale: 0.97,
+            y: -3,
+            transition: { duration: 0.11, ease: EASE_IOS_EXIT }
+          }}
+          style={{ transformOrigin: 'top left' }}
+          className="absolute left-0 top-full mt-1.5 w-[276px] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 z-[9990] text-slate-200 select-none transform-gpu will-change-[transform,opacity]"
+        >
       {/* Cabecera de navegación interna + cierre unificado */}
       <div className="flex items-center justify-between gap-1 mb-2.5">
         <div className="flex items-center gap-0.5 min-w-0">
@@ -248,6 +265,8 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
           <span>Ir a Hoy</span>
         </button>
       </div>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

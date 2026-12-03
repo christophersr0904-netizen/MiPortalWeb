@@ -1,6 +1,6 @@
 import React, { useEffect, useState, lazy, Suspense, useTransition } from 'react';
-import { MotionConfig, AnimatePresence, motion } from 'motion/react';
-import { TRANSITION_VIEW } from './constants/motionPresets';
+import { MotionConfig, motion } from 'motion/react';
+import { EASE_IOS, TRANSITION_VIEW } from './constants/motionPresets';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronRight, X } from 'lucide-react';
 import { HeaderMaestro, type VistaGlobal } from './components/Layout/HeaderMaestro';
@@ -667,15 +667,13 @@ export const App: React.FC = () => {
             {/* 2. Área Central con Renderizado Condicional de Vistas Canónicas */}
             <div className="flex-1 flex flex-col min-h-0 overflow-y-auto overscroll-contain md:overflow-hidden relative pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:pb-0">
               <Suspense fallback={<VistaCargandoFallback />}>
-                <AnimatePresence mode="wait">
-                  <motion.div
-                    key={vistaActiva}
-                    initial={{ opacity: 0, y: 3 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -2 }}
-                    transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
-                    className="h-full w-full"
-                  >
+                <motion.div
+                  key={vistaActiva}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.14, ease: EASE_IOS }}
+                  className="h-full w-full will-change-[transform,opacity]"
+                >
                     {vistaActiva === 'kanban' && (
                       <ViewErrorBoundary vistaNombre="Tablero Kanban">
                         <ViewKanban
@@ -778,8 +776,7 @@ export const App: React.FC = () => {
                         <ViewNotas />
                       </ViewErrorBoundary>
                     )}
-                  </motion.div>
-                </AnimatePresence>
+                </motion.div>
               </Suspense>
             </div>
 

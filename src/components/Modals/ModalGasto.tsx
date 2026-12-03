@@ -10,7 +10,7 @@
  */
 
 import React, { useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { useGastoForm, type UseGastoFormProps } from '../../hooks/useGastoForm';
 import {
   X,
@@ -99,20 +99,15 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
-
-  return createPortal(
-    <div
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
       id="modal-gasto"
-      className="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 transition-opacity duration-200"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      cardId="modal-gasto-card"
+      backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      cardClassName="portal-surface elevation-3 w-full max-w-2xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-700/60 flex flex-col shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.12)] relative text-slate-100 overflow-hidden"
     >
-      <div
-        id="modal-gasto-card"
-        className="portal-surface elevation-3 w-full max-w-2xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-700/60 flex flex-col shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.12)] relative text-slate-100 overflow-hidden"
-      >
         {/* Drag handle móvil */}
         <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto my-2.5 block sm:hidden shrink-0" />
 
@@ -532,7 +527,9 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
                     <SelectIconicoCobalt
                       label="Recurrencia / Frecuencia"
                       valor={frecuencia}
-                      onChange={(nuevaFrec) => setFrecuencia(nuevaFrec as any)}
+                      onChange={(nuevaFrec) =>
+                        setFrecuencia(nuevaFrec as 'UNICA' | 'SEMANAL' | 'QUINCENAL' | 'MENSUAL')
+                      }
                       opciones={OPCIONES_FRECUENCIA_COBALT}
                     />
                   </div>
@@ -590,8 +587,6 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
             </div>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body
+    </ModalMotionShell>
   );
 };

@@ -9,7 +9,7 @@
  */
 
 import React from 'react';
-import { createPortal } from 'react-dom';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import {
   X,
@@ -146,20 +146,15 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
     handleEliminar
   } = useTareaForm(props);
 
-  if (!isOpen) return null;
-
-    const modalContent = (
-    <div
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
       id="modal-tarea-flow"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 transition-opacity duration-200"
+      cardId="modal-tarea-flow-card"
+      backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      cardClassName="w-full max-w-5xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-2xl border border-slate-800/80 bg-[#0D1526] shadow-2xl relative overflow-hidden"
     >
-      <div
-        id="modal-tarea-flow-card"
-        className="w-full max-w-5xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-2xl border border-slate-800/80 bg-[#0D1526] shadow-2xl relative transform-gpu transition-[transform,opacity] duration-200 ease-out overflow-hidden"
-      >
         {/* DRAG HANDLE MÓVIL */}
         <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto my-2.5 block sm:hidden shrink-0" />
 
@@ -206,7 +201,7 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                 </button>
 
                 {menuEstadoAbierto && (
-                  <div className="absolute top-[calc(100%+6px)] left-0 z-50 p-1 rounded-xl bg-[#0D1526] border border-slate-700 shadow-2xl min-w-[150px] space-y-0.5 animate-in fade-in zoom-in-95 duration-100">
+                  <div className="motion-ios-popover absolute top-[calc(100%+6px)] left-0 z-50 p-1 rounded-xl bg-[#0D1526] border border-slate-700 shadow-2xl min-w-[150px] space-y-0.5">
                     {OPCIONES_ESTADO.map((opt) => {
                       const esSel = estado === opt.id;
                       const IconC = opt.icon;
@@ -930,9 +925,6 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </ModalMotionShell>
   );
-
-  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

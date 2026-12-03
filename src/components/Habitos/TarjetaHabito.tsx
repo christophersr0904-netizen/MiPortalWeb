@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
+import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
+import { triggerHaptic } from '../../utils/haptics';
 import type { ActividadPersonal, SubtareaPaso, AlcanceRecurrencia, MetaPlanRecord } from '../../types';
 import { CATEGORIAS_VIDA_MAP } from '../../types';
 import { ListaSubtareas } from '../Subtareas/ListaSubtareas';
@@ -178,13 +180,14 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
     onEliminar(actConTitulo);
   };
 
-  // Toggle de check-in con guard anti doble clic rápido
+  // Toggle de check-in con guard anti doble clic rápido y micro-háptica móvil sobria
   const handleToggleCheck = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (toggleInFlight) return;
     setToggleInFlight(true);
     try {
       const nuevoEstadoDeseado = !esCompletada;
+      triggerHaptic(nuevoEstadoDeseado ? 'success' : 'light');
       await onToggleCompletar(actividad, nuevoEstadoDeseado);
     } finally {
       setToggleInFlight(false);
@@ -394,18 +397,18 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
           disabled={toggleInFlight}
           aria-busy={toggleInFlight}
           aria-label={esCompletada ? 'Marcar como pendiente' : 'Completar avance diario'}
-          className={`group/chk w-5 h-5 min-w-[20px] min-h-[20px] rounded-md flex items-center justify-center mt-[1px] shrink-0 border transition-[transform,colors] duration-150 active:scale-90 ${toggleInFlight ? 'opacity-60 cursor-wait' : 'cursor-pointer'
+          className={`motion-ios-tactile group/chk w-5 h-5 min-w-[20px] min-h-[20px] rounded-md flex items-center justify-center mt-[1px] shrink-0 border transition-[transform,background-color,border-color,box-shadow] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${toggleInFlight ? 'opacity-60 cursor-wait' : 'cursor-pointer'
             } ${esCompletada
-              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.22)]'
               : 'bg-[#040711]/60 border-slate-700 hover:border-sky-400 text-slate-300'
             }`}
           title={esCompletada ? 'Completado hoy (clic para desmarcar)' : 'Marcar como completado hoy'}
         >
           <motion.span
             initial={false}
-            animate={{ scale: esCompletada ? [0.7, 1.15, 1] : 0.85, opacity: esCompletada ? 1 : 0 }}
-            transition={{ type: 'spring', stiffness: 520, damping: 28 }}
-            className="flex items-center justify-center"
+            animate={{ scale: esCompletada ? 1 : 0.72, opacity: esCompletada ? 1 : 0 }}
+            transition={SPRING_IOS_TIGHT}
+            className="flex items-center justify-center will-change-[transform,opacity]"
           >
             <Check className="w-3 h-3 text-emerald-300" strokeWidth={2.2} />
           </motion.span>

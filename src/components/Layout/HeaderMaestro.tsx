@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { DURATION_MICRO, EASE_IOS, EASE_IOS_EXIT, SPRING_IOS_TIGHT } from '../../constants/motionPresets';
 import {
   Calendar,
   CalendarDays,
@@ -89,7 +91,9 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
   const menuHerramientasRef = useRef<HTMLDivElement>(null);
 
   const [gcalEstado, setGcalEstado] = useState<EstadoConexionGoogleCalendar>(() => obtenerEstadoConexionGoogleCalendar());
-  const esDesktopWidget = typeof window !== 'undefined' && Boolean((window as any).IS_DESKTOP_WIDGET || esWidgetElectron());
+  const esDesktopWidget =
+    typeof window !== 'undefined' &&
+    Boolean((window as Window & { IS_DESKTOP_WIDGET?: boolean }).IS_DESKTOP_WIDGET || esWidgetElectron());
 
   useEffect(() => {
     setGcalEstado(obtenerEstadoConexionGoogleCalendar());
@@ -375,19 +379,27 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
             type="button"
             onClick={() => onCambiarVista('kanban')}
             id="tab-nav-kanban"
-            className={`px-3 py-1.5 rounded-xl font-bold transition-[color,background-color,border-color,transform] duration-150 ease-out transform-gpu will-change-transform flex items-center gap-2 cursor-pointer active:scale-95 ${
+            className={`relative px-3 py-1.5 rounded-xl font-bold transition-[color,background-color,transform] duration-150 ease-out transform-gpu will-change-transform flex items-center gap-2 cursor-pointer active:scale-95 ${
               vistaActiva === 'kanban'
-                ? 'text-sky-300 bg-sky-950/30 border border-sky-800/40 shadow-xs'
+                ? 'text-sky-300 border border-transparent'
                 : 'text-slate-400 hover:text-sky-300 hover:bg-slate-800/40 border border-transparent'
             }`}
             title="Tablero Kanban de Tareas (Presiona 1)"
           >
-            <Columns className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-            <span className="hidden lg:inline">Tablero</span>
+            {vistaActiva === 'kanban' && (
+              <motion.span
+                layoutId="header-nav-pill"
+                transition={SPRING_IOS_TIGHT}
+                aria-hidden="true"
+                className="absolute inset-0 rounded-xl bg-sky-950/35 border border-sky-800/50 shadow-xs pointer-events-none"
+              />
+            )}
+            <Columns className="relative z-10 w-4 h-4 shrink-0" strokeWidth={1.75} />
+            <span className="relative z-10 hidden lg:inline">Tablero</span>
             {totalKanban > 0 && (
               <span
                 id="badge-header-kanban"
-                className="text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.5 min-w-[18px] h-4 rounded-full bg-sky-950/60 text-sky-300 border border-sky-800/60 shadow-2xs leading-none flex items-center justify-center"
+                className="relative z-10 text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.5 min-w-[18px] h-4 rounded-full bg-sky-950/60 text-sky-300 border border-sky-800/60 shadow-2xs leading-none flex items-center justify-center"
               >
                 {totalKanban}
               </span>
@@ -399,19 +411,27 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
             type="button"
             onClick={() => onCambiarVista('portafolio')}
             id="tab-nav-portafolio"
-            className={`px-3 py-1.5 rounded-xl font-bold transition-[color,background-color,border-color,transform] duration-150 ease-out transform-gpu will-change-transform flex items-center gap-2 cursor-pointer active:scale-95 ${
+            className={`relative px-3 py-1.5 rounded-xl font-bold transition-[color,background-color,transform] duration-150 ease-out transform-gpu will-change-transform flex items-center gap-2 cursor-pointer active:scale-95 ${
               vistaActiva === 'portafolio' || vistaActiva === 'detalle'
-                ? 'text-sky-300 bg-sky-950/30 border border-sky-800/40 shadow-xs'
+                ? 'text-sky-300 border border-transparent'
                 : 'text-slate-400 hover:text-sky-300 hover:bg-slate-800/40 border border-transparent'
             }`}
             title="Portafolio de Proyectos (Presiona 2)"
           >
-            <FolderKanban className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-            <span className="hidden lg:inline">Portafolio</span>
+            {(vistaActiva === 'portafolio' || vistaActiva === 'detalle') && (
+              <motion.span
+                layoutId="header-nav-pill"
+                transition={SPRING_IOS_TIGHT}
+                aria-hidden="true"
+                className="absolute inset-0 rounded-xl bg-sky-950/35 border border-sky-800/50 shadow-xs pointer-events-none"
+              />
+            )}
+            <FolderKanban className="relative z-10 w-4 h-4 shrink-0" strokeWidth={1.75} />
+            <span className="relative z-10 hidden lg:inline">Portafolio</span>
             {totalPortafolio > 0 && (
               <span
                 id="badge-header-portafolio"
-                className="text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.5 min-w-[18px] h-4 rounded-full bg-rose-950/60 text-rose-300 border border-rose-800/60 shadow-2xs leading-none flex items-center justify-center"
+                className="relative z-10 text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.5 min-w-[18px] h-4 rounded-full bg-rose-950/60 text-rose-300 border border-rose-800/60 shadow-2xs leading-none flex items-center justify-center"
               >
                 {totalPortafolio}
               </span>
@@ -423,15 +443,23 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
             type="button"
             onClick={() => onCambiarVista('habitos')}
             id="tab-nav-habitos"
-            className={`px-3 py-1.5 rounded-xl font-bold transition-[color,background-color,border-color,transform] duration-150 ease-out transform-gpu will-change-transform flex items-center gap-2 cursor-pointer active:scale-95 ${
+            className={`relative px-3 py-1.5 rounded-xl font-bold transition-[color,background-color,transform] duration-150 ease-out transform-gpu will-change-transform flex items-center gap-2 cursor-pointer active:scale-95 ${
               vistaActiva === 'habitos'
-                ? 'text-sky-300 bg-sky-950/30 border border-sky-800/40 shadow-xs'
+                ? 'text-sky-300 border border-transparent'
                 : 'text-slate-400 hover:text-sky-300 hover:bg-slate-800/40 border border-transparent'
             }`}
             title="Hábitos y Gestión de Vida (Presiona 3)"
           >
-            <HeartPulse className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-            <span className="hidden lg:inline">Hábitos</span>
+            {vistaActiva === 'habitos' && (
+              <motion.span
+                layoutId="header-nav-pill"
+                transition={SPRING_IOS_TIGHT}
+                aria-hidden="true"
+                className="absolute inset-0 rounded-xl bg-sky-950/35 border border-sky-800/50 shadow-xs pointer-events-none"
+              />
+            )}
+            <HeartPulse className="relative z-10 w-4 h-4 shrink-0" strokeWidth={1.75} />
+            <span className="relative z-10 hidden lg:inline">Hábitos</span>
           </button>
 
           {/* 4. Finanzas */}
@@ -439,15 +467,23 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
             type="button"
             onClick={() => onCambiarVista('financiero')}
             id="tab-nav-financiero"
-            className={`px-3 py-1.5 rounded-xl font-bold transition-[color,background-color,border-color,transform] duration-150 ease-out transform-gpu will-change-transform flex items-center gap-2 cursor-pointer active:scale-95 ${
+            className={`relative px-3 py-1.5 rounded-xl font-bold transition-[color,background-color,transform] duration-150 ease-out transform-gpu will-change-transform flex items-center gap-2 cursor-pointer active:scale-95 ${
               vistaActiva === 'financiero'
-                ? 'text-sky-300 bg-sky-950/30 border border-sky-800/40 shadow-xs'
+                ? 'text-sky-300 border border-transparent'
                 : 'text-slate-400 hover:text-sky-300 hover:bg-slate-800/40 border border-transparent'
             }`}
             title="Flujo de Caja y Finanzas (Presiona 4)"
           >
-            <Wallet className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-            <span className="hidden lg:inline">Finanzas</span>
+            {vistaActiva === 'financiero' && (
+              <motion.span
+                layoutId="header-nav-pill"
+                transition={SPRING_IOS_TIGHT}
+                aria-hidden="true"
+                className="absolute inset-0 rounded-xl bg-sky-950/35 border border-sky-800/50 shadow-xs pointer-events-none"
+              />
+            )}
+            <Wallet className="relative z-10 w-4 h-4 shrink-0" strokeWidth={1.75} />
+            <span className="relative z-10 hidden lg:inline">Finanzas</span>
           </button>
         </nav>
 
@@ -458,7 +494,7 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
             type="button"
             onClick={() => onCambiarVista('calendario')}
             id="tab-nav-calendario"
-            className={`min-w-[40px] min-h-[40px] w-10 h-10 p-0 rounded-xl transition-[transform,colors] duration-150 flex items-center justify-center cursor-pointer active:scale-95 shrink-0 select-none ${
+            className={`motion-ios-tactile min-w-[40px] min-h-[40px] w-10 h-10 p-0 rounded-xl transition-[transform,colors] duration-150 flex items-center justify-center cursor-pointer active:scale-95 shrink-0 select-none ${
               vistaActiva === 'calendario'
                 ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30 shadow-[0_0_12px_rgba(56,189,248,0.18)]'
                 : 'text-slate-400 hover:text-sky-300 hover:bg-[#0D1526] bg-[#0D1526]/80 border border-slate-800/80 hover:border-sky-500/40'
@@ -475,7 +511,7 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
             onClick={() => onCambiarVista('notas')}
             id="tab-nav-notas"
             data-legacy-id="btn-nav-notas"
-            className={`min-h-[40px] px-2.5 py-1.5 rounded-xl font-bold transition-[transform,colors] duration-150 flex items-center gap-1.5 cursor-pointer active:scale-95 ${
+            className={`motion-ios-tactile min-h-[40px] px-2.5 py-1.5 rounded-xl font-bold transition-[transform,colors] duration-150 flex items-center gap-1.5 cursor-pointer active:scale-95 ${
               vistaActiva === 'notas'
                 ? 'text-sky-300 bg-sky-950/40 border border-sky-800/60 shadow-xs'
                 : 'text-slate-400 hover:text-sky-300 hover:bg-[#0D1526] bg-[#0D1526]/80 border border-slate-800/80 hover:border-sky-500/40'
@@ -500,7 +536,7 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
             id="btn-header-archivados"
             data-legacy-id="btn-header-boveda-archivados"
             onClick={() => setDrawerAbierto(true)}
-            className={`min-w-[40px] min-h-[40px] h-10 rounded-xl border border-slate-800/80 bg-[#0D1526]/80 hover:border-sky-500/40 hover:bg-[#0D1526] text-slate-400 hover:text-sky-300 active:scale-95 transition-[transform,colors] duration-150 cursor-pointer flex items-center justify-center gap-1.5 shrink-0 select-none ${
+            className={`motion-ios-tactile min-w-[40px] min-h-[40px] h-10 rounded-xl border border-slate-800/80 bg-[#0D1526]/80 hover:border-sky-500/40 hover:bg-[#0D1526] text-slate-400 hover:text-sky-300 active:scale-95 transition-[transform,colors] duration-150 cursor-pointer flex items-center justify-center gap-1.5 shrink-0 select-none ${
               totalArchivados > 0 ? 'px-2.5' : 'w-10 p-0'
             }`}
             title="Bóveda de Archivados (+10 días completados/conciliados)"
@@ -536,12 +572,28 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
             </button>
 
             {/* Contenido del Dropdown Flotante */}
-            {menuHerramientasAbierto && (
-              <div
-                role="menu"
-                aria-orientation="vertical"
-                className="absolute right-0 top-[calc(100%+8px)] z-[100] w-60 p-1.5 rounded-2xl bg-[#0D1526] border border-slate-700 shadow-[0_16px_36px_-6px_rgba(2,6,23,0.95),0_0_20px_rgba(56,189,248,0.12)] flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-150"
-              >
+            <AnimatePresence>
+              {menuHerramientasAbierto && (
+                <motion.div
+                  key="header-tools-dropdown"
+                  role="menu"
+                  aria-orientation="vertical"
+                  initial={{ opacity: 0, scale: 0.97, y: -4 }}
+                  animate={{
+                    opacity: 1,
+                    scale: 1,
+                    y: 0,
+                    transition: { duration: DURATION_MICRO, ease: EASE_IOS }
+                  }}
+                  exit={{
+                    opacity: 0,
+                    scale: 0.97,
+                    y: -3,
+                    transition: { duration: 0.11, ease: EASE_IOS_EXIT }
+                  }}
+                  style={{ transformOrigin: 'top right' }}
+                  className="absolute right-0 top-[calc(100%+8px)] z-[100] w-60 p-1.5 rounded-2xl bg-[#0D1526] border border-slate-700 shadow-[0_16px_36px_-6px_rgba(2,6,23,0.95),0_0_20px_rgba(56,189,248,0.12)] flex flex-col gap-1 transform-gpu will-change-[transform,opacity]"
+                >
                 {/* Ítem 1 — Abrir Google Calendar */}
                 <a
                   href="https://calendar.google.com/calendar/r"
@@ -657,20 +709,27 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
                     ?
                   </span>
                 </button>
-              </div>
-            )}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </header>
 
       {/* DRAWER LATERAL: BÓVEDA DE ARCHIVADOS (+10 DÍAS) */}
-      {isDrawerOpen && (
-        <div
-          id="drawer-archivados-overlay"
-          onClick={() => setDrawerAbierto(false)}
-          className="fixed inset-0 bg-slate-950/50 backdrop-blur-sm z-[10000] transition-opacity duration-300"
-        />
-      )}
+      <AnimatePresence>
+        {isDrawerOpen && (
+          <motion.div
+            key="drawer-archivados-overlay"
+            id="drawer-archivados-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, transition: { duration: 0.15, ease: EASE_IOS } }}
+            exit={{ opacity: 0, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
+            onClick={() => setDrawerAbierto(false)}
+            className="fixed inset-0 bg-slate-950/50 backdrop-blur-sm z-[10000] will-change-[opacity]"
+          />
+        )}
+      </AnimatePresence>
 
       <aside
         id="drawer-archivados"

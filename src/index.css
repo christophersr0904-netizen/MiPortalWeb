@@ -364,6 +364,77 @@ textarea,
   background-color: rgba(15, 23, 42, 0.95) !important;
 }
 
+/* ============================================================================
+ * SISTEMA DE FLUIDEZ iOS / LINEAR (60-120 FPS, 100% GPU: transform / opacity)
+ * REQ-UX-MOTION-IOS-F1
+ * ============================================================================ */
+@keyframes iosFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes iosPopIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes iosSheetUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.motion-ios-backdrop {
+  animation: iosFadeIn 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity;
+}
+
+.motion-ios-popover {
+  animation: iosPopIn 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.motion-ios-sheet {
+  animation: iosSheetUp 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.motion-ios-tactile {
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.motion-ios-tactile:active {
+  transform: scale(0.97);
+}
+
+/* Accesibilidad global: anulación estricta de movimiento ante prefers-reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 @layer base {
   :root {
     --background: 210 40% 98%;

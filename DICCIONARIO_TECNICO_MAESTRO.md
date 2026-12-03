@@ -12428,3 +12428,77 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **38/38 suites aprobadas (415/415 tests al 100% verde)** (+4 nuevos tests en `calendarSyncService.test.ts` cubriendo push retroactivo con persistencia en Dexie, reconciliación `pmoId` sin `POST`, exclusión de archivados/`No`/backlog sin hora y cierre de Brecha 1A).
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-p8UHzb8l.js` en **461.73 kB** < 500 kB, `ViewCalendario-*.js` en **85.70 kB**, `useCalendarEngine-*.js` en **68.43 kB**).
+
+---
+
+### [REQ-UX-MOTION-IOS-F1: Cimientos de Física iOS (60–120 FPS), Separación de `vendor-motion`, Helper Háptico Móvil y `prefers-reduced-motion`] (Fase 8.80)
+
+#### 1. Separación de Bundle (`vite.config.ts`)
+- Añadida regla en `manualChunks` aislando `/motion/`, `/motion-dom/`, `/motion-utils/` y `/framer-motion/` dentro del chunk dedicado **`vendor-motion`** (`136.59 kB`, gzip `45.25 kB`), sin warnings de dependencias circulares y reduciendo `main-*.js` en **−129.56 kB** (de `461.73 kB` a **`332.17 kB`**, gzip `82.75 kB`).
+
+#### 2. Tokens de Física iOS y Helper Háptico (`src/constants/motionPresets.ts`, `src/utils/haptics.ts`)
+- **`motionPresets.ts`:** Consolidados `EASE_IOS` (`[0.22, 1, 0.36, 1]`), `EASE_IOS_EXIT` (`[0.32, 0, 0.67, 0]`), `SPRING_IOS_TIGHT` (`520 / 38 / 0.65`, cero overshoot perceptible), `SPRING_IOS_SHEET` (`420 / 36 / 0.8`), `DURATION_MICRO` (`0.14`), `DURATION_MODAL` (`0.2`) y `DURATION_VIEW` (`0.16`), manteniendo retrocompatibilidad total con `SPRING_SNAPPY`, `SPRING_MODAL`, `TRANSITION_VIEW` y `SPRING_SMOOTH`.
+- **`haptics.ts` (nuevo):** Helper `triggerHaptic('light' | 'medium' | 'success' | 'warning')` con patrones sobrios (`8`, `14`, `[10, 30, 12]`, `[16, 40, 16]`) y guardas estrictas: solo ejecuta si existe `navigator.vibrate`, si `(pointer: coarse)` coincide y si `(prefers-reduced-motion: reduce)` es falso, con `try/catch` silencioso.
+
+#### 3. Utilidades CSS 100% GPU y Accesibilidad Global (`src/index.css`)
+- Definidos `@keyframes` nativos (`iosFadeIn`, `iosPopIn`, `iosSheetUp`) operando exclusivamente sobre `transform` (`translate3d`/`scale`) y `opacity`, junto con las utilidades `.motion-ios-backdrop`, `.motion-ios-popover`, `.motion-ios-sheet` y `.motion-ios-tactile` (`active:scale(0.97)`).
+- Añadido bloque global `@media (prefers-reduced-motion: reduce)` que anula `animation-duration`, `animation-iteration-count`, `transition-duration` y `scroll-behavior` en todo el sistema CSS.
+
+#### 4. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en los 4 archivos creados/intervenidos (`ZERO_ANY_OK`, 0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **39/39 suites aprobadas (419/419 tests al 100% verde)** (+4 nuevos tests en `src/utils/__tests__/haptics.test.ts` validando `pointer: coarse`, silencio en desktop, respeto a `prefers-reduced-motion` y degradación segura sin `vibrate`).
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0, cero warnings de chunks circulares (`main-DiKxxr-0.js` en **332.17 kB** < 500 kB, `vendor-motion-CZSe4PhS.js` en **136.59 kB**).
+
+---
+
+### [REQ-UX-MOTION-IOS-F2: Micro-Interacciones en Controles Atómicos (Switches, Selects, Toasts y Check-in de Hábitos)] (Fase 8.81)
+
+#### 1. Micro-Interacciones GPU y Feedback Táctil en 4 Controles Atómicos
+- **`SwitchCobalt.tsx`:** Curva `cubic-bezier(0.22, 1, 0.36, 1)` (`180ms`) exclusivamente sobre `transform` del knob (`transform-gpu will-change-transform`), compresión táctil sutil (`.motion-ios-tactile active:scale-[0.96]`) y `triggerHaptic('light')` al conmutar.
+- **`SelectIconicoCobalt.tsx`:** Sustituidas las clases muertas `animate-in fade-in zoom-in-95` por `<AnimatePresence>` + `motion.div` con física iOS (`DURATION_MICRO = 0.14s`, `EASE_IOS` en entrada `scale 0.97→1, y ±4→0`; salida `0.11s` `EASE_IOS_EXIT`), manteniendo coordenadas geométricas hasta `onExitComplete` (cero saltos desde `0,0` y respeto a `transformOrigin: top/bottom`), `.motion-ios-tactile` en el disparador y `triggerHaptic('light')` al seleccionar opción.
+- **`UndoToastContainer.tsx`:** Envueltos tanto los toasts `pmo:toast` como `ToastDeshacer` en `<AnimatePresence mode="popLayout" initial={false}>` con entrada/salida `opacity 0→1, y 12→0, scale 0.96→1` (`0.18s EASE_IOS` / `0.14s EASE_IOS_EXIT`) y `layout="position"`, preservando intactos `.animate-shrink-width` y el búfer de deshacer.
+- **`TarjetaHabito.tsx`:** Calibrado el botón de check-in diario con `.motion-ios-tactile`, micro-halo esmeralda GPU y `SPRING_IOS_TIGHT` (`scale 0.72→1` sin overshoot juguetón), más `triggerHaptic('success')` al completar y `triggerHaptic('light')` al desmarcar con 0ms de bloqueo sobre `onToggleCompletar`.
+
+#### 2. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en los 4 archivos intervenidos (`ZERO_ANY_OK`, 0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **39/39 suites aprobadas (419/419 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-pqCmeEDY.js` en **332.77 kB** < 500 kB, +0.60 kB respecto a Fase 1; `SelectIconicoCobalt-*.js` en **5.98 kB**; `vendor-motion-CZSe4PhS.js` en **136.59 kB**).
+
+---
+
+### [REQ-UX-MOTION-IOS-F3: Transiciones iOS en Capas Flotantes (Modales Bento, Popovers, Menús y Bottom Sheets)] (Fase 8.82)
+
+#### 1. Contenedor Reutilizable `ModalMotionShell` y 6 Modales Principales
+- **`src/components/UI/ModalMotionShell.tsx` (nuevo):** Wrapper portal reutilizable con `<AnimatePresence>` que anima backdrop (`opacity 0→1` `150ms EASE_IOS` / salida `120ms EASE_IOS_EXIT`) y tarjeta 100% GPU con `SPRING_IOS_SHEET` (desktop: `scale 0.965→1, y 8→0`; móvil `< 640px` o variante `sheet`: `y 28→0`), conservando `z-[10000]`/`z-[10002]`, `role="dialog"`, `aria-modal`, clic en backdrop y `Escape` LIFO.
+- **Adopción en Modales Principales:** Integrado en `ModalActividadFlow.tsx`, `ModalTareaFlow.tsx` (sustituyendo también el submenú `animate-in` de estado por `.motion-ios-popover`), `ModalGasto.tsx` (eliminando además un cast `as any` preexistente en `setFrecuencia`), `ModalIngreso.tsx`, `ModalAlcanceRecurrencia.tsx` y `ModalDetalleMeta360.tsx` (`motion.div` con `EASE_IOS` + `SPRING_IOS_SHEET`, eliminando `animate-in`).
+
+#### 2. Popovers, Menús Contextuales y Bottom Sheets Móviles
+- **Calendario (`CalendarEventPopover.tsx`, `CalendarDatePickerPopover.tsx`, `ViewCalendario.tsx`):** Eliminadas todas las clases muertas `animate-in`; el popover de evento, mini-calendario Mes/Año, selector de Capas y mini-popover de creación rápida ahora animan entrada/salida con `<AnimatePresence>` + `motion.div` (`DURATION_MICRO` `0.14s EASE_IOS`, `scale 0.97→1, y ±4→0`; salida `0.11s EASE_IOS_EXIT`).
+- **Header y Bóveda (`HeaderMaestro.tsx`):** Menú de herramientas animado con `transformOrigin: 'top right'` (`DURATION_MICRO` `EASE_IOS`) y overlay del Drawer de Archivados con fade progresivo `150ms` (eliminando también `(window as any).IS_DESKTOP_WIDGET`).
+- **Navegación Móvil (`BottomNavMobile.tsx`):** Backdrop compartido + los 2 Bottom Sheets (`Acción Rápida` y `Más Módulos`) animados con `<AnimatePresence>` y `SPRING_IOS_SHEET` (`y: 28→0`, salida `y: 20` `0.12s EASE_IOS_EXIT`) + `triggerHaptic('light')` al abrir.
+
+#### 3. Certificación QA y Alcance
+- **Cero Coerciones `any`:** Verificado estáticamente en los 12 archivos creados/intervenidos (`ZERO_ANY_OK`, 0 coincidencias).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **39/39 suites aprobadas (419/419 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-D76m6THX.js` en **334.20 kB** < 500 kB, +1.43 kB respecto a Fase 2; `vendor-motion-CZSe4PhS.js` en **136.59 kB**).
+
+---
+
+### [REQ-UX-MOTION-IOS-F4: Navegación Deslizante (Sliding Pills) y Transición de Vistas Sin Latencia] (Fase 8.83)
+
+#### 1. Sliding Pills con `SPRING_IOS_TIGHT` y Feedback Táctil/Háptico
+- **`HeaderMaestro.tsx`:** Implementada píldora deslizante GPU (`motion.span` con `layoutId="header-nav-pill"` y `SPRING_IOS_TIGHT`) sobre las 4 pestañas centrales (`#tab-nav-kanban`, `#tab-nav-portafolio`, `#tab-nav-habitos`, `#tab-nav-financiero`), manteniendo todos los IDs, badges y estructura DOM intactos; añadida clase `.motion-ios-tactile` en los accesos rápidos del flanco derecho (`#tab-nav-calendario`, `#tab-nav-notas`, `#btn-header-archivados`).
+- **`BottomNavMobile.tsx`:** Implementado micro-indicador superior deslizante (`layoutId="mobile-nav-indicator"` con `SPRING_IOS_TIGHT`) estrictamente mutuamente exclusivo entre las 4 pestañas móviles (`kanban`, `habitos`, `calendario`, `mas`) e integrado `triggerHaptic('light')` al cambiar de vista y al pulsar el botón central `+` (`#bottom-nav-add`).
+- **`ViewCalendario.tsx`:** Implementada píldora deslizante (`layoutId="calendario-vista-pill"` con `SPRING_IOS_TIGHT`) en el selector `[ Día | Semana | Mes ]` y micro cross-fade GPU de `120ms` (`opacity 0.72→1, x 4→0`, `EASE_IOS`) al cambiar de vista o rango de fechas, sin `layout` ni envoltorios sobre los bloques arrastrables/redimensionables de `CalendarTimeGrid.tsx` (0ms de interferencia en Drag & Drop y Resize).
+
+#### 2. Cambio de Vistas Globales Sin Bloqueo (`App.tsx`)
+- Eliminado `<AnimatePresence mode="wait">` en el contenedor de vistas principales de `src/App.tsx` (retirando el import no usado de `AnimatePresence`), sustituyéndolo por montaje inmediato `<motion.div key={vistaActiva} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.14, ease: EASE_IOS }} />` para eliminar la latencia de espera en la salida de la vista saliente.
+
+#### 3. Certificación QA y Balance Acumulado del Sistema Motion iOS (Fases 1 a 4)
+- **Cero Coerciones `any` y Unicidad de `layoutId`:** Verificado estáticamente en los 4 archivos intervenidos (`ZERO_ANY_OK`, 0 coincidencias) y unicidad absoluta de `layoutId` en todo `src/`.
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **39/39 suites aprobadas (419/419 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-DeMAvza6.js` en **336.15 kB** / `gzip: 83.43 kB`, **-125.58 kB** vs baseline pre-Motion `461.73 kB`; `vendor-motion-CZSe4PhS.js` en **136.59 kB** / `gzip: 45.25 kB`; `ViewCalendario-C7I5QdM7.js` en **87.21 kB**).

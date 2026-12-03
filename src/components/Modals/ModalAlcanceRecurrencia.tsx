@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
-import { createPortal } from 'react-dom';
 import { Calendar, CalendarRange, Layers, X, AlertTriangle } from 'lucide-react';
 import type { AlcanceRecurrencia } from '../../types';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 
 export interface ModalAlcanceRecurrenciaProps {
   isOpen: boolean;
@@ -33,8 +33,6 @@ export const ModalAlcanceRecurrencia: React.FC<ModalAlcanceRecurrenciaProps> = (
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
 
   const esEliminar = accion === 'eliminar';
 
@@ -70,18 +68,14 @@ export const ModalAlcanceRecurrencia: React.FC<ModalAlcanceRecurrenciaProps> = (
     }
   ];
 
-  const modalContent = (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-alcance-titulo"
-      className="fixed inset-0 z-[10002] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm transition-opacity duration-150"
-      onClick={onClose}
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabelledBy="modal-alcance-titulo"
+      backdropClassName="fixed inset-0 z-[10002] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm"
+      cardClassName="w-full max-w-md bg-[#0D1526] border border-slate-800/80 rounded-2xl shadow-2xl overflow-hidden p-5 flex flex-col gap-4 text-slate-100"
     >
-      <div
-        className="w-full max-w-md bg-[#0D1526] border border-slate-800/80 rounded-2xl shadow-2xl overflow-hidden p-5 flex flex-col gap-4 text-slate-100"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Cabecera del Modal */}
         <div className="flex items-start justify-between gap-3 border-b border-slate-800/80 pb-3">
           <div className="flex items-center gap-2.5">
@@ -167,9 +161,6 @@ export const ModalAlcanceRecurrencia: React.FC<ModalAlcanceRecurrenciaProps> = (
             Cancelar
           </button>
         </div>
-      </div>
-    </div>
+    </ModalMotionShell>
   );
-
-  return createPortal(modalContent, document.body);
 };

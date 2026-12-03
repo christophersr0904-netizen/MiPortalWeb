@@ -1,4 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { EASE_IOS, EASE_IOS_EXIT, SPRING_IOS_SHEET, SPRING_IOS_TIGHT } from '../../constants/motionPresets';
+import { triggerHaptic } from '../../utils/haptics';
 import {
   Columns,
   CalendarDays,
@@ -76,6 +79,16 @@ export const BottomNavMobile: React.FC<BottomNavMobileProps> = ({
     setSheetMasAbierto(false);
   };
 
+  const tabMovilActivo: 'kanban' | 'habitos' | 'calendario' | 'mas' = sheetMasAbierto
+    ? 'mas'
+    : vistaActiva === 'kanban'
+    ? 'kanban'
+    : vistaActiva === 'habitos'
+    ? 'habitos'
+    : vistaActiva === 'calendario'
+    ? 'calendario'
+    : 'mas';
+
   return (
     <>
       {/* Barra Fija Inferior (< 768px) con Touch Targets de 48px y Safe-Area */}
@@ -93,14 +106,23 @@ export const BottomNavMobile: React.FC<BottomNavMobileProps> = ({
           type="button"
           id="bottom-nav-kanban"
           onClick={() => {
+            triggerHaptic('light');
             cerrarSheets();
             onCambiarVista('kanban');
           }}
-          className={`min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer active:scale-95 ${
+          className={`relative min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer active:scale-95 ${
             vistaActiva === 'kanban' ? 'text-sky-400' : 'text-slate-400 hover:text-slate-200'
           }`}
           title="Tablero Kanban"
         >
+          {tabMovilActivo === 'kanban' && (
+            <motion.span
+              layoutId="mobile-nav-indicator"
+              transition={SPRING_IOS_TIGHT}
+              aria-hidden="true"
+              className="absolute top-0 inset-x-3 h-[2px] rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.65)] pointer-events-none"
+            />
+          )}
           <Columns className="w-5 h-5 transition-transform group-hover:scale-110" strokeWidth={1.75} />
           <span className="text-[10px] font-semibold mt-1 tracking-tight">Kanban</span>
         </button>
@@ -110,14 +132,23 @@ export const BottomNavMobile: React.FC<BottomNavMobileProps> = ({
           type="button"
           id="bottom-nav-habitos"
           onClick={() => {
+            triggerHaptic('light');
             cerrarSheets();
             onCambiarVista('habitos');
           }}
-          className={`min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer active:scale-95 ${
+          className={`relative min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer active:scale-95 ${
             vistaActiva === 'habitos' ? 'text-sky-400' : 'text-slate-400 hover:text-slate-200'
           }`}
           title="Hábitos & Vida"
         >
+          {tabMovilActivo === 'habitos' && (
+            <motion.span
+              layoutId="mobile-nav-indicator"
+              transition={SPRING_IOS_TIGHT}
+              aria-hidden="true"
+              className="absolute top-0 inset-x-3 h-[2px] rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.65)] pointer-events-none"
+            />
+          )}
           <HeartPulse className="w-5 h-5 transition-transform group-hover:scale-110" strokeWidth={1.75} />
           <span className="text-[10px] font-semibold mt-1 tracking-tight">Hábitos</span>
         </button>
@@ -128,8 +159,10 @@ export const BottomNavMobile: React.FC<BottomNavMobileProps> = ({
             type="button"
             id="bottom-nav-add"
             onClick={() => {
+              triggerHaptic('light');
+              const abrir = !sheetAccionAbierto;
               setSheetMasAbierto(false);
-              setSheetAccionAbierto(!sheetAccionAbierto);
+              setSheetAccionAbierto(abrir);
             }}
             className="w-12 h-12 min-w-[48px] min-h-[48px] rounded-full bg-gradient-to-tr from-sky-600 via-sky-500 to-blue-600 text-white flex items-center justify-center shadow-lg shadow-sky-600/40 ring-4 ring-slate-900 dark:ring-slate-950 active:scale-90 transition-[transform] duration-150 transform-gpu will-change-transform cursor-pointer"
             title="Crear Nuevo Registro"
@@ -146,15 +179,24 @@ export const BottomNavMobile: React.FC<BottomNavMobileProps> = ({
           type="button"
           id="bottom-nav-calendario"
           onClick={() => {
+            triggerHaptic('light');
             cerrarSheets();
             onCambiarVista('calendario');
           }}
-          className={`min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer active:scale-95 ${
+          className={`relative min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer active:scale-95 ${
             vistaActiva === 'calendario' ? 'text-sky-400' : 'text-slate-400 hover:text-slate-200'
           }`}
           title="Calendario Maestro"
           aria-label="Abrir Calendario Maestro"
         >
+          {tabMovilActivo === 'calendario' && (
+            <motion.span
+              layoutId="mobile-nav-indicator"
+              transition={SPRING_IOS_TIGHT}
+              aria-hidden="true"
+              className="absolute top-0 inset-x-3 h-[2px] rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.65)] pointer-events-none"
+            />
+          )}
           <CalendarDays className="w-5 h-5 transition-transform group-hover:scale-110" strokeWidth={1.75} />
           <span className="text-[10px] font-semibold mt-1 tracking-tight">Agenda</span>
         </button>
@@ -164,39 +206,60 @@ export const BottomNavMobile: React.FC<BottomNavMobileProps> = ({
           type="button"
           id="bottom-nav-mas"
           onClick={() => {
+            triggerHaptic('light');
+            const abrir = !sheetMasAbierto;
             setSheetAccionAbierto(false);
-            setSheetMasAbierto(!sheetMasAbierto);
+            setSheetMasAbierto(abrir);
           }}
-          className={`min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer active:scale-95 ${
+          className={`relative min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer active:scale-95 ${
             sheetMasAbierto || vistaActiva === 'portafolio' || vistaActiva === 'financiero' || vistaActiva === 'detalle' || vistaActiva === 'notas'
               ? 'text-sky-400'
               : 'text-slate-400 hover:text-slate-200'
           }`}
           title="Más Módulos"
         >
+          {tabMovilActivo === 'mas' && (
+            <motion.span
+              layoutId="mobile-nav-indicator"
+              transition={SPRING_IOS_TIGHT}
+              aria-hidden="true"
+              className="absolute top-0 inset-x-3 h-[2px] rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.65)] pointer-events-none"
+            />
+          )}
           <Layers className="w-5 h-5 transition-transform group-hover:scale-110" strokeWidth={1.75} />
           <span className="text-[10px] font-semibold mt-1 tracking-tight">Más</span>
         </button>
       </nav>
 
       {/* Backdrop Compartido */}
-      {(sheetAccionAbierto || sheetMasAbierto) && (
-        <div
-          id="bottom-sheet-backdrop"
-          onClick={cerrarSheets}
-          className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-[99990] md:hidden transition-opacity duration-200"
-        />
-      )}
+      <AnimatePresence>
+        {(sheetAccionAbierto || sheetMasAbierto) && (
+          <motion.div
+            key="bottom-sheet-backdrop"
+            id="bottom-sheet-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, transition: { duration: 0.15, ease: EASE_IOS } }}
+            exit={{ opacity: 0, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
+            onClick={cerrarSheets}
+            className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-[99990] md:hidden will-change-[opacity]"
+          />
+        )}
+      </AnimatePresence>
 
       {/* 1. Bottom Sheet: Acción Rápida (+) */}
-      {sheetAccionAbierto && (
-        <div
-          id="bottom-sheet-accion-rapida"
-          className="fixed inset-x-0 bottom-0 z-[99995] bg-slate-900/98 dark:bg-slate-950/98 border-t border-slate-700/80 rounded-t-3xl p-5 safe-area-bottom shadow-2xl md:hidden flex flex-col transform-gpu transition-[transform,opacity] duration-200 ease-out"
-          style={{
-            paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))'
-          }}
-        >
+      <AnimatePresence>
+        {sheetAccionAbierto && (
+          <motion.div
+            key="bottom-sheet-accion-rapida"
+            id="bottom-sheet-accion-rapida"
+            initial={{ opacity: 0, y: 28 }}
+            animate={{ opacity: 1, y: 0, transition: SPRING_IOS_SHEET }}
+            exit={{ opacity: 0, y: 20, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
+            className="fixed inset-x-0 bottom-0 z-[99995] bg-slate-900/98 dark:bg-slate-950/98 border-t border-slate-700/80 rounded-t-3xl p-5 safe-area-bottom shadow-2xl md:hidden flex flex-col transform-gpu will-change-[transform,opacity]"
+            style={{
+              paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))'
+            }}
+          >
           <div className="w-10 h-1 bg-slate-700/80 rounded-full mx-auto mb-4 shrink-0" />
 
           <div className="flex items-center justify-between mb-4 shrink-0">
@@ -291,18 +354,24 @@ export const BottomNavMobile: React.FC<BottomNavMobileProps> = ({
               </div>
             </button>
           </div>
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* 2. Bottom Sheet: Más Módulos */}
-      {sheetMasAbierto && (
-        <div
-          id="bottom-sheet-mas"
-          className="fixed inset-x-0 bottom-0 z-[99995] bg-slate-900/98 dark:bg-slate-950/98 border-t border-slate-700/80 rounded-t-3xl p-5 safe-area-bottom shadow-2xl md:hidden flex flex-col transform-gpu transition-[transform,opacity] duration-200 ease-out"
-          style={{
-            paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))'
-          }}
-        >
+      <AnimatePresence>
+        {sheetMasAbierto && (
+          <motion.div
+            key="bottom-sheet-mas"
+            id="bottom-sheet-mas"
+            initial={{ opacity: 0, y: 28 }}
+            animate={{ opacity: 1, y: 0, transition: SPRING_IOS_SHEET }}
+            exit={{ opacity: 0, y: 20, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
+            className="fixed inset-x-0 bottom-0 z-[99995] bg-slate-900/98 dark:bg-slate-950/98 border-t border-slate-700/80 rounded-t-3xl p-5 safe-area-bottom shadow-2xl md:hidden flex flex-col transform-gpu will-change-[transform,opacity]"
+            style={{
+              paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))'
+            }}
+          >
           <div className="w-10 h-1 bg-slate-700/80 rounded-full mx-auto mb-4 shrink-0" />
 
           <div className="flex items-center justify-between mb-4 shrink-0">
@@ -426,8 +495,9 @@ export const BottomNavMobile: React.FC<BottomNavMobileProps> = ({
               <ChevronRight className="w-4 h-4 text-slate-400" strokeWidth={1.75} />
             </button>
           </div>
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 };

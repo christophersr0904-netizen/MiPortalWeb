@@ -11,7 +11,10 @@
 
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, Check } from 'lucide-react';
+import { DURATION_MICRO, EASE_IOS, EASE_IOS_EXIT } from '../../constants/motionPresets';
+import { triggerHaptic } from '../../utils/haptics';
 
 export interface OpcionSelectCobalt<T extends string = string> {
   valor: T;
@@ -79,7 +82,6 @@ export function SelectIconicoCobalt<T extends string = string>({
 
   const cerrar = useCallback(() => {
     setEstaAbierto(false);
-    setCoords(null);
   }, []);
 
   const handleToggle = () => {
@@ -117,8 +119,6 @@ export function SelectIconicoCobalt<T extends string = string>({
         window.removeEventListener('resize', handleScrollResize);
         window.removeEventListener('scroll', handleScrollResize, true);
       };
-    } else {
-      setCoords(null);
     }
   }, [estaAbierto, calcularCoordenadas]);
 
@@ -177,7 +177,7 @@ export function SelectIconicoCobalt<T extends string = string>({
         onClick={handleToggle}
         aria-haspopup="listbox"
         aria-expanded={estaAbierto}
-        className={`w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#0D1526] border text-left transition-[transform,border-color,box-shadow] duration-150 flex items-center justify-between gap-2.5 cursor-pointer select-none active:scale-[0.99] ${
+        className={`motion-ios-tactile w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#0D1526] border text-left transition-[transform,border-color,box-shadow] duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] flex items-center justify-between gap-2.5 cursor-pointer select-none ${
           estaAbierto
             ? 'border-sky-500/80 shadow-[0_0_15px_rgba(56,189,248,0.18)] ring-1 ring-sky-500/50'
             : 'border-slate-800/90 hover:border-slate-700 hover:bg-[#101b30]'
@@ -222,81 +222,104 @@ export function SelectIconicoCobalt<T extends string = string>({
       </button>
 
       {/* Menú Desplegable Flotante en Portal (Sin recortes por overflow y sin saltos desde 0,0) */}
-      {estaAbierto && coords && typeof document !== 'undefined' && createPortal(
-        <div
-          ref={menuRef}
-          role="listbox"
-          style={{
-            position: 'fixed',
-            left: coords.left,
-            width: coords.width,
-            zIndex: 99999,
-            transformOrigin: coords.openUpward ? 'bottom' : 'top',
-            ...(coords.openUpward ? { bottom: coords.bottom } : { top: coords.top })
+      {typeof document !== 'undefined' && createPortal(
+        <AnimatePresence
+          onExitComplete={() => {
+            if (!estaAbierto) setCoords(null);
           }}
-          className="p-1.5 rounded-2xl bg-[#0D1526] border border-slate-700 shadow-[0_16px_36px_-6px_rgba(2,6,23,0.95),0_0_20px_rgba(56,189,248,0.12)] max-h-60 overflow-y-auto custom-scrollbar animate-in fade-in zoom-in-95 duration-120"
         >
-          {opciones.map((op) => {
-            const esActivo = op.valor === valor;
-            const Icono = op.icono;
+          {estaAbierto && coords && (
+            <motion.div
+              key="select-cobalt-listbox"
+              ref={menuRef}
+              role="listbox"
+              initial={{ opacity: 0, scale: 0.97, y: coords.openUpward ? 4 : -4 }}
+              animate={{
+                opacity: 1,
+                scale: 1,
+                y: 0,
+                transition: { duration: DURATION_MICRO, ease: EASE_IOS }
+              }}
+              exit={{
+                opacity: 0,
+                scale: 0.97,
+                y: coords.openUpward ? 3 : -3,
+                transition: { duration: 0.11, ease: EASE_IOS_EXIT }
+              }}
+              style={{
+                position: 'fixed',
+                left: coords.left,
+                width: coords.width,
+                zIndex: 99999,
+                transformOrigin: coords.openUpward ? 'bottom' : 'top',
+                ...(coords.openUpward ? { bottom: coords.bottom } : { top: coords.top })
+              }}
+              className="p-1.5 rounded-2xl bg-[#0D1526] border border-slate-700 shadow-[0_16px_36px_-6px_rgba(2,6,23,0.95),0_0_20px_rgba(56,189,248,0.12)] max-h-60 overflow-y-auto custom-scrollbar will-change-[transform,opacity]"
+            >
+              {opciones.map((op) => {
+                const esActivo = op.valor === valor;
+                const Icono = op.icono;
 
-            return (
-              <div
-                key={op.valor}
-                role="option"
-                aria-selected={esActivo}
-                onClick={() => {
-                  onChange(op.valor);
-                  cerrar();
-                }}
-                className={`p-2.5 rounded-xl flex items-center justify-between gap-2.5 cursor-pointer transition-colors duration-150 ${
-                  esActivo
-                    ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold shadow-xs'
-                    : 'hover:bg-slate-800 text-slate-300 hover:text-slate-100 border border-transparent'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  {Icono && (
-                    <div
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                        esActivo
-                          ? 'bg-sky-500/25 text-sky-300'
-                          : 'bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      <Icono className="w-4 h-4" strokeWidth={1.75} />
+                return (
+                  <div
+                    key={op.valor}
+                    role="option"
+                    aria-selected={esActivo}
+                    onClick={() => {
+                      triggerHaptic('light');
+                      onChange(op.valor);
+                      cerrar();
+                    }}
+                    className={`p-2.5 rounded-xl flex items-center justify-between gap-2.5 cursor-pointer transition-colors duration-150 ${
+                      esActivo
+                        ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold shadow-xs'
+                        : 'hover:bg-slate-800 text-slate-300 hover:text-slate-100 border border-transparent'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      {Icono && (
+                        <div
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                            esActivo
+                              ? 'bg-sky-500/25 text-sky-300'
+                              : 'bg-slate-800 text-slate-400'
+                          }`}
+                        >
+                          <Icono className="w-4 h-4" strokeWidth={1.75} />
+                        </div>
+                      )}
+                      <div className="flex flex-col min-w-0 flex-1">
+                        <span className="text-xs font-semibold truncate leading-tight">
+                          {op.etiqueta}
+                        </span>
+                        {op.subtitulo && (
+                          <span className="text-[10px] text-slate-400 truncate mt-0.5">
+                            {op.subtitulo}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  )}
-                  <div className="flex flex-col min-w-0 flex-1">
-                    <span className="text-xs font-semibold truncate leading-tight">
-                      {op.etiqueta}
-                    </span>
-                    {op.subtitulo && (
-                      <span className="text-[10px] text-slate-400 truncate mt-0.5">
-                        {op.subtitulo}
-                      </span>
-                    )}
-                  </div>
-                </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {op.badge && (
-                    <span
-                      className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-bold border ${
-                        op.colorBadge || 'bg-slate-800 text-slate-400 border-slate-700'
-                      }`}
-                    >
-                      {op.badge}
-                    </span>
-                  )}
-                  {esActivo && (
-                    <Check className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={2.2} />
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>,
+                    <div className="flex items-center gap-2 shrink-0">
+                      {op.badge && (
+                        <span
+                          className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-bold border ${
+                            op.colorBadge || 'bg-slate-800 text-slate-400 border-slate-700'
+                          }`}
+                        >
+                          {op.badge}
+                        </span>
+                      )}
+                      {esActivo && (
+                        <Check className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={2.2} />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </motion.div>
+          )}
+        </AnimatePresence>,
         document.body
       )}
     </div>

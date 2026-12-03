@@ -7,6 +7,8 @@
  */
 
 import React, { useEffect, useRef } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { DURATION_MICRO, EASE_IOS, EASE_IOS_EXIT } from '../../constants/motionPresets';
 import {
   X,
   Clock,
@@ -106,14 +108,15 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
     };
   }, [evento, onClose]);
 
-  if (!evento || !anchor) return null;
-
-  const estilo = CALENDAR_ENTITY_STYLES[evento.entidad];
-  const bordeIzq = resolverBordeEstadoEvento(evento);
-  const soportaPomodoro =
-    evento.entidad === 'tarea' ||
-    evento.entidad === 'actividad' ||
-    evento.entidad === 'habito';
+  const activo = Boolean(evento && anchor);
+  const estilo = evento ? CALENDAR_ENTITY_STYLES[evento.entidad] : CALENDAR_ENTITY_STYLES.tarea;
+  const bordeIzq = evento ? resolverBordeEstadoEvento(evento) : '';
+  const soportaPomodoro = Boolean(
+    evento &&
+      (evento.entidad === 'tarea' ||
+        evento.entidad === 'actividad' ||
+        evento.entidad === 'habito')
+  );
 
   // Clamp seguro dentro del viewport para evitar desbordes
   const width = 304;
@@ -121,24 +124,43 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
 
-  const left = Math.max(12, Math.min(anchor.x, vw - width - 12));
-  const top =
-    anchor.y + estHeight + 16 > vh
+  const left = anchor ? Math.max(12, Math.min(anchor.x, vw - width - 12)) : 12;
+  const top = anchor
+    ? anchor.y + estHeight + 16 > vh
       ? Math.max(12, anchor.y - estHeight - 10)
-      : Math.max(12, anchor.y + 8);
+      : Math.max(12, anchor.y + 8)
+    : 12;
 
-  const estadoLegible = evento.completado
-    ? 'Completado'
-    : (evento.estado || 'Pendiente').replace(/^\d+_/, '').replace(/_/g, ' ');
+  const estadoLegible = evento
+    ? evento.completado
+      ? 'Completado'
+      : (evento.estado || 'Pendiente').replace(/^\d+_/, '').replace(/_/g, ' ')
+    : '';
 
   return (
-    <div
-      ref={popoverRef}
-      role="dialog"
-      aria-label={`Detalle de ${evento.titulo}`}
-      style={{ top, left, width }}
-      className={`fixed z-[9995] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] border-l-[3px] ${bordeIzq} rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100`}
-    >
+    <AnimatePresence>
+      {activo && evento && (
+        <motion.div
+          key={`cal-event-popover-${evento.id}`}
+          ref={popoverRef}
+          role="dialog"
+          aria-label={`Detalle de ${evento.titulo}`}
+          initial={{ opacity: 0, scale: 0.97, y: 4 }}
+          animate={{
+            opacity: 1,
+            scale: 1,
+            y: 0,
+            transition: { duration: DURATION_MICRO, ease: EASE_IOS }
+          }}
+          exit={{
+            opacity: 0,
+            scale: 0.97,
+            y: 3,
+            transition: { duration: 0.11, ease: EASE_IOS_EXIT }
+          }}
+          style={{ top, left, width }}
+          className={`fixed z-[9995] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] border-l-[3px] ${bordeIzq} rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none transform-gpu will-change-[transform,opacity]`}
+        >
       {/* Cabecera: Micro-badge editorial de entidad + Código + Cerrar */}
       <div className="flex items-center justify-between gap-2 mb-2.5">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -305,6 +327,8 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
           )}
         </div>
       )}
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

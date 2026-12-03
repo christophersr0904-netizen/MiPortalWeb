@@ -1,4 +1,5 @@
 import React from 'react';
+import { triggerHaptic } from '../../utils/haptics';
 
 export interface SwitchCobaltProps {
   id?: string;
@@ -12,7 +13,7 @@ export interface SwitchCobaltProps {
 
 /**
  * Switch Toggle Minimalista interactivo con estética Cobalt Aerodynamic (A.2.2)
- * Soporta estados activo/inactivo, animación deslizante y accesibilidad ARIA.
+ * Soporta estados activo/inactivo, animación deslizante GPU curva iOS y háptica móvil.
  */
 export const SwitchCobalt: React.FC<SwitchCobaltProps> = ({
   id,
@@ -25,11 +26,15 @@ export const SwitchCobalt: React.FC<SwitchCobaltProps> = ({
 }) => {
   const isSm = size === 'sm';
 
+  const handleToggle = () => {
+    if (disabled) return;
+    triggerHaptic('light');
+    onChange(!checked);
+  };
+
   return (
     <div
-      onClick={() => {
-        if (!disabled) onChange(!checked);
-      }}
+      onClick={handleToggle}
       className={`inline-flex items-center justify-between gap-3 select-none ${
         disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer group'
       }`}
@@ -57,9 +62,9 @@ export const SwitchCobalt: React.FC<SwitchCobaltProps> = ({
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          if (!disabled) onChange(!checked);
+          handleToggle();
         }}
-        className={`relative inline-flex shrink-0 transition-colors duration-200 ease-in-out rounded-full border focus:outline-none cursor-pointer ${
+        className={`motion-ios-tactile relative inline-flex shrink-0 transition-[background-color,border-color,box-shadow,transform] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] rounded-full border focus:outline-none cursor-pointer active:scale-[0.96] ${
           isSm ? 'h-5 w-9' : 'h-6 w-11'
         } ${
           checked
@@ -68,7 +73,7 @@ export const SwitchCobalt: React.FC<SwitchCobaltProps> = ({
         }`}
       >
         <span
-          className={`pointer-events-none inline-block rounded-full bg-white shadow-sm transform transition duration-200 ease-in-out ${
+          className={`pointer-events-none inline-block rounded-full bg-white shadow-sm transform-gpu will-change-transform transition-transform duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
             isSm
               ? `h-3.5 w-3.5 mt-[2px] ${checked ? 'translate-x-[18px]' : 'translate-x-[2px]'}`
               : `h-4 w-4 mt-[3px] ${checked ? 'translate-x-[22px]' : 'translate-x-[3px]'}`
