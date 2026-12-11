@@ -2,7 +2,7 @@ import React, { useEffect, useState, lazy, Suspense, useTransition } from 'react
 import { MotionConfig, motion } from 'motion/react';
 import { EASE_IOS, TRANSITION_VIEW } from './constants/motionPresets';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronRight, X } from 'lucide-react';
+import { ChevronRight, Pause, Play, Square, Timer, X } from 'lucide-react';
 import { HeaderMaestro, type VistaGlobal } from './components/Layout/HeaderMaestro';
 import { BottomNavMobile } from './components/Layout/BottomNavMobile';
 import { WidgetIdeasBubble } from './components/Ideas/WidgetIdeasBubble';
@@ -13,7 +13,14 @@ import { syncManager } from './services/syncManager';
 import type { ActividadPersonal, GastoRecord, IngresoRecord, TareaRecord, VinculoEntidad } from './types';
 import type { CalendarSlotPrefill } from './hooks/useCalendarEngine';
 import { UndoDeleteProvider } from './context/UndoDeleteContext';
+import {
+  PomodoroGlobalProvider,
+  usePomodoroGlobal,
+  formatearSegundosMMSS
+} from './context/PomodoroGlobalContext';
 import { UndoToastContainer } from './components/UI/UndoToastContainer';
+import { mostrarToastCobalt } from './utils/toastCobalt';
+import { triggerHaptic } from './utils/haptics';
 
 function esDesktopWidgetWindow(): boolean {
   if (typeof window === 'undefined') return false;
@@ -226,13 +233,28 @@ const VistaCargandoFallback: React.FC = () => (
   </div>
 );
 
-/** Barra de estado flotante compacta para tareas en progreso (REQ-OPS-28). */
+/** Barra de estado flotante compacta para tareas en progreso y Pomodoro global (REQ-OPS-28 / REQ-KANBAN-08). */
 const BarraFocoTareasEnProgreso: React.FC<{
   onAbrirTarea: (tareaId: string) => void;
 }> = React.memo(({ onAbrirTarea }) => {
   const { estaOculto } = useUndoDelete();
+  const {
+    tareaActivaId,
+    tituloActivo,
+    segundosRestantes,
+    enEjecucion,
+    pausarPomodoro,
+    reanudarPomodoro,
+    detenerYGuardarPomodoro
+  } = usePomodoroGlobal();
   const [ocultoTemporal, setOcultoTemporal] = useState(false);
   const [indice, setIndice] = useState(0);
+
+  useEffect(() => {
+    if (tareaActivaId) {
+      setOcultoTemporal(false);
+    }
+  }, [tareaActivaId]);
 
   const tareasActivasRaw =
     useLiveQuery(
@@ -249,7 +271,77 @@ const BarraFocoTareasEnProgreso: React.FC<{
     [tareasActivasRaw, estaOculto]
   );
 
-  if (ocultoTemporal || tareasActivas.length === 0) return null;
+  const hayPomodoroActivo = Boolean(tareaActivaId);
+
+  if (!hayPomodoroActivo && (ocultoTemporal || tareasActivas.length === 0)) return null;
+
+  if (hayPomodoroActivo && tareaActivaId) {
+    return (
+      <div
+        id="micro-widget-foco-progreso"
+        className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] left-3 md:bottom-5 md:left-1/2 md:-translate-x-1/2 z-[9980] max-w-[calc(100vw-84px)] sm:max-w-md pointer-events-auto select-none"
+      >
+        <div className="flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 min-h-[44px] rounded-full bg-[#0D1526]/95 backdrop-blur-xl border border-sky-500/40 shadow-[0_10px_25px_-5px_rgba(2,6,23,0.85),0_0_15px_rgba(56,189,248,0.18)] text-xs text-slate-100">
+          <button
+            type="button"
+            onClick={() => onAbrirTarea(tareaActivaId)}
+            className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer active:scale-[0.98] transition-transform"
+            title={`Pomodoro activo: ${tituloActivo} (Clic para abrir tarea)`}
+          >
+            <Timer className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span className="font-mono tabular-nums text-xs font-bold text-sky-300 bg-sky-500/15 border border-sky-500/35 px-2 py-0.5 rounded-full shrink-0">
+              {formatearSegundosMMSS(segundosRestantes)}
+            </span>
+            <span className="truncate text-xs font-semibold text-slate-100 max-w-[100px] sm:max-w-[170px]">
+              {tituloActivo}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('light');
+              if (enEjecucion) {
+                pausarPomodoro();
+              } else {
+                reanudarPomodoro();
+              }
+            }}
+            aria-label={enEjecucion ? 'Pausar Pomodoro' : 'Reanudar Pomodoro'}
+            title={enEjecucion ? 'Pausar Pomodoro' : 'Reanudar Pomodoro'}
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 transition cursor-pointer active:scale-95 shrink-0"
+          >
+            {enEjecucion ? (
+              <Pause className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Play className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('medium');
+              void detenerYGuardarPomodoro().then((horas) => {
+                mostrarToastCobalt(
+                  horas !== null
+                    ? `Foco guardado (${horas}h acumuladas)`
+                    : 'Bloque de foco detenido',
+                  'info',
+                  2600
+                );
+              });
+            }}
+            aria-label="Detener y guardar Pomodoro"
+            title="Detener y guardar horas reales"
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full bg-slate-800/80 hover:bg-rose-500/20 border border-slate-700/80 hover:border-rose-500/40 text-slate-300 hover:text-rose-300 transition cursor-pointer active:scale-95 shrink-0"
+          >
+            <Square className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const tareaActual = tareasActivas[indice % tareasActivas.length];
   const titulo =
@@ -261,7 +353,7 @@ const BarraFocoTareasEnProgreso: React.FC<{
   return (
     <div
       id="micro-widget-foco-progreso"
-      className="fixed bottom-20 left-3 md:bottom-5 md:left-1/2 md:-translate-x-1/2 z-[9980] max-w-[calc(100vw-84px)] sm:max-w-sm pointer-events-auto select-none"
+      className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] left-3 md:bottom-5 md:left-1/2 md:-translate-x-1/2 z-[9980] max-w-[calc(100vw-84px)] sm:max-w-sm pointer-events-auto select-none"
     >
       <div className="flex items-center gap-1.5 px-2.5 py-1 min-h-[40px] rounded-full bg-[#0D1526]/95 backdrop-blur-xl border border-sky-500/35 shadow-[0_10px_25px_-5px_rgba(2,6,23,0.85),0_0_15px_rgba(56,189,248,0.18)] text-xs text-slate-100">
         <button
@@ -363,6 +455,31 @@ export const App: React.FC = () => {
   }, [esModoHud, esWidgetNativo]);
 
   const [proyectoSeleccionadoId, setProyectoSeleccionadoId] = useState<string | null>(null);
+  const [calendarioDeepLink, setCalendarioDeepLink] = useState<{ fecha: string; tareaId?: string } | null>(null);
+  const [hitoCodigoDetalleInicial, setHitoCodigoDetalleInicial] = useState<string | null>(null);
+  const [proyectoCodigoKanbanInicial, setProyectoCodigoKanbanInicial] = useState<string | null>(null);
+
+  const handleNavegarACalendarioConFecha = (fecha: string, tareaId?: string) => {
+    const fechaLimpia = String(fecha || '').split('T')[0].trim();
+    if (fechaLimpia) {
+      setCalendarioDeepLink({ fecha: fechaLimpia, tareaId });
+    }
+    handleCambiarVista('calendario');
+  };
+
+  const handleVerDetalle360 = (proyectoId: string, hitoCodigo?: string) => {
+    setProyectoSeleccionadoId(proyectoId);
+    setHitoCodigoDetalleInicial(hitoCodigo ?? null);
+    handleCambiarVista('detalle');
+  };
+
+  const handleAbrirProyectoEnKanban = (proyectoCodigo: string) => {
+    const codigoLimpio = String(proyectoCodigo || '').trim();
+    if (codigoLimpio) {
+      setProyectoCodigoKanbanInicial(codigoLimpio);
+    }
+    handleCambiarVista('kanban');
+  };
   const [asistenteAbierto, setAsistenteAbierto] = useState(false);
   const [modalAtajosAbierto, setModalAtajosAbierto] = useState(false);
   const [modalPdfAbierto, setModalPdfAbierto] = useState(false);
@@ -639,6 +756,7 @@ export const App: React.FC = () => {
   return (
     <CockpitErrorBoundary scope="Portal">
       <UndoDeleteProvider>
+        <PomodoroGlobalProvider>
         <MotionConfig reducedMotion="user" transition={TRANSITION_VIEW}>
           <div className="min-h-[100dvh] h-[100dvh] flex flex-col overflow-hidden bg-[#040711] text-slate-200 antialiased font-sans safe-area-insets">
             {/* 1. Header Maestro Global */}
@@ -666,13 +784,12 @@ export const App: React.FC = () => {
                       <ViewErrorBoundary vistaNombre="Tablero Kanban">
                         <ViewKanban
                           onSeleccionarProyecto={(id) => {
-                            setProyectoSeleccionadoId(id);
-                            handleCambiarVista('detalle');
+                            handleVerDetalle360(id);
                           }}
-                          onVerDetalle360={(id) => {
-                            setProyectoSeleccionadoId(id);
-                            handleCambiarVista('detalle');
-                          }}
+                          onVerDetalle360={handleVerDetalle360}
+                          onNavegarCalendarioFecha={handleNavegarACalendarioConFecha}
+                          proyectoCodigoInicial={proyectoCodigoKanbanInicial}
+                          onProyectoInicialConsumido={() => setProyectoCodigoKanbanInicial(null)}
                         />
                       </ViewErrorBoundary>
                     )}
@@ -680,6 +797,9 @@ export const App: React.FC = () => {
                     {vistaActiva === 'calendario' && (
                       <ViewErrorBoundary vistaNombre="Calendario Maestro">
                         <ViewCalendario
+                          fechaInicial={calendarioDeepLink?.fecha ?? null}
+                          tareaEnfocarId={calendarioDeepLink?.tareaId ?? null}
+                          onDeepLinkConsumido={() => setCalendarioDeepLink(null)}
                           onAbrirTarea={(tareaId) => {
                             setModalTareaProps({
                               isOpen: true,
@@ -734,6 +854,7 @@ export const App: React.FC = () => {
                             setProyectoSeleccionadoId(id);
                             handleCambiarVista('detalle');
                           }}
+                          onAbrirEnKanban={handleAbrirProyectoEnKanban}
                         />
                       </ViewErrorBoundary>
                     )}
@@ -754,6 +875,13 @@ export const App: React.FC = () => {
                       <ViewErrorBoundary vistaNombre="Detalle 360 del Proyecto">
                         <ViewDetalle360
                           proyectoIdSeleccionado={proyectoSeleccionadoId}
+                          hitoCodigoInicial={hitoCodigoDetalleInicial}
+                          onHitoInicialConsumido={() => setHitoCodigoDetalleInicial(null)}
+                          onSeleccionarOtroProyecto={(id) => {
+                            setHitoCodigoDetalleInicial(null);
+                            setProyectoSeleccionadoId(id);
+                          }}
+                          onAbrirEnKanban={handleAbrirProyectoEnKanban}
                           onVolverAlPortafolio={() => handleCambiarVista('portafolio')}
                         />
                       </ViewErrorBoundary>
@@ -951,6 +1079,7 @@ export const App: React.FC = () => {
       <UndoToastContainer />
     </div>
     </MotionConfig>
+        </PomodoroGlobalProvider>
   </UndoDeleteProvider>
     </CockpitErrorBoundary>
   );

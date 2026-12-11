@@ -11,7 +11,7 @@
 
 import { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue, useTransition } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../db/db';
+import { db, obtenerConfiguracion, guardarConfiguracion } from '../db/db';
 import { useUndoDelete } from './useUndoDelete';
 import {
   normalizeProyecto,
@@ -19,14 +19,24 @@ import {
   type CanonicalProyecto,
   type CanonicalTarea,
   validarDoDSubtareas,
+  esElementoArchivado,
   evaluarFiltroTemporal,
   evaluarFiltroPlazo,
   calcularAvancesProyectoCanonica,
   resolverDependenciasTarea
 } from '../utils/entityNormalizer';
-import { crearTarea, actualizarTarea, eliminarTarea } from '../services/tareasService';
+import {
+  crearTarea,
+  actualizarTarea,
+  eliminarTarea,
+  convertirTareaAHabito,
+  convertirTareaAIdea
+} from '../services/tareasService';
 import { syncManager } from '../services/syncManager';
 import { coincideCategoriaIniciativa } from '../components/PMO/IconoCategoriaIniciativa';
+import { mostrarToastCobalt } from '../utils/toastCobalt';
+import { triggerHaptic } from '../utils/haptics';
+import { formatearFechaDdMm, formatFechaIsoLocal } from '../utils/timeFormatters';
 import type {
   ProyectoRecord,
   TareaRecord,
@@ -45,6 +55,22 @@ export interface KanbanUndoEntry {
   estadoAnterior: string;
   archivadaAnterior?: boolean;
 }
+
+export interface PredecesoraBloqueanteItem {
+  id: string;
+  codigo: string;
+  nombre: string;
+  vencida: boolean;
+}
+
+export interface BloqueoDependenciaInfo {
+  bloqueada: boolean;
+  predecesoraVencida: boolean;
+  predecesorasBloqueantes: PredecesoraBloqueanteItem[];
+}
+
+const KANBAN_WIP_CONFIG_KEY = 'kanban_wip_limit';
+const DEFAULT_KANBAN_WIP_LIMIT = 3;
 
 const MAX_KANBAN_UNDO_STACK = 20;
 
@@ -73,6 +99,32 @@ export async function aplicarUndoKanbanLocal(entry: KanbanUndoEntry): Promise<bo
   }
 }
 
+/**
+ * Reprogramación rápida de fecha_programada desde gestos táctiles/acciones rápidas (REQ-KANBAN-05).
+ */
+export async function reprogramarFechaTareaRapida(
+  tareaId: string,
+  nuevaFechaISO: string
+): Promise<void> {
+  if (!tareaId || !nuevaFechaISO) return;
+  try {
+    await db.tareas.update(tareaId, {
+      fecha_programada: nuevaFechaISO,
+      updated_at: new Date().toISOString(),
+      sync_status: 'pending'
+    });
+    void syncManager.syncPendingRecords().catch(() => {});
+    mostrarToastCobalt(
+      `Reprogramada para ${formatearFechaDdMm(nuevaFechaISO, nuevaFechaISO)}`,
+      'success',
+      2800
+    );
+  } catch (err) {
+    console.error('[useKanbanBoard] Error al reprogramar tarea:', err);
+    mostrarToastCobalt('No se pudo reprogramar la tarea', 'error', 2800);
+  }
+}
+
 export interface ColumnaKanbanDef {
   id: string;
   domId: string;
@@ -93,6 +145,8 @@ export interface DoDAdvertenciaState {
 
 export interface UseKanbanBoardOptions {
   onEliminarTarea?: (tareaId: string, nombreTarea: string) => void;
+  proyectoCodigoInicial?: string | null;
+  onProyectoInicialConsumido?: () => void;
 }
 
 export const COLUMNAS_KANBAN: ColumnaKanbanDef[] = [
@@ -139,7 +193,7 @@ export const COLUMNAS_KANBAN: ColumnaKanbanDef[] = [
 ];
 
 export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
-  const { onEliminarTarea } = options;
+  const { onEliminarTarea, proyectoCodigoInicial, onProyectoInicialConsumido } = options;
 
   // Sidebar State
   const [sidebarColapsado, setSidebarColapsado] = useState(false);
@@ -148,6 +202,14 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
   const [filtroTipoProyecto, setFiltroTipoProyecto] = useState<string>('');
   const [proyectoSeleccionadoCodigo, setProyectoSeleccionadoCodigo] = useState<string | null>(null);
   const [, startKanbanTransition] = useTransition();
+
+  // Deep-link desde Portafolio / Detalle 360° ("Abrir en Kanban" — REQ-PORTAFOLIO-08)
+  useEffect(() => {
+    const cod = String(proyectoCodigoInicial || '').trim();
+    if (!cod) return;
+    setProyectoSeleccionadoCodigo(cod);
+    onProyectoInicialConsumido?.();
+  }, [proyectoCodigoInicial, onProyectoInicialConsumido]);
 
   // Filtro Temporal
   const [filtroTemporal, setFiltroTemporal] = useState<TimeFilter>('TODO');
@@ -174,6 +236,32 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
   const [columnaMovilActiva, setColumnaMovilActiva] = useState<string>('01_Backlog');
   const [drawerFiltrosMovilAbierto, setDrawerFiltrosMovilAbierto] = useState<boolean>(false);
   const [selectorProyectosMovilAbierto, setSelectorProyectosMovilAbierto] = useState<boolean>(false);
+
+  // Límite WIP configurable para columna En Proceso persistido en configuracion_usuario (REQ-KANBAN-06)
+  const [wipLimitEnProceso, setWipLimitEnProceso] = useState<number>(DEFAULT_KANBAN_WIP_LIMIT);
+
+  useEffect(() => {
+    let activo = true;
+    void obtenerConfiguracion<{ limite?: number }>(KANBAN_WIP_CONFIG_KEY, {
+      limite: DEFAULT_KANBAN_WIP_LIMIT
+    }).then((cfg) => {
+      if (!activo) return;
+      const num = Number(cfg?.limite);
+      if (Number.isFinite(num) && num >= 1 && num <= 12) {
+        setWipLimitEnProceso(Math.round(num));
+      }
+    });
+    return () => {
+      activo = false;
+    };
+  }, []);
+
+  const actualizarWipLimitEnProceso = useCallback(async (nuevoLimite: number): Promise<void> => {
+    const limiteAcotado = Math.min(12, Math.max(1, Math.round(Number(nuevoLimite) || DEFAULT_KANBAN_WIP_LIMIT)));
+    setWipLimitEnProceso(limiteAcotado);
+    await guardarConfiguracion(KANBAN_WIP_CONFIG_KEY, { limite: limiteAcotado });
+    void syncManager.syncPendingRecords().catch(() => {});
+  }, []);
 
   // Hover timers con buffer de delay (140ms) optimizado para evitar fricción háptica (REQ-SYS-003-KANBAN)
   const leaveTimers = useRef<Record<string, number | null>>({});
@@ -299,6 +387,23 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
   // Tareas ordenadas/indexadas por fecha_programada en Dexie para acelerar la hidratación de columnas
   const rawProyectosLive = useLiveQuery(() => db.proyectos.toArray(), []);
   const rawTareasLive = useLiveQuery(() => db.tareas.orderBy('fecha_programada').toArray(), []);
+  const rawVinculosMultiProyecto = useLiveQuery(
+    async () =>
+      db.tareas_proyectos_vinculos ? db.tareas_proyectos_vinculos.toArray() : [],
+    []
+  ) ?? [];
+
+  const tareasVinculadasPorProyecto = useMemo(() => {
+    const mapa = new Map<string, Set<string>>();
+    for (const v of rawVinculosMultiProyecto) {
+      const cod = String(v.proyecto_codigo || '').trim();
+      if (!cod || !v.tarea_id) continue;
+      const set = mapa.get(cod) ?? new Set<string>();
+      set.add(v.tarea_id);
+      mapa.set(cod, set);
+    }
+    return mapa;
+  }, [rawVinculosMultiProyecto]);
   const rawSubtareasLive = useLiveQuery(() => db.subtareas_pasos.toArray(), []);
   const rawHitosLive = useLiveQuery(() => db.hitos_wbs.toArray(), []);
   const rawGastosLive = useLiveQuery(
@@ -329,6 +434,9 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
     () =>
       (rawTareasLive ?? []).filter(
         (t) =>
+          t.estado_tarea !== '05_Archivado' &&
+          t.archivado !== true &&
+          !esElementoArchivado(t, 'tareas') &&
           !hiddenIdsSet.has(t.id) &&
           !hiddenIdsSet.has(t.codigo_legado) &&
           !hiddenIdsSet.has(t.proyecto_codigo || '') &&
@@ -695,9 +803,11 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
   // Filtrado multidimensional de tareas
   const tareasFiltradas = useMemo(() => {
     return tareas.filter((t) => {
-      // 1. Filtro por Proyecto del sidebar
+      // 1. Filtro por Proyecto del sidebar (incluye tareas compartidas vía tareas_proyectos_vinculos)
       if (proyectoSeleccionadoCodigo) {
-        if (t.proyecto_codigo !== proyectoSeleccionadoCodigo) return false;
+        const esDirecta = t.proyecto_codigo === proyectoSeleccionadoCodigo;
+        const esCompartida = tareasVinculadasPorProyecto.get(proyectoSeleccionadoCodigo)?.has(t.id) ?? false;
+        if (!esDirecta && !esCompartida) return false;
       }
 
       // 2. Filtro Temporal (TODO, HOY, SEMANA, MES)
@@ -750,9 +860,18 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
         }
       }
 
-      // 7. Filtro por Plazo / Vencimiento
+      // 7. Filtro por Plazo / Vencimiento (incluye 'SIN_AGENDAR' para tareas activas sin fecha o sin hora_inicio)
       if (filtroPlazo) {
-        if (!evaluarFiltroPlazo(t.fecha_programada, filtroPlazo, t.estado)) return false;
+        if (filtroPlazo === 'SIN_AGENDAR') {
+          const horaInicioStr =
+            typeof t.raw?.hora_inicio === 'string' ? t.raw.hora_inicio.trim() : '';
+          const esActiva = t.estado !== '04_Completado';
+          if (!esActiva || (Boolean(t.fecha_programada) && Boolean(horaInicioStr))) {
+            return false;
+          }
+        } else if (!evaluarFiltroPlazo(t.fecha_programada, filtroPlazo, t.estado)) {
+          return false;
+        }
       }
 
       // 8. Filtro por Dependencias
@@ -783,8 +902,64 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
     filtroEnergia,
     filtroPlazo,
     filtroDependencia,
-    tareasLookupMap
+    tareasLookupMap,
+    tareasVinculadasPorProyecto
   ]);
+
+  // Motor de bloqueos persistentes (sin depender de hover — REQ-KANBAN-06)
+  const bloqueosPorTarea = useMemo<Map<string, BloqueoDependenciaInfo>>(() => {
+    const map = new Map<string, BloqueoDependenciaInfo>();
+    if (tareas.length === 0) return map;
+
+    const hoyStr = formatFechaIsoLocal(new Date());
+    const tareasPorClave = new Map<string, CanonicalTarea>();
+    for (const tar of tareas) {
+      if (tar.codigo_legado) {
+        tareasPorClave.set(tar.codigo_legado.trim().toUpperCase(), tar);
+      }
+      if (tar.id) {
+        tareasPorClave.set(tar.id.trim().toUpperCase(), tar);
+      }
+    }
+
+    for (const tar of tareas) {
+      if (tar.estado === '04_Completado') continue;
+      const rawDep =
+        tar.id_dependencia ||
+        (tar.raw as Record<string, unknown> | undefined)?.id_dependencia ||
+        (tar.raw as Record<string, unknown> | undefined)?.ID_Dependencia ||
+        (tar.raw as Record<string, unknown> | undefined)?.dependencia_tarea_id;
+
+      if (!rawDep) continue;
+
+      const depsResueltas = resolverDependenciasTarea(rawDep, tareasLookupMap);
+      if (depsResueltas.length === 0) continue;
+
+      const predecesorasBloqueantes: PredecesoraBloqueanteItem[] = [];
+      for (const dep of depsResueltas) {
+        const pred = tareasPorClave.get(dep.codigo.trim().toUpperCase());
+        if (!pred || pred.estado === '04_Completado') continue;
+        const fechaPred = pred.fecha_programada ? pred.fecha_programada.split('T')[0].trim() : '';
+        const vencida = Boolean(fechaPred && fechaPred < hoyStr);
+        predecesorasBloqueantes.push({
+          id: pred.id,
+          codigo: pred.codigo_legado || dep.codigo,
+          nombre: pred.nombre || dep.nombre,
+          vencida
+        });
+      }
+
+      if (predecesorasBloqueantes.length > 0) {
+        map.set(tar.id, {
+          bloqueada: true,
+          predecesoraVencida: predecesorasBloqueantes.some((p) => p.vencida),
+          predecesorasBloqueantes
+        });
+      }
+    }
+
+    return map;
+  }, [tareas, tareasLookupMap]);
 
   // Motor de dependencias reactivo: predecesoras, sucesoras y detección de tareas ocultas
   const { predecesorasHover, sucesorasHover, predecesorasOcultas, sucesorasOcultas } = useMemo(() => {
@@ -873,7 +1048,32 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
         : 'bg-[#0D1526] border-slate-800/80 hover:border-sky-500/40 text-slate-300 hover:text-slate-100 cursor-pointer'
     }`;
 
-  // Ejecución física de mutación en base de datos con rollback ante fallos y registro Undo
+  // Deshacer última acción del tablero (Ctrl+Z / Botón Toolbar / Toast Undo 4s - REQ-UX-KANBAN-03 / REQ-KANBAN-05)
+  const deshacerUltimaAccionKanban = useCallback(async (): Promise<{
+    ok: boolean;
+    mensaje?: string;
+  }> => {
+    const stack = undoStackRef.current;
+    if (stack.length === 0) return { ok: false };
+
+    const entry = stack[stack.length - 1];
+    undoStackRef.current = stack.slice(0, -1);
+    setUndoStackSize(undoStackRef.current.length);
+
+    setEstadosOptimistas((prev) => new Map(prev).set(entry.tareaId, entry.estadoAnterior));
+    const ok = await aplicarUndoKanbanLocal(entry);
+    if (!ok) {
+      setEstadosOptimistas((prev) => {
+        const next = new Map(prev);
+        next.delete(entry.tareaId);
+        return next;
+      });
+      return { ok: false };
+    }
+    return { ok: true, mensaje: entry.etiqueta };
+  }, []);
+
+  // Ejecución física de mutación en base de datos con rollback ante fallos y Toast Undo 4s (sin tombstones)
   const ejecutarMoverTarea = async (tarea: CanonicalTarea, nuevoEstado: string) => {
     const estadoAnterior = tarea.estado;
     // 1. Inyección de Estado Optimista (Cero latencia visual)
@@ -889,6 +1089,18 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
           tareaId: tarea.id,
           etiqueta: `Movimiento de ${tarea.codigo_legado}`,
           estadoAnterior
+        });
+        const tituloColDestino =
+          COLUMNAS_KANBAN.find((c) => c.id === nuevoEstado)?.titulo || nuevoEstado;
+        mostrarToastCobalt(`Movida a ${tituloColDestino}`, 'info', 4000, {
+          etiqueta: 'Deshacer',
+          onClick: () => {
+            void deshacerUltimaAccionKanban().then((res) => {
+              if (res.ok) {
+                mostrarToastCobalt(`Deshecho: ${res.mensaje || 'movimiento'}`, 'success', 2000);
+              }
+            });
+          }
         });
       }
       void syncManager.sincronizarTodo().catch(() => {});
@@ -986,31 +1198,6 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
     });
   };
 
-  // Deshacer última acción del tablero (Ctrl+Z / Botón Toolbar - REQ-UX-KANBAN-03)
-  const deshacerUltimaAccionKanban = useCallback(async (): Promise<{
-    ok: boolean;
-    mensaje?: string;
-  }> => {
-    const stack = undoStackRef.current;
-    if (stack.length === 0) return { ok: false };
-
-    const entry = stack[stack.length - 1];
-    undoStackRef.current = stack.slice(0, -1);
-    setUndoStackSize(undoStackRef.current.length);
-
-    setEstadosOptimistas((prev) => new Map(prev).set(entry.tareaId, entry.estadoAnterior));
-    const ok = await aplicarUndoKanbanLocal(entry);
-    if (!ok) {
-      setEstadosOptimistas((prev) => {
-        const next = new Map(prev);
-        next.delete(entry.tareaId);
-        return next;
-      });
-      return { ok: false };
-    }
-    return { ok: true, mensaje: entry.etiqueta };
-  }, []);
-
   // Creación rápida inline en una columna respetando Time-Blocking real (hora_inicio: '')
   const crearTareaRapidaEnColumna = useCallback(
     async (titulo: string, estadoColumna: EstadoTareaKanban | string): Promise<boolean> => {
@@ -1020,7 +1207,7 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
         await crearTarea({
           nombre_tarea_actividad: tituloLimpio,
           estado_tarea: estadoColumna,
-          proyecto_codigo: proyectoSeleccionadoCodigo || 'PRO-001',
+          proyecto_codigo: proyectoSeleccionadoCodigo || '',
           hito_codigo: filtroHito || undefined,
           hora_inicio: '',
           agendado_calendar: 'No'
@@ -1051,6 +1238,38 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
       });
     }
   };
+
+  // Conversión canónica Tarea -> Hábito/Actividad (REQ-KANBAN-09)
+  const convertirTareaEnHabito = useCallback(async (tarea: CanonicalTarea): Promise<void> => {
+    try {
+      const { codigoLegado } = await convertirTareaAHabito(tarea.id);
+      triggerHaptic('medium');
+      mostrarToastCobalt(
+        `Convertida a hábito ${codigoLegado} · ${tarea.codigo_legado} archivada`,
+        'success',
+        3200
+      );
+    } catch (err) {
+      console.error('[useKanbanBoard] Error al convertir tarea en hábito:', err);
+      mostrarToastCobalt('No se pudo convertir la tarea a hábito', 'error', 2800);
+    }
+  }, []);
+
+  // Conversión canónica Tarea -> Idea en Inbox (REQ-KANBAN-09)
+  const convertirTareaEnIdea = useCallback(async (tarea: CanonicalTarea): Promise<void> => {
+    try {
+      const { codigoLegado } = await convertirTareaAIdea(tarea.id);
+      triggerHaptic('medium');
+      mostrarToastCobalt(
+        `Devuelta a Ideas (${codigoLegado}) · ${tarea.codigo_legado} archivada`,
+        'info',
+        3200
+      );
+    } catch (err) {
+      console.error('[useKanbanBoard] Error al devolver tarea a idea:', err);
+      mostrarToastCobalt('No se pudo devolver la tarea a Ideas', 'error', 2800);
+    }
+  }, []);
 
   // Ordenamiento determinista de tareas según criterio seleccionado
   const ordenarTareas = (taskList: CanonicalTarea[]) => {
@@ -1214,6 +1433,9 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
     gastosPorTarea,
     subtareasPorTarea,
     tareasLookupMap,
+    bloqueosPorTarea,
+    wipLimitEnProceso,
+    actualizarWipLimitEnProceso,
 
     // Drag & Drop y Dependencias
     draggedTaskId,
@@ -1238,6 +1460,9 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
     puedeDeshacerKanban: undoStackSize > 0,
     deshacerUltimaAccionKanban,
     crearTareaRapidaEnColumna,
+    reprogramarFechaTareaRapida,
+    convertirTareaEnHabito,
+    convertirTareaEnIdea,
 
     // Modales
     modalTareaFlowAbierto,

@@ -485,3 +485,46 @@ textarea,
     @apply border-border;
   }
 }
+
+/* ============================================================================
+ * REPORTE EJECUTIVO PDF LIMPIO (REQ-PORTAFOLIO-06)
+ * Libera el viewport bloqueado y muestra exclusivamente `.print-report-sheet`.
+ * ============================================================================ */
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .no-print,
+  header,
+  nav,
+  aside,
+  body > *:not(.print-report-sheet) {
+    display: none !important;
+  }
+
+  .print-report-sheet {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    padding: 12mm !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}

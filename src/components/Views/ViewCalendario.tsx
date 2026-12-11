@@ -73,6 +73,9 @@ import {
 import { CalendarDatePickerPopover } from '../Calendario/CalendarDatePickerPopover';
 
 export interface ViewCalendarioProps {
+  fechaInicial?: string | null;
+  tareaEnfocarId?: string | null;
+  onDeepLinkConsumido?: () => void;
   onAbrirTarea?: (tareaId: string) => void;
   onCrearTareaConDetalles?: (prefill: CalendarSlotPrefill) => void;
   onAbrirActividad?: (actividad: ActividadPersonal, fechaOcurrencia?: string) => void;
@@ -147,6 +150,9 @@ function convertirEventoAItemFoco(ev: CalendarEventItem): DailyScheduleItem | nu
 }
 
 export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
+  fechaInicial,
+  tareaEnfocarId: _tareaEnfocarId,
+  onDeepLinkConsumido,
   onAbrirTarea,
   onCrearTareaConDetalles,
   onAbrirActividad,
@@ -221,6 +227,19 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     mq.addEventListener('change', actualizar);
     return () => mq.removeEventListener('change', actualizar);
   }, []);
+
+  // Consumo de deep-link de fecha desde Kanban / otros módulos (REQ-KANBAN-07)
+  useEffect(() => {
+    if (!fechaInicial) return;
+    const fechaLimpia = String(fechaInicial).split('T')[0].trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fechaLimpia)) {
+      seleccionarFecha(fechaLimpia);
+      if (!esMovil) {
+        setVista('dia');
+      }
+    }
+    onDeepLinkConsumido?.();
+  }, [fechaInicial, esMovil, seleccionarFecha, setVista, onDeepLinkConsumido]);
 
   // Cierre por clic fuera / Escape para popover de Capas
   useEffect(() => {

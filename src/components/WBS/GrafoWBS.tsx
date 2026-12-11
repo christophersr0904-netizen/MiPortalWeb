@@ -17,6 +17,11 @@ import '@xyflow/react/dist/style.css';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
 import { deduplicarPorCodigoCanonico } from '../../utils/entityNormalizer';
+import {
+  esIngresoDeProyecto,
+  resumirIngresosProyecto
+} from '../../utils/finanzasProyectoHelpers';
+import { obtenerSimboloMoneda } from '../../utils/monedaHelpers';
 import { useUndoDelete } from '../../hooks/useUndoDelete';
 import { calcularRutaCriticaCPM, calcularCPMCanoicoTareas } from '../../services/cpmService';
 import {
@@ -40,7 +45,18 @@ import {
   Minimize2,
   Crosshair,
   TrendingUp,
-  CheckSquare
+  CheckSquare,
+  Calendar,
+  User,
+  Hourglass,
+  Anchor,
+  Scale,
+  Package,
+  Flag,
+  Tag,
+  CreditCard,
+  Receipt,
+  CircleDot
 } from 'lucide-react';
 import type {
   HitoWbsRecord,
@@ -254,30 +270,30 @@ export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, o
     return s;
   }, [tareas]);
 
-  // Filtrar gastos asociados al proyecto, hitos o tareas
+  // Filtrar gastos asociados al proyecto, hitos o tareas (incluyendo id_proyecto y UUID — REQ-PORTAFOLIO-04)
   const gastos = useMemo(() => {
     if (!todosLosGastos || !proyCod) return [];
     return todosLosGastos.filter((g) => {
-      const gProy = String(g.id_origen_vinculado || g.ID_Proyecto || '').trim().toUpperCase();
+      const gIdProy = String(g.id_proyecto || g.ID_Proyecto || g.proyecto_id || '').trim().toUpperCase();
+      const gOrig = String(g.id_origen_vinculado || '').trim().toUpperCase();
       const gHito = String(g.ID_Hito || g.id_hito || '').trim().toUpperCase();
       const gTarea = String(g.ID_Tarea || g.id_tarea || '').trim().toUpperCase();
       return (
-        gProy === proyCod ||
-        (gHito && idsHitosSet.has(gHito)) ||
-        (gTarea && idsTareasSet.has(gTarea))
+        (gIdProy.length > 0 && (gIdProy === proyCod || (proyIdUpper !== '' && gIdProy === proyIdUpper))) ||
+        (gOrig.length > 0 && (gOrig === proyCod || (proyIdUpper !== '' && gOrig === proyIdUpper))) ||
+        (gHito.length > 0 && idsHitosSet.has(gHito)) ||
+        (gTarea.length > 0 && idsTareasSet.has(gTarea))
       );
     });
-  }, [todosLosGastos, proyCod, idsHitosSet, idsTareasSet]);
+  }, [todosLosGastos, proyCod, proyIdUpper, idsHitosSet, idsTareasSet]);
 
-  // Filtrar ingresos del proyecto activo
+  // Filtrar ingresos del proyecto activo (sin bug startsWith('') — REQ-PORTAFOLIO-04)
   const ingresos = useMemo(() => {
     if (!todosLosIngresos || !proyCod) return [];
-    return todosLosIngresos.filter((ing) => {
-      const orig = String(ing.id_origen_vinculado || ing.ID_Origen_Vinculado || '').trim().toUpperCase();
-      const tipo = String(ing.tipo_origen || ing.Tipo_Origen || '').trim().toUpperCase();
-      return orig === proyCod || (tipo === 'PROYECTO' && (orig === proyCod || proyCod.startsWith(orig)));
-    });
-  }, [todosLosIngresos, proyCod]);
+    return todosLosIngresos.filter((ing) =>
+      esIngresoDeProyecto(ing, proyectoActivo?.id || proyIdUpper, proyectoActivo?.codigo_legado || proyCod)
+    );
+  }, [todosLosIngresos, proyectoActivo?.id, proyectoActivo?.codigo_legado, proyCod, proyIdUpper]);
 
   // Mapeo auxiliar de notas por entidad
   const notasPorEntidadMap = useMemo(() => {
@@ -421,10 +437,8 @@ export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, o
 
     const proyNodeId = String(proyectoActivo.codigo_legado || proyectoActivo.id);
     const notasProyCount = notasPorEntidadMap.get(String(proyNodeId).toUpperCase()) || 0;
-    const totalIngresosMonto = ingresos.reduce(
-      (acc, i) => acc + (parseFloat(String(i.monto_pen || i.monto_original || 0)) || 0),
-      0
-    );
+    const { ingresosCobrados, ingresosPendientes } = resumirIngresosProyecto(ingresos);
+    const totalIngresosMonto = Number((ingresosCobrados + ingresosPendientes).toFixed(2));
 
     // 1. Agrupar la estructura: Fase -> [Entregables] -> [Tareas] -> [Gastos]
     const fasesMap = new Map<
@@ -732,6 +746,8 @@ export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, o
         direccion: 'TB',
         notasCount: notasProyCount,
         ingresosTotal: totalIngresosMonto,
+        ingresosCobrados,
+        ingresosPendientes,
         pctAvance: proyectoActivo.avance_real_pct || 0
       }
     });
@@ -1315,7 +1331,7 @@ export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, o
     <div
       ref={containerRef}
       className={`flex flex-col w-full rounded-2xl overflow-hidden border border-slate-800 bg-[#040711] shadow-cobalt-3 transition-colors duration-150 relative ${
-        isFullscreen ? 'h-screen fixed inset-0 z-[10000]' : 'h-full min-h-[680px]'
+        isFullscreen ? 'h-screen fixed inset-0 z-[10000]' : 'h-full min-h-[460px]'
       }`}
     >
       {/* Barra de Control y Métricas Superiores */}
@@ -1567,10 +1583,10 @@ export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, o
                 esCritica: esCrit,
                 salud,
                 gridItems: [
-                  { label: 'Fecha', valor: formatFecha(t?.fecha_programada), icono: '📅' },
-                  { label: 'Responsable', valor: t?.responsable_ejecutor || 'Sin asignar', icono: '👤' },
-                  { label: 'Est', valor: `${t?.horas_estimadas || 0}h`, icono: '⏱️' },
-                  { label: 'Real', valor: `${t?.horas_reales || 0}h`, icono: '⌛' }
+                  { label: 'Fecha', valor: formatFecha(t?.fecha_programada), icono: <Calendar className="w-3 h-3 text-slate-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Responsable', valor: t?.responsable_ejecutor || 'Sin asignar', icono: <User className="w-3 h-3 text-slate-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Est', valor: `${t?.horas_estimadas || 0}h`, icono: <Clock className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Real', valor: `${t?.horas_reales || 0}h`, icono: <Hourglass className="w-3 h-3 text-amber-400 shrink-0" strokeWidth={1.75} /> }
                 ],
                 predecesora: t?.id_dependencia ? String(t.id_dependencia).trim() : undefined
               });
@@ -1590,10 +1606,10 @@ export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, o
                   ? { texto: 'Ruta Crítica', esCritico: true }
                   : { texto: 'A tiempo', esOk: true },
                 gridItems: [
-                  { label: 'Duración', valor: `${nCPM?.duracion || 0}d`, icono: '⏱️' },
-                  { label: 'Holgura (TH)', valor: `${nCPM?.holguraTotal || 0}d`, icono: '⚓' },
-                  { label: 'Precoz (PE/PP)', valor: `${nCPM?.es || 0}d / ${nCPM?.ef || 0}d`, icono: '🟢' },
-                  { label: 'Tardío (LE/LP)', valor: `${nCPM?.ls || 0}d / ${nCPM?.lf || 0}d`, icono: '🔴' }
+                  { label: 'Duración', valor: `${nCPM?.duracion || 0}d`, icono: <Clock className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Holgura (TH)', valor: `${nCPM?.holguraTotal || 0}d`, icono: <Anchor className="w-3 h-3 text-slate-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Precoz (PE/PP)', valor: `${nCPM?.es || 0}d / ${nCPM?.ef || 0}d`, icono: <CircleDot className="w-3 h-3 text-emerald-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Tardío (LE/LP)', valor: `${nCPM?.ls || 0}d / ${nCPM?.lf || 0}d`, icono: <CircleDot className="w-3 h-3 text-rose-400 shrink-0" strokeWidth={1.75} /> }
                 ]
               });
             } else if (node.type === 'faseNode') {
@@ -1606,13 +1622,16 @@ export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, o
                 titulo: d?.nombreFase || node.id,
                 descripcion: `Fase del proyecto con ${d?.numWP || 0} paquetes y ${d?.numTareasTotal || 0} tareas.`,
                 gridItems: [
-                  { label: 'Ponderación', valor: `${d?.pesoPct || 0}%`, icono: '⚖️' },
-                  { label: 'Paquetes WP', valor: `${d?.numWP || 0}`, icono: '📦' },
-                  { label: 'Tareas Total', valor: `${d?.numTareasTotal || 0}`, icono: '📋' },
-                  { label: 'Hitos Control', valor: `${d?.numMarcadores || 0}`, icono: '🚩' }
+                  { label: 'Ponderación', valor: `${d?.pesoPct || 0}%`, icono: <Scale className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Paquetes WP', valor: `${d?.numWP || 0}`, icono: <Package className="w-3 h-3 text-indigo-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Tareas Total', valor: `${d?.numTareasTotal || 0}`, icono: <CheckSquare className="w-3 h-3 text-emerald-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Hitos Control', valor: `${d?.numMarcadores || 0}`, icono: <Flag className="w-3 h-3 text-amber-400 shrink-0" strokeWidth={1.75} /> }
                 ]
               });
             } else if (node.type === 'proyectoNode') {
+              const simbProy = obtenerSimboloMoneda(d?.proyecto?.moneda_base);
+              const cobradosTooltip = Number(d?.ingresosCobrados || 0);
+              const pendientesTooltip = Number(d?.ingresosPendientes || 0);
               setTooltipInfo({
                 x: posX,
                 y: posY,
@@ -1622,10 +1641,10 @@ export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, o
                 titulo: d?.proyecto?.nombre_proyecto || node.id,
                 descripcion: d?.proyecto?.descripcion || 'Proyecto Matriz Canónico',
                 gridItems: [
-                  { label: 'Avance Real', valor: `${d?.pctAvance || 0}%`, icono: '📈' },
-                  { label: 'Ingresos Totales', valor: `PEN ${(d?.ingresosTotal || 0).toLocaleString()}`, icono: '💰' },
-                  { label: 'Fecha Inicio', valor: formatFecha(d?.proyecto?.fecha_inicio_plan), icono: '🚀' },
-                  { label: 'Fecha Fin Plan', valor: formatFecha(d?.proyecto?.fecha_fin_plan), icono: '🏁' }
+                  { label: 'Avance Real', valor: `${d?.pctAvance || 0}%`, icono: <TrendingUp className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Ing. Cobrados', valor: `${simbProy} ${cobradosTooltip.toLocaleString('es-PE')}`, icono: <DollarSign className="w-3 h-3 text-emerald-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Por Cobrar', valor: `${simbProy} ${pendientesTooltip.toLocaleString('es-PE')}`, icono: <Clock className="w-3 h-3 text-amber-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Fecha Fin Plan', valor: formatFecha(d?.proyecto?.fecha_fin_plan), icono: <Flag className="w-3 h-3 text-amber-400 shrink-0" strokeWidth={1.75} /> }
                 ]
               });
             } else if (node.type === 'gastoNode') {
@@ -1638,10 +1657,10 @@ export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, o
                 codigo: String(g?.codigo_legado || g?.id || node.id).trim(),
                 titulo: g?.descripcion_gasto || 'Gasto',
                 gridItems: [
-                  { label: 'Monto PEN', valor: `PEN ${(g?.monto_pen || g?.monto_original || 0).toLocaleString()}`, icono: '💵' },
-                  { label: 'Categoría', valor: g?.categoria_gasto || 'General', icono: '🏷️' },
-                  { label: 'Estado Pago', valor: g?.estado_pago || 'Pendiente', icono: '💳' },
-                  { label: 'Fecha Gasto', valor: formatFecha(g?.fecha_gasto), icono: '📅' }
+                  { label: 'Monto PEN', valor: `PEN ${(g?.monto_pen || g?.monto_original || 0).toLocaleString()}`, icono: <DollarSign className="w-3 h-3 text-amber-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Categoría', valor: g?.categoria_gasto || 'General', icono: <Tag className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Estado Pago', valor: g?.estado_pago || 'Pendiente', icono: <CreditCard className="w-3 h-3 text-slate-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Fecha Gasto', valor: formatFecha(g?.fecha_gasto), icono: <Calendar className="w-3 h-3 text-slate-400 shrink-0" strokeWidth={1.75} /> }
                 ],
                 comprobanteUrl: g?.comprobante_url
               });
@@ -1655,10 +1674,10 @@ export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, o
                 codigo: String(ing?.codigo_legado || ing?.id || node.id).trim(),
                 titulo: ing?.descripcion_ingreso || 'Ingreso',
                 gridItems: [
-                  { label: 'Monto PEN', valor: `PEN ${(ing?.monto_pen || ing?.monto_original || 0).toLocaleString()}`, icono: '💰' },
-                  { label: 'Categoría', valor: ing?.categoria_ingreso || 'Honorarios', icono: '🏷️' },
-                  { label: 'Estado Cobro', valor: ing?.estado_cobro || 'Pendiente', icono: '🧾' },
-                  { label: 'Fecha Cobro', valor: formatFecha((ing as IngresoRecord & { fecha_cobro?: string; fecha_emision?: string })?.fecha_cobro || (ing as IngresoRecord & { fecha_cobro?: string; fecha_emision?: string })?.fecha_emision), icono: '📅' }
+                  { label: 'Monto PEN', valor: `PEN ${(ing?.monto_pen || ing?.monto_original || 0).toLocaleString()}`, icono: <DollarSign className="w-3 h-3 text-emerald-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Categoría', valor: ing?.categoria_ingreso || 'Honorarios', icono: <Tag className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Estado Cobro', valor: ing?.estado_cobro || 'Pendiente', icono: <Receipt className="w-3 h-3 text-slate-400 shrink-0" strokeWidth={1.75} /> },
+                  { label: 'Fecha Cobro', valor: formatFecha((ing as IngresoRecord & { fecha_cobro?: string; fecha_emision?: string })?.fecha_cobro || (ing as IngresoRecord & { fecha_cobro?: string; fecha_emision?: string })?.fecha_emision), icono: <Calendar className="w-3 h-3 text-slate-400 shrink-0" strokeWidth={1.75} /> }
                 ]
               });
             }
@@ -1705,7 +1724,7 @@ export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, o
               }
             }}
             maskColor="rgba(4, 7, 17, 0.75)"
-            className="!bg-[#0D1526]/90 !border !border-slate-800 !rounded-xl !overflow-hidden !shadow-cobalt-1"
+            className="hidden sm:block !bg-[#0D1526]/90 !border !border-slate-800 !rounded-xl !overflow-hidden !shadow-cobalt-1"
           />
 
           {/* Panel Informativo de Balance WBS */}

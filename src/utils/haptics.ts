@@ -9,10 +9,11 @@
  * ============================================================================
  */
 
-export type HapticPatternType = 'light' | 'medium' | 'success' | 'warning';
+export type HapticPatternType = 'light' | 'selection' | 'medium' | 'success' | 'warning';
 
 const HAPTIC_PATTERNS: Record<HapticPatternType, number | number[]> = {
   light: 8,
+  selection: 6,
   medium: 14,
   success: [10, 30, 12],
   warning: [16, 40, 16]

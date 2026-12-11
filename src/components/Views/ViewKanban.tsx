@@ -41,13 +41,22 @@ import { ModalDoDAdvertencia } from '../Modals/ModalDoDAdvertencia';
 import { ColumnaKanban } from '../PMO/ColumnaKanban';
 import { IconoCategoriaIniciativa } from '../PMO/IconoCategoriaIniciativa';
 import { HeaderProyectoActivo } from '../PMO/HeaderProyectoActivo';
+import { VistaFocoKanbanMovil } from '../PMO/VistaFocoKanbanMovil';
+import { MicroHudProyectoMovil } from '../PMO/MicroHudProyectoMovil';
 import AnimatedContent from '../AnimatedContent';
 import { useKanbanBoard, type ColumnaKanbanDef, type TimeFilter } from '../../hooks/useKanbanBoard';
+import { usePomodoroGlobal } from '../../context/PomodoroGlobalContext';
+import type { CanonicalTarea } from '../../utils/entityNormalizer';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
+import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
+import { triggerHaptic } from '../../utils/haptics';
 
 interface ViewKanbanProps {
   onSeleccionarProyecto?: (proyectoId: string) => void;
-  onVerDetalle360?: (proyectoId: string) => void;
+  onVerDetalle360?: (proyectoId: string, hitoCodigo?: string) => void;
+  onNavegarCalendarioFecha?: (fecha: string, tareaId?: string) => void;
+  proyectoCodigoInicial?: string | null;
+  onProyectoInicialConsumido?: () => void;
   onNuevoProyecto?: () => void;
   onEliminarTarea?: (tareaId: string, nombreTarea: string) => void;
 }
@@ -55,6 +64,9 @@ interface ViewKanbanProps {
 export const ViewKanban: React.FC<ViewKanbanProps> = ({
   onSeleccionarProyecto,
   onVerDetalle360,
+  onNavegarCalendarioFecha,
+  proyectoCodigoInicial,
+  onProyectoInicialConsumido,
   onNuevoProyecto,
   onEliminarTarea
 }) => {
@@ -126,6 +138,9 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
     gastosPorTarea,
     subtareasPorTarea,
     tareasLookupMap,
+    bloqueosPorTarea,
+    wipLimitEnProceso,
+    actualizarWipLimitEnProceso,
 
     // Drag & Drop y Dependencias
     draggedTaskId,
@@ -150,6 +165,9 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
     puedeDeshacerKanban,
     deshacerUltimaAccionKanban,
     crearTareaRapidaEnColumna,
+    reprogramarFechaTareaRapida,
+    convertirTareaEnHabito,
+    convertirTareaEnIdea,
 
     // Modales
     modalTareaFlowAbierto,
@@ -166,7 +184,14 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
 
     // Columnas
     columnas
-  } = useKanbanBoard({ onEliminarTarea });
+  } = useKanbanBoard({
+    onEliminarTarea,
+    proyectoCodigoInicial,
+    onProyectoInicialConsumido
+  });
+
+  // Modo de vista móvil: Cockpit "Foco Hoy" por defecto o Tablero clásico de columnas (REQ-KANBAN-04)
+  const [modoVistaMovil, setModoVistaMovil] = useState<'FOCO' | 'TABLERO'>('FOCO');
 
   // Popover unificado de filtros multidimensionales en Desktop (REQ-UX-KANBAN-01)
   const [filtrosPopoverAbierto, setFiltrosPopoverAbierto] = useState(false);
@@ -221,9 +246,9 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
       const target = e.target as HTMLElement | null;
       const esInput = Boolean(
         target &&
-          (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
-            target.isContentEditable ||
-            target.getAttribute('contenteditable') === 'true')
+        (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+          target.isContentEditable ||
+          target.getAttribute('contenteditable') === 'true')
       );
       if (esInput) return;
 
@@ -240,6 +265,59 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [puedeDeshacerKanban, handleDeshacerKanban]);
+
+  const handleEnfocarTareaBloqueante = useCallback(
+    (tareaBloqueanteId: string) => {
+      const encontrada = tareas.find((t) => t.id === tareaBloqueanteId);
+      if (encontrada) {
+        abrirModalEditarTarea(encontrada.id, encontrada.estado);
+      } else {
+        mostrarToastCobalt('La tarea predecesora está archivada o no disponible', 'info', 2600);
+      }
+    },
+    [tareas, abrirModalEditarTarea]
+  );
+
+  const handleIrAHitoWBS = useCallback(
+    (proyectoCodigo: string, hitoCodigo: string) => {
+      const proy =
+        proyectosMap.get(proyectoCodigo) ||
+        proyectosMap.get(proyectoCodigo.trim().toUpperCase());
+      const destinoProyId = proy?.id || proyectoCodigo;
+      if (!destinoProyId) return;
+      if (onVerDetalle360) {
+        onVerDetalle360(destinoProyId, hitoCodigo);
+      } else if (onSeleccionarProyecto) {
+        onSeleccionarProyecto(destinoProyId);
+      }
+    },
+    [proyectosMap, onVerDetalle360, onSeleccionarProyecto]
+  );
+
+  const {
+    tareaActivaId: pomodoroTareaActivaId,
+    enEjecucion: pomodoroEnEjecucion,
+    iniciarPomodoroParaTarea
+  } = usePomodoroGlobal();
+
+  const handleIniciarPomodoroTarea = useCallback(
+    async (tarea: CanonicalTarea) => {
+      if (tarea.estado !== '03_En_Proceso') {
+        await moverTareaAEstado(tarea, '03_En_Proceso');
+      }
+      iniciarPomodoroParaTarea({
+        tareaId: tarea.id,
+        titulo: tarea.nombre
+      });
+      triggerHaptic('medium');
+      mostrarToastCobalt(
+        `Bloque de foco iniciado: ${tarea.codigo_legado || tarea.nombre}`,
+        'success',
+        2500
+      );
+    },
+    [moverTareaAEstado, iniciarPomodoroParaTarea]
+  );
 
   const renderColumnaKanban = (col: ColumnaKanbanDef, isActivaMovil: boolean) => (
     <ColumnaKanban
@@ -273,6 +351,18 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
       onEliminarTarea={handleEliminarTarea}
       onAbrirModalNuevaTarea={abrirModalNuevaTarea}
       onCrearTareaRapida={crearTareaRapidaEnColumna}
+      onReprogramarFecha={reprogramarFechaTareaRapida}
+      wipLimit={col.id === '03_En_Proceso' ? wipLimitEnProceso : undefined}
+      onActualizarWipLimit={col.id === '03_En_Proceso' ? actualizarWipLimitEnProceso : undefined}
+      bloqueosPorTarea={bloqueosPorTarea}
+      onEnfocarTareaBloqueante={handleEnfocarTareaBloqueante}
+      onIrACalendario={onNavegarCalendarioFecha}
+      onIrAHitoWBS={handleIrAHitoWBS}
+      onIniciarPomodoro={handleIniciarPomodoroTarea}
+      pomodoroTareaActivaId={pomodoroTareaActivaId}
+      pomodoroEnEjecucion={pomodoroEnEjecucion}
+      onConvertirAHabito={convertirTareaEnHabito}
+      onConvertirAIdea={convertirTareaEnIdea}
     />
   );
 
@@ -537,14 +627,14 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
           id="carrusel-proyectos-movil"
           role="toolbar"
           aria-label="Barra de herramientas móvil del tablero Kanban"
-          className="md:hidden shrink-0 h-11 min-h-[44px] bg-[#040711] border-b border-white/[0.06] px-2 flex items-center gap-1.5 select-none"
+          className="md:hidden shrink-0 min-h-[52px] bg-[#040711] border-b border-white/[0.06] px-2 py-1 flex items-center gap-1.5 select-none"
         >
           {/* 1. Botón Compacto Selector de Proyecto -> Bottom Sheet */}
           <button
             type="button"
             id="btn-selector-proyecto-movil"
             onClick={() => setSelectorProyectosMovilAbierto(true)}
-            className={`h-8 max-w-[100px] px-2 rounded-lg text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer active:scale-95 transition border ${proyectoSeleccionadoCodigo
+            className={`min-h-[44px] min-w-[44px] max-w-[104px] px-2.5 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer active:scale-95 transition border ${proyectoSeleccionadoCodigo
               ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
               : 'bg-white/[0.03] text-slate-300 border-white/[0.07] hover:text-white'
               }`}
@@ -557,36 +647,43 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
             <ChevronDown className="w-3.5 h-3.5 opacity-60 shrink-0" strokeWidth={1.75} aria-hidden="true" />
           </button>
 
-          {/* 2. Selector Segmentado Horizontal de Columnas en Móvil (REQ-UX-KANBAN-04) */}
+          {/* 2. Segmented Control Móvil: Foco | Tablero (REQ-KANBAN-04) */}
           <div
-            id="selector-columnas-kanban-movil"
+            id="selector-modo-kanban-movil"
             role="tablist"
-            aria-label="Selector de columnas Kanban"
-            className="flex-1 min-w-0 flex items-center gap-1 bg-white/[0.03] border border-white/[0.06] p-1 rounded-xl overflow-x-auto snap-x snap-mandatory [&::-webkit-scrollbar]:hidden overscroll-contain"
+            aria-label="Modo de vista móvil del tablero"
+            className="flex-1 min-w-0 flex items-center bg-white/[0.03] border border-white/[0.06] p-1 rounded-xl"
           >
-            {columnas.map((col) => {
-              const count = (tareasAgrupadasPorColumna[col.id] || []).length;
-              const isActiva = columnaMovilActiva === col.id;
+            {(
+              [
+                { id: 'FOCO', label: 'Foco' },
+                { id: 'TABLERO', label: 'Tablero' }
+              ] as const
+            ).map((opt) => {
+              const activo = modoVistaMovil === opt.id;
               return (
                 <button
-                  key={col.id}
-                  role="tab"
-                  id={`tab-col-movil-${col.id}`}
-                  aria-selected={isActiva}
+                  key={opt.id}
                   type="button"
-                  onClick={() => startKanbanTransition(() => setColumnaMovilActiva(col.id))}
-                  className={`snap-start shrink-0 h-7 px-2.5 rounded-lg text-[11px] font-medium transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95 border ${isActiva
-                    ? 'bg-sky-500/15 text-sky-200 border-sky-500/30 shadow-sm'
-                    : 'text-slate-400 bg-transparent border-transparent hover:text-slate-200 hover:bg-white/[0.04]'
+                  role="tab"
+                  aria-selected={activo}
+                  onClick={() => {
+                    if (modoVistaMovil !== opt.id) {
+                      triggerHaptic('selection');
+                      startKanbanTransition(() => setModoVistaMovil(opt.id));
+                    }
+                  }}
+                  className={`relative flex-1 min-h-[36px] px-2 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center cursor-pointer select-none ${activo ? 'text-sky-200' : 'text-slate-400 hover:text-slate-200'
                     }`}
                 >
-                  <span>{col.titulo.replace(/^\d+\.\s*/, '')}</span>
-                  <span
-                    className={`font-mono tabular-nums text-[10px] px-1.5 py-0.5 leading-none rounded ${isActiva ? 'bg-sky-400/20 text-sky-200 font-semibold' : 'bg-white/[0.05] text-slate-400'
-                      }`}
-                  >
-                    {count}
-                  </span>
+                  {activo && (
+                    <motion.span
+                      layoutId="kanban-modo-movil-pill"
+                      transition={SPRING_IOS_TIGHT}
+                      className="absolute inset-0 rounded-lg bg-sky-500/15 border border-sky-500/35 shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10">{opt.label}</span>
                 </button>
               );
             })}
@@ -600,12 +697,12 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
             aria-expanded={drawerFiltrosMovilAbierto}
             aria-label="Abrir búsqueda y filtros Kanban"
             title="Buscar y Filtrar"
-            className={`h-8 rounded-lg text-xs font-medium transition flex items-center justify-center gap-1 cursor-pointer active:scale-95 shrink-0 border ${totalFiltrosActivosCount > 0 ? 'px-2' : 'w-8'} ${totalFiltrosActivosCount > 0 || drawerFiltrosMovilAbierto
+            className={`min-h-[44px] min-w-[44px] rounded-lg text-xs font-medium transition flex items-center justify-center gap-1 cursor-pointer active:scale-95 shrink-0 border ${totalFiltrosActivosCount > 0 ? 'px-2.5' : 'px-2'} ${totalFiltrosActivosCount > 0 || drawerFiltrosMovilAbierto
               ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
               : 'text-slate-400 bg-transparent border-transparent hover:bg-white/[0.06] hover:text-slate-200'
               }`}
           >
-            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <SlidersHorizontal className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             {totalFiltrosActivosCount > 0 && (
               <span className="font-mono tabular-nums text-[10px] font-semibold leading-none">
                 {totalFiltrosActivosCount}
@@ -616,14 +713,83 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
           {/* 4. Botón Primario Rápido + Nueva Tarea en Móvil */}
           <button
             type="button"
-            onClick={() => abrirModalNuevaTarea(columnaMovilActiva || '01_Backlog')}
-            className="h-8 w-8 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 flex items-center justify-center transition cursor-pointer active:scale-95 shrink-0"
+            onClick={() =>
+              abrirModalNuevaTarea(
+                modoVistaMovil === 'TABLERO' ? columnaMovilActiva || '01_Backlog' : '02_Por_Hacer'
+              )
+            }
+            className="min-h-[44px] min-w-[44px] rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 flex items-center justify-center transition cursor-pointer active:scale-95 shrink-0"
             aria-label="Crear nueva tarea"
             title="Nueva tarea"
           >
-            <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <Plus className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
+
+        {/* MICRO-HUD EJECUTIVO DE PROYECTO ACTIVO EN MÓVIL (<768px) — REQ-KANBAN-04 */}
+        {proyectoActivo && (
+          <MicroHudProyectoMovil
+            proyecto={proyectoActivo}
+            avanceReal={
+              avancesPorProyecto.get(proyectoActivo.codigo_legado || proyectoActivo.id)?.avanceReal ??
+              proyectoActivo.avance_pct ??
+              0
+            }
+            progresoTemporal={progresoTemporalProyecto}
+            gastoContextualPen={gastoContextualPen}
+            presupuestoContextualPen={presupuestoContextualPen}
+            contadoresTareas={
+              contadoresTareasPorProyecto.get(proyectoActivo.codigo_legado?.trim().toUpperCase()) ||
+              contadoresTareasPorProyecto.get(proyectoActivo.id?.trim().toUpperCase()) ||
+              { total: 0, activas: 0, completadas: 0 }
+            }
+            onVerDetalle360={onVerDetalle360 || onSeleccionarProyecto}
+            onDeseleccionar={() => {
+              setProyectoSeleccionadoCodigo('');
+              setFiltroHito('');
+            }}
+          />
+        )}
+
+        {/* TIRA HORIZONTAL DE 4 COLUMNAS EN MÓVIL (visible únicamente en modo Tablero) */}
+        {modoVistaMovil === 'TABLERO' && (
+          <div
+            id="selector-columnas-kanban-movil"
+            role="tablist"
+            aria-label="Selector de columnas Kanban"
+            className="md:hidden shrink-0 bg-[#040711] border-b border-white/[0.06] px-2 py-1.5 flex items-center gap-1 overflow-x-auto snap-x snap-mandatory [&::-webkit-scrollbar]:hidden overscroll-contain select-none"
+          >
+            {columnas.map((col) => {
+              const count = (tareasAgrupadasPorColumna[col.id] || []).length;
+              const isActiva = columnaMovilActiva === col.id;
+              return (
+                <button
+                  key={col.id}
+                  role="tab"
+                  id={`tab-col-movil-${col.id}`}
+                  aria-selected={isActiva}
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    startKanbanTransition(() => setColumnaMovilActiva(col.id));
+                  }}
+                  className={`snap-start shrink-0 min-h-[36px] px-2.5 rounded-lg text-[11px] font-medium transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95 border ${isActiva
+                    ? 'bg-sky-500/15 text-sky-200 border-sky-500/30 shadow-sm'
+                    : 'text-slate-400 bg-white/[0.02] border-transparent hover:text-slate-200 hover:bg-white/[0.05]'
+                    }`}
+                >
+                  <span>{col.titulo.replace(/^\d+\.\s*/, '')}</span>
+                  <span
+                    className={`font-mono tabular-nums text-[10px] px-1.5 py-0.5 leading-none rounded ${isActiva ? 'bg-sky-400/20 text-sky-200 font-semibold' : 'bg-white/[0.05] text-slate-400'
+                      }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* ================================================================= */}
         {/* TOOLBAR EJECUTIVA DESKTOP (md:flex) — PARIDAD VIEWCALENDARIO      */}
@@ -982,7 +1148,8 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                               { id: 'vencidas', label: 'Vencidas', icon: <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
                               { id: 'hoy', label: 'Hoy', icon: <Calendar className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
                               { id: '7dias', label: 'Próximos 7d', icon: <CalendarDays className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
-                              { id: 'sin_fecha', label: 'Sin fecha', icon: <CalendarOff className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> }
+                              { id: 'sin_fecha', label: 'Sin fecha', icon: <CalendarOff className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
+                              { id: 'SIN_AGENDAR', label: 'Sin agendar', icon: <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={1.75} aria-hidden="true" /> }
                             ].map((p) => (
                               <button
                                 key={p.id}
@@ -1237,20 +1404,59 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
           id="board-kanban-container"
           className="flex-1 min-h-0 overflow-x-hidden md:overflow-x-auto overflow-y-hidden px-2 pt-1.5 pb-2 md:p-4 custom-scrollbar [&::-webkit-scrollbar]:hidden flex flex-col"
         >
-          {/* Vista móvil de columna única con transición horizontal React Bits AnimatedContent (REQ-UI-27) */}
-          {columnaMovilSeleccionada && (
-            <AnimatedContent
-              key={columnaMovilSeleccionada.id}
-              trigger="mount"
-              distance={40}
-              direction="horizontal"
-              reverse={false}
-              duration={0.28}
-              ease="power3.out"
-              className="md:hidden flex-1 min-h-0 w-full h-full flex flex-col"
-            >
-              {renderColumnaKanban(columnaMovilSeleccionada, true)}
-            </AnimatedContent>
+          {/* Lienzo Móvil (<768px): Modo "Foco Hoy" o Columna única Tablero (REQ-KANBAN-04) */}
+          {modoVistaMovil === 'FOCO' ? (
+            <VistaFocoKanbanMovil
+              tareasFiltradas={tareasFiltradas}
+              cargandoDatosIniciales={cargandoDatosIniciales}
+              draggedTaskId={draggedTaskId}
+              hoveredTaskId={hoveredTaskId}
+              predecesorasHover={predecesorasHover}
+              sucesorasHover={sucesorasHover}
+              predecesorasOcultas={predecesorasOcultas}
+              sucesorasOcultas={sucesorasOcultas}
+              subtareasPorTarea={subtareasPorTarea}
+              proyectosMap={proyectosMap}
+              hitosMap={hitosMap}
+              gastosPorTarea={gastosPorTarea}
+              tareasLookupMap={tareasLookupMap}
+              onDragStartTask={handleDragStartTask}
+              onDragEndTask={handleDragEndTask}
+              onMouseEnterTask={setHoveredTaskId}
+              onMouseLeaveTask={() => setHoveredTaskId(null)}
+              onSeleccionarTarea={abrirModalEditarTarea}
+              onMoverTareaAEstado={moverTareaAEstado}
+              onArchivarTarea={handleArchivarTarea}
+              onEliminarTarea={handleEliminarTarea}
+              onCambiarATablero={() => startKanbanTransition(() => setModoVistaMovil('TABLERO'))}
+              onCrearNuevaTarea={() => abrirModalNuevaTarea('02_Por_Hacer')}
+              onReprogramarFecha={reprogramarFechaTareaRapida}
+              wipLimitEnProceso={wipLimitEnProceso}
+              bloqueosPorTarea={bloqueosPorTarea}
+              onEnfocarTareaBloqueante={handleEnfocarTareaBloqueante}
+              onIrACalendario={onNavegarCalendarioFecha}
+              onIrAHitoWBS={handleIrAHitoWBS}
+              onIniciarPomodoro={handleIniciarPomodoroTarea}
+              pomodoroTareaActivaId={pomodoroTareaActivaId}
+              pomodoroEnEjecucion={pomodoroEnEjecucion}
+              onConvertirAHabito={convertirTareaEnHabito}
+              onConvertirAIdea={convertirTareaEnIdea}
+            />
+          ) : (
+            columnaMovilSeleccionada && (
+              <AnimatedContent
+                key={columnaMovilSeleccionada.id}
+                trigger="mount"
+                distance={40}
+                direction="horizontal"
+                reverse={false}
+                duration={0.28}
+                ease="power3.out"
+                className="md:hidden flex-1 min-h-0 w-full h-full flex flex-col"
+              >
+                {renderColumnaKanban(columnaMovilSeleccionada, true)}
+              </AnimatedContent>
+            )
           )}
 
           {/* Chasis Desktop de 4 Columnas Simultáneas */}
@@ -1258,18 +1464,6 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
             {columnas.map((col) => renderColumnaKanban(col, true))}
           </div>
         </div>
-
-        {/* FAB Flotante Cobalt para Nueva Tarea en Móvil (REQ-UX-KANBAN-04) */}
-        <button
-          type="button"
-          id="fab-nueva-tarea-kanban-movil"
-          onClick={() => abrirModalNuevaTarea(columnaMovilActiva || '01_Backlog')}
-          className="fixed bottom-20 right-4 z-30 w-11 h-11 rounded-full bg-sky-500/90 hover:bg-sky-400 active:scale-95 text-white border border-sky-300/30 shadow-lg shadow-sky-500/25 flex items-center justify-center transition cursor-pointer md:hidden"
-          aria-label="Nueva tarea"
-          title="Nueva tarea"
-        >
-          <Plus className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
-        </button>
       </main>
 
       {/* =================================================================== */}
@@ -1674,7 +1868,8 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                       { id: 'vencidas', label: 'Vencidas' },
                       { id: 'hoy', label: 'Hoy' },
                       { id: '7dias', label: 'Próximos 7d' },
-                      { id: 'sin_fecha', label: 'Sin fecha' }
+                      { id: 'sin_fecha', label: 'Sin fecha' },
+                      { id: 'SIN_AGENDAR', label: 'Sin agendar' }
                     ].map((p) => (
                       <button
                         key={p.id}

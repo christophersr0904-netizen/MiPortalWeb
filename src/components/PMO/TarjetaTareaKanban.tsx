@@ -1,7 +1,15 @@
-import React, { memo } from 'react';
+import React, { memo, useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion, type PanInfo } from 'motion/react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db } from '../../db/db';
+import { syncManager } from '../../services/syncManager';
 import { resolverDependenciasTarea, type CanonicalTarea } from '../../utils/entityNormalizer';
 import { formatearFechaDdMmYyyy, formatearFechaDdMm, formatFechaIsoLocal } from '../../utils/timeFormatters';
+import { triggerHaptic } from '../../utils/haptics';
+import { DURATION_MICRO, EASE_IOS, EASE_IOS_EXIT, SPRING_IOS_SHEET } from '../../constants/motionPresets';
 import type { SubtareaPaso } from '../../types';
+import type { BloqueoDependenciaInfo } from '../../hooks/useKanbanBoard';
 import { BadgeNotasVinculadas } from '../Notas/BadgeNotasVinculadas';
 import { abrirGoogleCalendarActividad } from '../../services/calendarSyncService';
 import {
@@ -22,8 +30,44 @@ import {
   Coffee,
   Activity,
   ArrowLeft,
-  ArrowRight
+  ArrowRight,
+  MoreHorizontal,
+  ChevronDown,
+  ArrowRightLeft,
+  Layers,
+  CircleDot,
+  CheckCircle2,
+  X,
+  CalendarClock,
+  Milestone,
+  Play,
+  Timer,
+  Repeat,
+  Lightbulb
 } from 'lucide-react';
+
+const ESTADOS_SALTO_RAPIDO: Array<{
+  id: '01_Backlog' | '02_Por_Hacer' | '03_En_Proceso' | '04_Completado';
+  label: string;
+  colorClass: string;
+}> = [
+  { id: '01_Backlog', label: 'Backlog', colorClass: 'text-slate-300' },
+  { id: '02_Por_Hacer', label: 'Por Hacer', colorClass: 'text-sky-300' },
+  { id: '03_En_Proceso', label: 'En Proceso', colorClass: 'text-amber-300' },
+  { id: '04_Completado', label: 'Completado', colorClass: 'text-emerald-300' }
+];
+
+const SIGUIENTE_ESTADO_LOGICO: Record<string, string | undefined> = {
+  '01_Backlog': '02_Por_Hacer',
+  '02_Por_Hacer': '03_En_Proceso',
+  '03_En_Proceso': '04_Completado'
+};
+
+function calcularFechaDesplazadaIso(dias: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + dias);
+  return formatFechaIsoLocal(d);
+}
 
 export interface TarjetaTareaKanbanProps {
   tar: CanonicalTarea;
@@ -48,6 +92,16 @@ export interface TarjetaTareaKanbanProps {
   onMoverTareaAEstado: (tar: CanonicalTarea, nuevoEstado: string) => void;
   onArchivarTarea: (tar: CanonicalTarea) => void;
   onEliminarTarea: (id: string, nombre: string) => void;
+  onReprogramarFecha?: (tareaId: string, nuevaFechaISO: string) => void;
+  bloqueoInfo?: BloqueoDependenciaInfo;
+  onEnfocarTareaBloqueante?: (tareaId: string) => void;
+  onIrACalendario?: (fecha: string, tareaId?: string) => void;
+  onIrAHitoWBS?: (proyectoCodigo: string, hitoCodigo: string) => void;
+  onIniciarPomodoro?: (tar: CanonicalTarea) => void;
+  pomodoroActivoEnEstaTarjeta?: boolean;
+  pomodoroEnEjecucion?: boolean;
+  onConvertirAHabito?: (tar: CanonicalTarea) => void;
+  onConvertirAIdea?: (tar: CanonicalTarea) => void;
 }
 
 const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
@@ -72,12 +126,115 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
   onClick,
   onMoverTareaAEstado,
   onArchivarTarea,
-  onEliminarTarea
+  onEliminarTarea,
+  onReprogramarFecha,
+  bloqueoInfo,
+  onEnfocarTareaBloqueante,
+  onIrACalendario,
+  onIrAHitoWBS,
+  onIniciarPomodoro,
+  pomodoroActivoEnEstaTarjeta = false,
+  pomodoroEnEjecucion: _pomodoroEnEjecucion = false,
+  onConvertirAHabito,
+  onConvertirAIdea
 }) => {
+  const [menuAbierto, setMenuAbierto] = useState(false);
+  const [subtareasExpandidas, setSubtareasExpandidas] = useState(false);
+  const [sheetEstadoAbierto, setSheetEstadoAbierto] = useState(false);
+  const [sheetAccionesAbierto, setSheetAccionesAbierto] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const swipeRecienteRef = useRef(false);
+
+  // Suscripción perezosa a subtareas solo cuando la tarjeta está expandida inline (REQ-KANBAN-05)
+  const subtareasInlineLive = useLiveQuery<SubtareaPaso[] | null>(async () => {
+    if (!subtareasExpandidas) return null;
+    const llaves = Array.from(new Set([tar.id, tar.codigo_legado].filter(Boolean)));
+    if (llaves.length === 0) return [];
+    const whereClause = db.subtareas_pasos.where('id_padre_vinculado');
+    const items = await whereClause.anyOf(llaves).sortBy('numero_paso');
+    return items;
+  }, [subtareasExpandidas, tar.id, tar.codigo_legado]);
+
+  useEffect(() => {
+    if (!menuAbierto && !sheetEstadoAbierto && !sheetAccionesAbierto) return;
+    const handleClickFuera = (e: MouseEvent) => {
+      if (menuAbierto && menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuAbierto(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (sheetAccionesAbierto) {
+          setSheetAccionesAbierto(false);
+        } else if (sheetEstadoAbierto) {
+          setSheetEstadoAbierto(false);
+        } else if (menuAbierto) {
+          setMenuAbierto(false);
+        }
+      }
+    };
+    document.addEventListener('mousedown', handleClickFuera);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleClickFuera);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [menuAbierto, sheetEstadoAbierto, sheetAccionesAbierto]);
+
   // Subtareas y porcentaje de avance
-  const totalSubs = subsTarea.length;
-  const completadasSubs = subsTarea.filter((s) => s.completado).length;
+  const listaSubtareasOrdenada =
+    subtareasInlineLive ??
+    [...subsTarea].sort((a, b) => (a.numero_paso || 0) - (b.numero_paso || 0));
+  const totalSubs = listaSubtareasOrdenada.length;
+  const completadasSubs = listaSubtareasOrdenada.filter((s) => s.completado).length;
   const pctSubs = totalSubs > 0 ? Math.round((completadasSubs / totalSubs) * 100) : 0;
+
+  const handleToggleSubtareaInline = async (sub: SubtareaPaso) => {
+    triggerHaptic('light');
+    const nuevoCompletado = !sub.completado;
+    try {
+      await db.subtareas_pasos.update(sub.id, {
+        completado: nuevoCompletado,
+        fecha_completado: nuevoCompletado ? new Date().toISOString() : undefined,
+        updated_at: new Date().toISOString(),
+        sync_status: 'pending'
+      });
+      void syncManager.syncPendingRecords().catch(() => {});
+    } catch (err) {
+      console.error('[TarjetaTareaKanban] Error al actualizar subtarea inline:', err);
+    }
+  };
+
+  const esPointerFino =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: fine)').matches;
+  const habilitarSwipe =
+    typeof window !== 'undefined' && (!esPointerFino || window.innerWidth < 768);
+
+  const handleSwipeEnd = (_e: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+    if (!habilitarSwipe) return;
+    if (info.offset.x > 72) {
+      const siguiente = SIGUIENTE_ESTADO_LOGICO[colId];
+      if (siguiente) {
+        swipeRecienteRef.current = true;
+        window.setTimeout(() => {
+          swipeRecienteRef.current = false;
+        }, 250);
+        triggerHaptic('medium');
+        onMoverTareaAEstado(tar, siguiente);
+      }
+    } else if (info.offset.x < -72) {
+      swipeRecienteRef.current = true;
+      window.setTimeout(() => {
+        swipeRecienteRef.current = false;
+      }, 250);
+      triggerHaptic('light');
+      setSheetAccionesAbierto(true);
+    }
+  };
 
   // Barra lateral absoluta de prioridad (ADN Visual TarjetaProyecto - REQ-UX-KANBAN-05)
   let barraPrioridad = 'bg-slate-500';
@@ -160,17 +317,31 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
   };
 
   return (
+    <>
+    <motion.div
+      drag={habilitarSwipe ? 'x' : false}
+      dragDirectionLock
+      dragConstraints={{ left: 0, right: 0 }}
+      dragElastic={0.2}
+      onDragEnd={handleSwipeEnd}
+      className="touch-pan-y [touch-action:pan-y]"
+    >
     <div
       id={`kanban-card-${tar.codigo_legado}`}
       data-id-tarea={tar.codigo_legado}
       data-task-id={tar.id}
-      draggable={typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches}
+      draggable={esPointerFino}
       onDragStart={(e) => onDragStart(e, tar.id)}
       onDragEnd={onDragEnd}
       onMouseEnter={() => onMouseEnter(tar.codigo_legado)}
       onMouseLeave={onMouseLeave}
-      onClick={() => onClick(tar.id, tar.estado)}
-      className={`kanban-card shrink-0 portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 pl-4 space-y-2.5 transition-colors duration-200 relative group active:scale-[0.992] transform-gpu cursor-grab active:cursor-grabbing select-none text-xs overflow-hidden touch-pan-y [touch-action:pan-y] ${
+      onClick={() => {
+        if (swipeRecienteRef.current) return;
+        onClick(tar.id, tar.estado);
+      }}
+      className={`kanban-card shrink-0 portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 pl-4 space-y-2.5 transition-colors duration-200 relative group active:scale-[0.992] transform-gpu cursor-grab active:cursor-grabbing select-none text-xs ${
+        menuAbierto ? 'overflow-visible z-30' : 'overflow-hidden'
+      } touch-pan-y [touch-action:pan-y] ${
         isDragged
           ? 'opacity-40 scale-[0.98] border-sky-400/40 cursor-grabbing'
           : ''
@@ -247,32 +418,112 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
             tituloEntidad={tar.nombre}
           />
 
-          {/* Acciones táctiles en móvil y hover puro en escritorio (REQ-UX-KANBAN-02C / 04) */}
-          <div className="flex items-center gap-0.5 shrink-0 opacity-80 md:opacity-0 md:pointer-events-none md:group-hover:opacity-100 md:group-hover:pointer-events-auto md:focus-within:opacity-100 md:focus-within:pointer-events-auto transition-opacity duration-150">
+          {/* Menú contextual táctil (REQ-KANBAN-03) */}
+          <div ref={menuRef} className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onArchivarTarea(tar);
+                setMenuAbierto((prev) => !prev);
               }}
-              className="p-1 rounded-md text-slate-400 hover:text-amber-300 hover:bg-slate-800/70 flex items-center justify-center transition-colors active:scale-95 cursor-pointer"
-              title="Archivar tarea"
-              aria-label="Archivar tarea"
+              aria-expanded={menuAbierto}
+              aria-haspopup="menu"
+              aria-label="Más acciones de la tarea"
+              title="Acciones de la tarea"
+              className={`min-h-[36px] min-w-[36px] sm:min-h-[28px] sm:min-w-[28px] rounded-lg flex items-center justify-center transition-colors active:scale-95 cursor-pointer ${
+                menuAbierto
+                  ? 'bg-sky-950/40 text-sky-300'
+                  : 'text-slate-400 hover:text-sky-300 hover:bg-slate-800/70 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100'
+              }`}
             >
-              <Archive className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <MoreHorizontal className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onEliminarTarea(tar.id, tar.nombre);
-              }}
-              className="p-1 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition-colors active:scale-95 cursor-pointer"
-              title="Eliminar tarea"
-              aria-label="Eliminar tarea"
-            >
-              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
-            </button>
+
+            {menuAbierto && (
+              <div
+                role="menu"
+                aria-label="Acciones de tarea"
+                onClick={(e) => e.stopPropagation()}
+                className="motion-ios-popover absolute right-0 top-[calc(100%+4px)] min-w-[164px] p-1 rounded-xl bg-[#0D1526] border border-slate-800/60 shadow-xl z-40 space-y-0.5"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMenuAbierto(false);
+                    triggerHaptic('light');
+                    setSheetEstadoAbierto(true);
+                  }}
+                  className="min-h-[40px] w-full px-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-sky-300 hover:bg-slate-800/70 flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Cambiar estado</span>
+                </button>
+                {tar.estado !== '04_Completado' && (onConvertirAHabito || onConvertirAIdea) && (
+                  <>
+                    <div className="border-t border-slate-800/60 my-1" role="separator" />
+                    {onConvertirAHabito && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMenuAbierto(false);
+                          onConvertirAHabito(tar);
+                        }}
+                        className="min-h-[40px] w-full px-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-emerald-300 hover:bg-slate-800/70 flex items-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <Repeat className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        <span>Convertir en Hábito</span>
+                      </button>
+                    )}
+                    {onConvertirAIdea && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMenuAbierto(false);
+                          onConvertirAIdea(tar);
+                        }}
+                        className="min-h-[40px] w-full px-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-amber-300 hover:bg-slate-800/70 flex items-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <Lightbulb className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        <span>Devolver a Idea</span>
+                      </button>
+                    )}
+                    <div className="border-t border-slate-800/60 my-1" role="separator" />
+                  </>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMenuAbierto(false);
+                    onArchivarTarea(tar);
+                  }}
+                  className="min-h-[40px] w-full px-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-amber-300 hover:bg-slate-800/70 flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Archive className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Archivar tarea</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMenuAbierto(false);
+                    onEliminarTarea(tar.id, tar.nombre);
+                  }}
+                  className="min-h-[40px] w-full px-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-rose-400 hover:bg-rose-500/10 flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Eliminar tarea</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -291,33 +542,81 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
 
       {/* NIVEL 3 — Pie de Metadatos con Chips Oscuros Definidos */}
       <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-800/80">
-        {/* Chip Fecha / Hora programada */}
-        <span
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-mono tabular-nums ${
-            estaVencida
-              ? 'bg-rose-500/10 border-rose-500/30 text-rose-400 font-medium'
-              : esHoy
-              ? 'bg-sky-500/10 border-sky-500/30 text-sky-300 font-medium'
-              : 'bg-slate-900/60 border-slate-800/60 text-slate-300'
-          }`}
-          title={
-            tar.fecha_programada
-              ? `${estaVencida ? 'Vencida' : esHoy ? 'Hoy' : 'Programada'}: ${formatearFechaDdMmYyyy(tar.fecha_programada)}${horaInicioStr ? ` · ${horaInicioStr}` : ''}`
-              : 'Sin fecha límite'
-          }
-        >
-          <Calendar
-            className={`w-3 h-3 shrink-0 ${
-              estaVencida ? 'text-rose-400' : esHoy ? 'text-sky-300' : 'text-slate-400'
+        {/* Chip Fecha / Hora programada (clicable hacia Calendario Interno — REQ-KANBAN-07) */}
+        {tar.fecha_programada && onIrACalendario ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              triggerHaptic('light');
+              onIrACalendario(tar.fecha_programada!, tar.id);
+            }}
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-mono tabular-nums transition cursor-pointer active:scale-95 ${
+              estaVencida
+                ? 'bg-rose-500/10 hover:bg-rose-500/20 border-rose-500/30 text-rose-400 font-medium'
+                : esHoy
+                ? 'bg-sky-500/10 hover:bg-sky-500/20 border-sky-500/30 text-sky-300 font-medium'
+                : 'bg-slate-900/60 hover:bg-sky-500/10 border-slate-800/60 hover:border-sky-500/35 text-slate-300 hover:text-sky-200'
             }`}
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-          <span>
-            {formatFechaCorta(tar.fecha_programada)}
-            {horaInicioStr ? ` ${horaInicioStr}` : ''}
+            title={`Ver en Calendario · ${formatearFechaDdMmYyyy(tar.fecha_programada)}${horaInicioStr ? ` · ${horaInicioStr}` : ''}`}
+          >
+            <Calendar
+              className={`w-3 h-3 shrink-0 ${
+                estaVencida ? 'text-rose-400' : esHoy ? 'text-sky-300' : 'text-slate-400'
+              }`}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span>
+              {formatFechaCorta(tar.fecha_programada)}
+              {horaInicioStr ? ` ${horaInicioStr}` : ''}
+            </span>
+          </button>
+        ) : (
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-mono tabular-nums ${
+              estaVencida
+                ? 'bg-rose-500/10 border-rose-500/30 text-rose-400 font-medium'
+                : esHoy
+                ? 'bg-sky-500/10 border-sky-500/30 text-sky-300 font-medium'
+                : 'bg-slate-900/60 border-slate-800/60 text-slate-300'
+            }`}
+            title={
+              tar.fecha_programada
+                ? `${estaVencida ? 'Vencida' : esHoy ? 'Hoy' : 'Programada'}: ${formatearFechaDdMmYyyy(tar.fecha_programada)}${horaInicioStr ? ` · ${horaInicioStr}` : ''}`
+                : 'Sin fecha límite'
+            }
+          >
+            <Calendar
+              className={`w-3 h-3 shrink-0 ${
+                estaVencida ? 'text-rose-400' : esHoy ? 'text-sky-300' : 'text-slate-400'
+              }`}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span>
+              {formatFechaCorta(tar.fecha_programada)}
+              {horaInicioStr ? ` ${horaInicioStr}` : ''}
+            </span>
           </span>
-        </span>
+        )}
+
+        {/* Micro-chip clicable Hito WBS hacia Detalle 360° (REQ-KANBAN-07) */}
+        {tar.hito_codigo && tar.proyecto_codigo && onIrAHitoWBS && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              triggerHaptic('light');
+              onIrAHitoWBS(tar.proyecto_codigo, tar.hito_codigo!);
+            }}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/30 text-[11px] font-mono tabular-nums text-violet-300 cursor-pointer active:scale-95 transition"
+            title={`Ir al nodo WBS en Detalle 360° (${tar.hito_codigo} · ${nombreHito})`}
+          >
+            <Milestone className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span>{tar.hito_codigo}</span>
+          </button>
+        )}
 
         {/* Chip de acceso directo a Google Calendar */}
         {(tar.raw?.agendado_calendar === 'Sí' || tar.raw?.id_evento_calendar) && (
@@ -355,11 +654,22 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
           <span>{tar.horas_reales ?? 0}/{tar.horas_estimadas ?? 0}h</span>
         </span>
 
-        {/* Chip Progreso de Subtareas + micro-barra */}
+        {/* Chip Progreso de Subtareas + expansión inline (REQ-KANBAN-05) */}
         {totalSubs > 0 && (
-          <span
-            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900/60 border border-slate-800/60 text-[11px] font-mono tabular-nums text-slate-300"
-            title={`Subtareas completadas: ${completadasSubs}/${totalSubs} (${pctSubs}%)`}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              triggerHaptic('light');
+              setSubtareasExpandidas((prev) => !prev);
+            }}
+            aria-expanded={subtareasExpandidas}
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-mono tabular-nums transition-colors cursor-pointer active:scale-95 ${
+              subtareasExpandidas
+                ? 'bg-sky-950/40 border-sky-500/40 text-sky-200'
+                : 'bg-slate-900/60 border-slate-800/60 hover:border-sky-500/35 text-slate-300'
+            }`}
+            title={`Subtareas completadas: ${completadasSubs}/${totalSubs} (${pctSubs}%) — Clic para expandir`}
           >
             <CheckSquare
               className={`w-3 h-3 shrink-0 ${completadasSubs === totalSubs ? 'text-emerald-400' : 'text-sky-400'}`}
@@ -373,20 +683,57 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
                 style={{ width: `${pctSubs}%` }}
               />
             </span>
-          </span>
+            <ChevronDown
+              className={`w-3 h-3 text-slate-400 shrink-0 transition-transform duration-150 ${
+                subtareasExpandidas ? 'rotate-180 text-sky-300' : ''
+              }`}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+          </button>
         )}
 
-        {/* Chips Dependencias / Bloqueos (Req) */}
-        {dependenciasResueltas.map((dep) => (
-          <span
-            key={dep.codigo}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-[11px] font-mono tabular-nums text-amber-300 max-w-full"
-            title={`Requiere: ${dep.codigo} · ${dep.nombre}`}
+        {/* Badge Persistente de Bloqueo de Dependencia (sin depender de hover — REQ-KANBAN-06) */}
+        {bloqueoInfo?.bloqueada && tar.estado !== '04_Completado' && bloqueoInfo.predecesorasBloqueantes.length > 0 ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              triggerHaptic('light');
+              onEnfocarTareaBloqueante?.(bloqueoInfo.predecesorasBloqueantes[0].id);
+            }}
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-mono tabular-nums max-w-full cursor-pointer active:scale-95 transition ${
+              bloqueoInfo.predecesoraVencida
+                ? 'border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300'
+                : 'border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300'
+            }`}
+            title={`Bloqueada por ${bloqueoInfo.predecesorasBloqueantes.map((p) => `${p.codigo} (${p.nombre})`).join(', ')} — Clic para abrir`}
           >
-            <Lock className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span className="truncate">Req {dep.codigo}</span>
-          </span>
-        ))}
+            {bloqueoInfo.predecesoraVencida ? (
+              <AlertTriangle className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Lock className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span className="truncate">
+              Bloqueada · {bloqueoInfo.predecesorasBloqueantes[0].codigo}
+              {bloqueoInfo.predecesorasBloqueantes.length > 1
+                ? ` +${bloqueoInfo.predecesorasBloqueantes.length - 1}`
+                : ''}
+            </span>
+          </button>
+        ) : (
+          /* Chips Dependencias / Bloqueos (Req) cuando no hay bloqueo activo pendiente */
+          dependenciasResueltas.map((dep) => (
+            <span
+              key={dep.codigo}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-[11px] font-mono tabular-nums text-amber-300 max-w-full"
+              title={`Requiere: ${dep.codigo} · ${dep.nombre}`}
+            >
+              <Lock className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate">Req {dep.codigo}</span>
+            </span>
+          ))
+        )}
 
         {/* Chip Presupuesto / Costo S/ */}
         {costoTotalPen > 0 && (
@@ -398,6 +745,52 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
           </span>
         )}
       </div>
+
+      {/* Checklist Inline de Subtareas Expandible (REQ-KANBAN-05) */}
+      <AnimatePresence initial={false}>
+        {subtareasExpandidas && totalSubs > 0 && (
+          <motion.div
+            key="inline-subtareas"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0, transition: { duration: DURATION_MICRO, ease: EASE_IOS } }}
+            exit={{ opacity: 0, y: -4, transition: { duration: 0.11, ease: EASE_IOS_EXIT } }}
+            onClick={(e) => e.stopPropagation()}
+            className="pt-2 border-t border-slate-800/60 space-y-1 will-change-[transform,opacity]"
+          >
+            {listaSubtareasOrdenada.map((sub, idx) => (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleToggleSubtareaInline(sub);
+                }}
+                className="min-h-[36px] w-full px-2 py-1 rounded-lg bg-[#040711]/60 hover:bg-slate-900/80 border border-slate-800/60 flex items-center gap-2 text-left transition-colors cursor-pointer active:scale-[0.99]"
+              >
+                <span
+                  className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+                    sub.completado
+                      ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400'
+                      : 'border-slate-600 bg-slate-900/80 text-transparent'
+                  }`}
+                >
+                  {sub.completado && <Check className="w-3 h-3" strokeWidth={2.25} aria-hidden="true" />}
+                </span>
+                <span className="font-mono tabular-nums text-[10px] text-slate-500 shrink-0">
+                  #{idx + 1}
+                </span>
+                <span
+                  className={`text-xs leading-snug truncate ${
+                    sub.completado ? 'line-through text-slate-500' : 'text-slate-200'
+                  }`}
+                >
+                  {sub.descripcion_paso}
+                </span>
+              </button>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Micro-Botonera Táctica de Estado (Preservada 100%, contraste Cobalt oscuro) */}
       <div className="pt-2 border-t border-slate-800/80" onClick={(e) => e.stopPropagation()}>
@@ -433,6 +826,31 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
               <span>Iniciar</span>
               <Zap className="w-3.5 h-3.5 text-amber-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             </button>
+            {onIniciarPomodoro && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onIniciarPomodoro(tar);
+                }}
+                className={`min-h-[32px] px-2 rounded-lg border font-sans text-[11px] font-medium inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer active:scale-95 transition ${
+                  pomodoroActivoEnEstaTarjeta
+                    ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+                    : 'bg-[#040711]/50 hover:bg-sky-500/15 border-slate-800/80 hover:border-sky-500/40 text-slate-300 hover:text-sky-300'
+                }`}
+                title={pomodoroActivoEnEstaTarjeta ? 'Pomodoro en foco' : 'Iniciar Pomodoro y pasar a En Proceso'}
+                aria-label={pomodoroActivoEnEstaTarjeta ? 'En foco' : 'Iniciar Pomodoro'}
+              >
+                {pomodoroActivoEnEstaTarjeta ? (
+                  <>
+                    <Timer className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>En foco</span>
+                  </>
+                ) : (
+                  <Play className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </button>
+            )}
           </div>
         )}
 
@@ -447,6 +865,31 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
             >
               <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
             </button>
+            {onIniciarPomodoro && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onIniciarPomodoro(tar);
+                }}
+                className={`min-h-[32px] px-2 rounded-lg border font-sans text-[11px] font-medium inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer active:scale-95 transition ${
+                  pomodoroActivoEnEstaTarjeta
+                    ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+                    : 'bg-[#040711]/50 hover:bg-sky-500/15 border-slate-800/80 hover:border-sky-500/40 text-slate-300 hover:text-sky-300'
+                }`}
+                title={pomodoroActivoEnEstaTarjeta ? 'Pomodoro en foco' : 'Iniciar bloque Pomodoro'}
+                aria-label={pomodoroActivoEnEstaTarjeta ? 'En foco' : 'Iniciar Pomodoro'}
+              >
+                {pomodoroActivoEnEstaTarjeta ? (
+                  <>
+                    <Timer className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>En foco</span>
+                  </>
+                ) : (
+                  <Play className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onMoverTareaAEstado(tar, '04_Completado')}
@@ -472,6 +915,230 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
         )}
       </div>
     </div>
+    </motion.div>
+
+    {/* Bottom Sheet: Salto Directo de Estado (REQ-KANBAN-05) */}
+    {sheetEstadoAbierto && typeof document !== 'undefined' && createPortal(
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Cambiar estado de la tarea"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (e.target === e.currentTarget) setSheetEstadoAbierto(false);
+        }}
+        className="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      >
+        <motion.div
+          initial={{ opacity: 0, y: 24 }}
+          animate={{ opacity: 1, y: 0, transition: SPRING_IOS_SHEET }}
+          onClick={(e) => e.stopPropagation()}
+          className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-800/60 shadow-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-3 text-slate-100"
+        >
+          <div className="w-10 h-1 bg-slate-700 rounded-full mx-auto sm:hidden" />
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="font-mono tabular-nums text-[10px] text-sky-300 font-bold">
+                {tar.codigo_legado}
+              </span>
+              <h3 className="text-sm font-semibold text-slate-100 truncate">Cambiar estado</h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSheetEstadoAbierto(false)}
+              className="min-h-[40px] min-w-[40px] rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/70 flex items-center justify-center cursor-pointer"
+              aria-label="Cerrar selector de estado"
+            >
+              <X className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="space-y-1.5">
+            {ESTADOS_SALTO_RAPIDO.map((opt) => {
+              const actual = colId === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setSheetEstadoAbierto(false);
+                    if (!actual) {
+                      onMoverTareaAEstado(tar, opt.id);
+                    }
+                  }}
+                  className={`min-h-[44px] w-full px-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer active:scale-[0.99] transition ${
+                    actual
+                      ? 'bg-sky-950/40 border-sky-500/40 text-sky-200'
+                      : 'bg-[#040711]/50 border-slate-800/60 hover:border-slate-700 text-slate-200'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    {opt.id === '01_Backlog' && <Layers className={`w-4 h-4 ${opt.colorClass}`} strokeWidth={1.75} aria-hidden="true" />}
+                    {opt.id === '02_Por_Hacer' && <CircleDot className={`w-4 h-4 ${opt.colorClass}`} strokeWidth={1.75} aria-hidden="true" />}
+                    {opt.id === '03_En_Proceso' && <Zap className={`w-4 h-4 ${opt.colorClass}`} strokeWidth={1.75} aria-hidden="true" />}
+                    {opt.id === '04_Completado' && <CheckCircle2 className={`w-4 h-4 ${opt.colorClass}`} strokeWidth={1.75} aria-hidden="true" />}
+                    <span>{opt.label}</span>
+                  </span>
+                  {actual && <Check className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={2} aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </div>
+        </motion.div>
+      </div>,
+      document.body
+    )}
+
+    {/* Bottom Sheet: Acciones Rápidas (Swipe Izquierda <768px — REQ-KANBAN-05) */}
+    {sheetAccionesAbierto && typeof document !== 'undefined' && createPortal(
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Acciones rápidas de tarea"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (e.target === e.currentTarget) setSheetAccionesAbierto(false);
+        }}
+        className="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      >
+        <motion.div
+          initial={{ opacity: 0, y: 24 }}
+          animate={{ opacity: 1, y: 0, transition: SPRING_IOS_SHEET }}
+          onClick={(e) => e.stopPropagation()}
+          className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-800/60 shadow-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-4 text-slate-100"
+        >
+          <div className="w-10 h-1 bg-slate-700 rounded-full mx-auto sm:hidden" />
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="font-mono tabular-nums text-[10px] text-sky-300 font-bold">
+                {tar.codigo_legado}
+              </span>
+              <h3 className="text-sm font-semibold text-slate-100 truncate">{tar.nombre}</h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSheetAccionesAbierto(false)}
+              className="min-h-[40px] min-w-[40px] rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/70 flex items-center justify-center cursor-pointer"
+              aria-label="Cerrar acciones rápidas"
+            >
+              <X className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* Iniciar Pomodoro (REQ-KANBAN-08) */}
+          {tar.estado !== '04_Completado' && onIniciarPomodoro && (
+            <button
+              type="button"
+              onClick={() => {
+                setSheetAccionesAbierto(false);
+                onIniciarPomodoro(tar);
+              }}
+              className={`min-h-[44px] w-full px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition ${
+                pomodoroActivoEnEstaTarjeta
+                  ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+                  : 'bg-sky-500/15 hover:bg-sky-500/25 border-sky-500/35 text-sky-200'
+              }`}
+            >
+              {pomodoroActivoEnEstaTarjeta ? (
+                <>
+                  <Timer className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>En foco</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Iniciar Pomodoro</span>
+                </>
+              )}
+            </button>
+          )}
+
+          {/* Reprogramar rápido */}
+          {onReprogramarFecha && (
+            <div className="space-y-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 inline-flex items-center gap-1.5">
+                <CalendarClock className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                <span>Reprogramar</span>
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { label: 'Hoy', dias: 0 },
+                    { label: 'Mañana', dias: 1 },
+                    { label: '+1 sem', dias: 7 }
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      setSheetAccionesAbierto(false);
+                      onReprogramarFecha(tar.id, calcularFechaDesplazadaIso(item.dias));
+                    }}
+                    className="min-h-[44px] px-2 rounded-xl bg-[#040711]/60 hover:bg-sky-500/15 border border-slate-800/70 hover:border-sky-500/40 text-xs font-semibold text-slate-200 hover:text-sky-200 cursor-pointer active:scale-95 transition"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Cambiar estado */}
+          <div className="space-y-1.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 inline-flex items-center gap-1.5">
+              <ArrowRightLeft className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+              <span>Cambiar estado</span>
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {ESTADOS_SALTO_RAPIDO.map((opt) => {
+                const actual = colId === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      setSheetAccionesAbierto(false);
+                      if (!actual) {
+                        onMoverTareaAEstado(tar, opt.id);
+                      }
+                    }}
+                    className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition ${
+                      actual
+                        ? 'bg-sky-950/40 border-sky-500/40 text-sky-200'
+                        : 'bg-[#040711]/60 border-slate-800/70 hover:border-slate-700 text-slate-200'
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Archivar */}
+          <div className="pt-2 border-t border-slate-800/60">
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                setSheetAccionesAbierto(false);
+                onArchivarTarea(tar);
+              }}
+              className="min-h-[44px] w-full px-3 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition"
+            >
+              <Archive className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+              <span>Archivar tarea</span>
+            </button>
+          </div>
+        </motion.div>
+      </div>,
+      document.body
+    )}
+    </>
   );
 };
 

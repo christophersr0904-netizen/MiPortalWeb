@@ -37,6 +37,8 @@ export async function crearIngresoDetallado(
     id: idFinal,
     user_id: datos.user_id || '00000000-0000-0000-0000-000000000001',
     codigo_legado: codigoLegado,
+    id_proyecto: datos.id_proyecto || undefined,
+    id_origen_vinculado: datos.id_origen_vinculado || undefined,
     tipo_origen: datos.tipo_origen || 'Honorario',
     categoria_ingreso: datos.categoria_ingreso || 'Principal',
     fecha_ingreso: datos.fecha_ingreso || nowIso.split('T')[0],

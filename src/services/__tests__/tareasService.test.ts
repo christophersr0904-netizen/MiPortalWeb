@@ -9,25 +9,28 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import type { TareaRecord } from '../../types';
+import type { ActividadPersonal, IdeaRecord, TareaRecord } from '../../types';
 
 const memoryTareas = new Map<string, TareaRecord>();
-const memoryTombstones: any[] = [];
+const memoryActividades = new Map<string, ActividadPersonal>();
+const memoryIdeas = new Map<string, IdeaRecord>();
+const memoryGastos = new Map<string, { id: string; tipo_origen?: string; id_origen_vinculado?: string; id_tarea?: string; sync_status?: string; updated_at?: string }>();
+const memoryTombstones: Array<Record<string, unknown>> = [];
 
 vi.mock('../../db/db', () => ({
   db: {
     tareas: {
       toArray: vi.fn(async () => Array.from(memoryTareas.values())),
-      add: vi.fn(async (item: any) => {
+      add: vi.fn(async (item: TareaRecord) => {
         memoryTareas.set(item.id, item);
         return item.id;
       }),
-      put: vi.fn(async (item: any) => {
+      put: vi.fn(async (item: TareaRecord) => {
         memoryTareas.set(item.id, item);
         return item.id;
       }),
-      get: vi.fn(async (id: any) => memoryTareas.get(id)),
-      update: vi.fn(async (id: any, changes: any) => {
+      get: vi.fn(async (id: string) => memoryTareas.get(id)),
+      update: vi.fn(async (id: string, changes: Partial<TareaRecord>) => {
         const existing = memoryTareas.get(id);
         if (existing) {
           const updated = { ...existing, ...changes };
@@ -35,9 +38,25 @@ vi.mock('../../db/db', () => ({
         }
         return 1;
       }),
-      delete: vi.fn(async (id: any) => {
+      delete: vi.fn(async (id: string) => {
         memoryTareas.delete(id);
       })
+    },
+    actividades_personales: {
+      toArray: vi.fn(async () => Array.from(memoryActividades.values())),
+      add: vi.fn(async (item: ActividadPersonal) => {
+        memoryActividades.set(item.id, item);
+        return item.id;
+      }),
+      get: vi.fn(async (id: string) => memoryActividades.get(id))
+    },
+    ideas: {
+      toArray: vi.fn(async () => Array.from(memoryIdeas.values())),
+      add: vi.fn(async (item: IdeaRecord) => {
+        memoryIdeas.set(item.id, item);
+        return item.id;
+      }),
+      get: vi.fn(async (id: string) => memoryIdeas.get(id))
     },
     subtareas_pasos: {
       add: vi.fn(async () => 'sub_1'),
@@ -54,10 +73,27 @@ vi.mock('../../db/db', () => ({
         }))
       }))
     },
+    gastos: {
+      where: vi.fn(() => ({
+        equals: vi.fn((val: string) => ({
+          toArray: vi.fn(async () => Array.from(memoryGastos.values()).filter((g) => g.id_origen_vinculado === val))
+        })),
+        anyOf: vi.fn((vals: string[]) => ({
+          toArray: vi.fn(async () => Array.from(memoryGastos.values()).filter((g) => g.id_origen_vinculado && vals.includes(g.id_origen_vinculado)))
+        }))
+      })),
+      update: vi.fn(async (id: string, changes: Record<string, unknown>) => {
+        const existing = memoryGastos.get(id);
+        if (existing) {
+          memoryGastos.set(id, { ...existing, ...changes });
+        }
+        return 1;
+      })
+    },
     tombstones: {
-      put: vi.fn(async (t: any) => {
+      put: vi.fn(async (t: Record<string, unknown>) => {
         memoryTombstones.push(t);
-        return t.id;
+        return String(t.id ?? '');
       })
     },
     isOpen: vi.fn().mockReturnValue(true)
@@ -79,7 +115,13 @@ vi.mock('../syncManager', () => ({
   }
 }));
 
-import { crearTarea, actualizarTarea, eliminarTarea } from '../tareasService';
+import {
+  crearTarea,
+  actualizarTarea,
+  eliminarTarea,
+  convertirTareaAHabito,
+  convertirTareaAIdea
+} from '../tareasService';
 import { syncManager } from '../syncManager';
 import * as calendarSyncService from '../calendarSyncService';
 
@@ -87,6 +129,9 @@ describe('tareasService Omni-Sincronización y Calendar Polimórfico [REQ-SYNC-4
   beforeEach(() => {
     vi.clearAllMocks();
     memoryTareas.clear();
+    memoryActividades.clear();
+    memoryIdeas.clear();
+    memoryGastos.clear();
     memoryTombstones.length = 0;
   });
 
@@ -217,5 +262,100 @@ describe('tareasService Omni-Sincronización y Calendar Polimórfico [REQ-SYNC-4
     expect(tareaCompletada.estado_tarea).toBe('04_Completado');
     expect(tareaCompletada.fecha_completado).toBeDefined();
     expect(sincronizarSpy).not.toHaveBeenCalled();
+  });
+
+  it('5. REQ-KANBAN-02: eliminarTarea desvincula gastos con tipo_origen TAREA_PROYECTO limpiando id_origen_vinculado e id_tarea', async () => {
+    const { tarea } = await crearTarea({
+      nombre_tarea_actividad: 'Tarea con gasto vinculado',
+      proyecto_codigo: 'PRO-001',
+      agendado_calendar: 'No'
+    });
+
+    memoryGastos.set('gas-uuid-1', {
+      id: 'gas-uuid-1',
+      tipo_origen: 'TAREA_PROYECTO',
+      id_origen_vinculado: tarea.codigo_legado,
+      id_tarea: tarea.codigo_legado,
+      sync_status: 'synced'
+    });
+
+    await eliminarTarea(tarea.id, tarea.codigo_legado);
+
+    const gastoActualizado = memoryGastos.get('gas-uuid-1');
+    expect(gastoActualizado).toBeDefined();
+    expect(gastoActualizado?.id_origen_vinculado).toBeUndefined();
+    expect(gastoActualizado?.id_tarea).toBeUndefined();
+    expect(gastoActualizado?.tipo_origen).toBeUndefined();
+    expect(gastoActualizado?.sync_status).toBe('pending');
+  });
+
+  it('6. REQ-KANBAN-09: convertirTareaAHabito crea ACT-XXX pending, archiva tarea origen sin tombstone y limpia evento GCal si existía', async () => {
+    const { tarea } = await crearTarea({
+      nombre_tarea_actividad: 'Meditar 20 minutos',
+      proyecto_codigo: 'PRO-001',
+      estado_tarea: '01_Backlog',
+      fecha_programada: '2026-12-11',
+      hora_inicio: '07:00',
+      horas_estimadas: 0.5,
+      notas_impedimentos: 'Respiración guiada',
+      agendado_calendar: 'No'
+    });
+    memoryTareas.set(tarea.id, { ...tarea, id_evento_calendar: 'gcal-ev-123' });
+
+    const deleteCalSpy = vi
+      .spyOn(calendarSyncService, 'sincronizarTareaCalendar')
+      .mockResolvedValue({ success: true });
+
+    const { actividadId, codigoLegado } = await convertirTareaAHabito(tarea.id);
+
+    expect(codigoLegado).toMatch(/^ACT-\d{3,}$/);
+    const actCreada = memoryActividades.get(actividadId);
+    expect(actCreada).toBeDefined();
+    expect(actCreada?.nombre_actividad).toBe('Meditar 20 minutos');
+    expect(actCreada?.tipo_compromiso).toBe('HABITUAL');
+    expect(actCreada?.estado).toBe('01_Backlog');
+    expect(actCreada?.racha_actual).toBe(0);
+    expect(actCreada?.agendado_calendar).toBe('No');
+    expect(actCreada?.notas_checklist).toBe('Respiración guiada');
+    expect(actCreada?.sync_status).toBe('pending');
+
+    const tareaArchivada = memoryTareas.get(tarea.id);
+    expect(tareaArchivada?.estado_tarea).toBe('05_Archivado');
+    expect(tareaArchivada?.archivado).toBe(true);
+    expect(tareaArchivada?.agendado_calendar).toBe('No');
+    expect(tareaArchivada?.id_evento_calendar).toBe('');
+    expect(tareaArchivada?.sync_status).toBe('pending');
+    expect(memoryTombstones).toHaveLength(0);
+    expect(deleteCalSpy).toHaveBeenCalledWith(expect.objectContaining({ id: tarea.id }), 'DELETE');
+    expect(syncManager.syncPendingRecords).toHaveBeenCalled();
+  });
+
+  it('7. REQ-KANBAN-09: convertirTareaAIdea crea IDE-YYMMDD-XXXX pending en Inbox y archiva tarea origen sin tombstone', async () => {
+    const { tarea } = await crearTarea({
+      nombre_tarea_actividad: 'Explorar integración Notion',
+      proyecto_codigo: 'PRO-002',
+      estado_tarea: '02_Por_Hacer',
+      notas_impedimentos: 'Evaluar API webhooks',
+      agendado_calendar: 'No'
+    });
+
+    const { ideaId, codigoLegado } = await convertirTareaAIdea(tarea.id);
+
+    expect(codigoLegado).toMatch(/^IDE-\d{6}-[A-Z0-9]{4}$/);
+    const ideaCreada = memoryIdeas.get(ideaId);
+    expect(ideaCreada).toBeDefined();
+    expect(ideaCreada?.enunciado_idea).toBe('Explorar integración Notion');
+    expect(ideaCreada?.detalle_contexto).toContain('Evaluar API webhooks');
+    expect(ideaCreada?.detalle_contexto).toContain(`[Devuelta desde ${tarea.codigo_legado}]`);
+    expect(ideaCreada?.tipo_captura).toBe('TEXTO');
+    expect(ideaCreada?.estado).toBe('CAPTURA');
+    expect(ideaCreada?.sync_status).toBe('pending');
+
+    const tareaArchivada = memoryTareas.get(tarea.id);
+    expect(tareaArchivada?.estado_tarea).toBe('05_Archivado');
+    expect(tareaArchivada?.archivado).toBe(true);
+    expect(tareaArchivada?.sync_status).toBe('pending');
+    expect(memoryTombstones).toHaveLength(0);
+    expect(syncManager.syncPendingRecords).toHaveBeenCalled();
   });
 });

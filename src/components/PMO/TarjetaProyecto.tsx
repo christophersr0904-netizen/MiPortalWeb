@@ -5,18 +5,36 @@ import {
   Calendar,
   Wallet,
   ExternalLink,
+  Columns3,
   Plus,
   Edit3,
   Trash2
 } from 'lucide-react';
 import type { CanonicalProyecto } from '../../utils/entityNormalizer';
+import { obtenerSimboloMoneda } from '../../utils/monedaHelpers';
 import { BadgeNotasVinculadas } from '../Notas/BadgeNotasVinculadas';
 import { IconoCategoriaIniciativa } from './IconoCategoriaIniciativa';
+
+function calcularProgresoTemporalTarjeta(fechaInicio?: string, fechaFin?: string): number {
+  const fInicio = fechaInicio ? new Date(fechaInicio).getTime() : 0;
+  const fFin = fechaFin ? new Date(fechaFin).getTime() : 0;
+  const fHoy = Date.now();
+  if (fFin > 0 && fHoy >= fFin) return 100;
+  if (fInicio > 0 && fFin > fInicio) {
+    return Math.min(100, Math.max(0, Math.round(((fHoy - fInicio) / (fFin - fInicio)) * 100)));
+  }
+  return 0;
+}
 
 export interface TarjetaProyectoProps {
   proyecto: CanonicalProyecto;
   resumenTareas: { total: number; completadas: number };
+  progresoTemporal?: number;
+  ingresosCobrados?: number;
+  balanceNeto?: number;
+  roiPct?: number | null;
   onSeleccionarProyecto: (id: string) => void;
+  onAbrirEnKanban?: (proyectoCodigo: string) => void;
   onAñadirTarea: (proyectoCodigo: string) => void;
   onEditarProyecto: (id: string) => void;
   onEliminarProyecto: (proyecto: CanonicalProyecto) => void;
@@ -26,7 +44,12 @@ export const TarjetaProyecto: React.FC<TarjetaProyectoProps> = React.memo(
   ({
     proyecto: p,
     resumenTareas,
+    progresoTemporal,
+    ingresosCobrados,
+    balanceNeto,
+    roiPct,
     onSeleccionarProyecto,
+    onAbrirEnKanban,
     onAñadirTarea,
     onEditarProyecto,
     onEliminarProyecto
@@ -35,12 +58,16 @@ export const TarjetaProyecto: React.FC<TarjetaProyectoProps> = React.memo(
     const tComp = resumenTareas.completadas;
 
     const avReal = p.avance_pct || 0;
-    const avPlan = 60; // Proyectado referencial estándar
+    const avPlan =
+      progresoTemporal !== undefined
+        ? progresoTemporal
+        : calcularProgresoTemporalTarjeta(p.fecha_inicio, p.fecha_fin);
 
     const bac = p.presupuesto || 0;
     const ac = p.costo_real || 0;
     const burn = bac > 0 ? Math.round((ac / bac) * 100) : 0;
     const varianza = bac > 0 ? bac - ac : 0;
+    const simboloMoneda = obtenerSimboloMoneda(p.raw?.moneda_base);
 
     const h = String(p.health_status || '').toLowerCase();
     const isCrit = h.includes('bloqueado') || h.includes('crítico') || h.includes('critico');
@@ -123,7 +150,7 @@ export const TarjetaProyecto: React.FC<TarjetaProyectoProps> = React.memo(
                 Avance Real: <b className="text-sky-400 font-bold">{avReal}%</b>
               </span>
               <span className="text-[11px] text-slate-400">
-                Meta: {avPlan}%
+                Cronog.: {avPlan}% t
               </span>
             </div>
             <div className="w-full h-2 bg-slate-800/70 rounded-full overflow-hidden relative">
@@ -173,12 +200,12 @@ export const TarjetaProyecto: React.FC<TarjetaProyectoProps> = React.memo(
                 <span>
                   BAC:{' '}
                   <b className="text-slate-200">
-                    S/ {bac.toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                    {simboloMoneda} {bac.toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                   </b>
                 </span>
               </span>
               <span className={ac > bac ? 'text-rose-400 font-bold' : 'text-slate-200 font-semibold'}>
-                Real: S/ {ac.toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                Real: {simboloMoneda} {ac.toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
               </span>
             </div>
 
@@ -210,15 +237,46 @@ export const TarjetaProyecto: React.FC<TarjetaProyectoProps> = React.memo(
                 <b className={varianza >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
                   {bac > 0
                     ? varianza >= 0
-                      ? `+S/ ${varianza.toFixed(1)}`
-                      : `-S/ ${Math.abs(varianza).toFixed(1)}`
+                      ? `+${simboloMoneda} ${varianza.toFixed(1)}`
+                      : `-${simboloMoneda} ${Math.abs(varianza).toFixed(1)}`
                     : 'Sin Tope'}
                 </b>
               </span>
               <span>
-                Saldo: S/ {Math.max(0, bac - ac).toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                Saldo: {simboloMoneda} {Math.max(0, bac - ac).toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
               </span>
             </div>
+
+            {typeof ingresosCobrados === 'number' && ingresosCobrados > 0 && (
+              <div className="flex justify-between items-center text-[10px] text-slate-400 mt-1.5 pt-1.5 border-t border-slate-800/70 flex-wrap gap-1.5 font-mono tabular-nums">
+                <span>
+                  Ingresos:{' '}
+                  <b className="text-emerald-300 font-semibold">
+                    {simboloMoneda}{' '}
+                    {ingresosCobrados.toLocaleString('es-PE', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                  </b>
+                </span>
+                {typeof balanceNeto === 'number' && (
+                  <span>
+                    Neto:{' '}
+                    <b className={balanceNeto >= 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                      {balanceNeto >= 0 ? '+' : '-'}
+                      {simboloMoneda}{' '}
+                      {Math.abs(balanceNeto).toLocaleString('es-PE', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                    </b>
+                  </span>
+                )}
+                {roiPct !== null && roiPct !== undefined && (
+                  <span>
+                    ROI:{' '}
+                    <b className={roiPct >= 0 ? 'text-sky-300 font-bold' : 'text-amber-300 font-bold'}>
+                      {roiPct > 0 ? '+' : ''}
+                      {roiPct.toFixed(1)}%
+                    </b>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -235,6 +293,22 @@ export const TarjetaProyecto: React.FC<TarjetaProyectoProps> = React.memo(
             <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
             <span>Ver Detalle 360°</span>
           </button>
+
+          {onAbrirEnKanban && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onAbrirEnKanban(p.codigo_legado);
+              }}
+              className="min-h-[40px] px-2.5 flex items-center justify-center gap-1 rounded-xl border border-slate-800/80 bg-[#040711]/50 text-slate-300 hover:text-sky-300 hover:border-sky-500/40 text-xs font-semibold transition-colors shrink-0 cursor-pointer"
+              title={`Abrir ${p.codigo_legado} en Tablero Kanban`}
+              aria-label={`Abrir ${p.codigo_legado} en Kanban`}
+            >
+              <Columns3 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+              <span className="hidden sm:inline">Kanban</span>
+            </button>
+          )}
 
           <button
             type="button"

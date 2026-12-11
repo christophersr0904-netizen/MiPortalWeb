@@ -81,14 +81,29 @@ export const UndoToastContainer: React.FC = () => {
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setActiveToasts((prev) => prev.filter((item) => item.id !== t.id))}
-              className="motion-ios-tactile p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800/50 transition cursor-pointer"
-              title="Cerrar"
-            >
-              <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {t.accion && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    t.accion?.onClick();
+                    setActiveToasts((prev) => prev.filter((item) => item.id !== t.id));
+                  }}
+                  className="motion-ios-tactile min-h-[32px] px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 text-xs font-semibold transition cursor-pointer"
+                >
+                  {t.accion.etiqueta}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setActiveToasts((prev) => prev.filter((item) => item.id !== t.id))}
+                className="motion-ios-tactile p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800/50 transition cursor-pointer"
+                title="Cerrar"
+              >
+                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+            </div>
 
             {/* Micro-indicador de vida */}
             <div

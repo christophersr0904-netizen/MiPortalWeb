@@ -9,7 +9,13 @@
  */
 
 import React from 'react';
-import { TrendingUp, Sparkles } from 'lucide-react';
+import { TrendingUp, Sparkles, Plus, Wallet, Calendar } from 'lucide-react';
+import type { IngresoRecord } from '../../../types';
+import {
+  esIngresoCobrado,
+  obtenerMontoIngresoProyecto,
+  type RentabilidadProyecto
+} from '../../../utils/finanzasProyectoHelpers';
 
 export interface EsfuerzoDesviacionProyecto {
   real: number;
@@ -34,6 +40,11 @@ export interface PanelEVMProyectoProps {
   esfuerzoDesviacionProyecto: EsfuerzoDesviacionProyecto;
   dictamenPmo: string;
   vac: number;
+  rentabilidad?: RentabilidadProyecto;
+  ingresosProyecto?: IngresoRecord[];
+  simboloMoneda?: string;
+  onNuevoIngreso?: () => void;
+  onEditarIngreso?: (ingreso: IngresoRecord) => void;
 }
 
 export const PanelEVMProyecto: React.FC<PanelEVMProyectoProps> = ({
@@ -52,7 +63,12 @@ export const PanelEVMProyecto: React.FC<PanelEVMProyectoProps> = ({
   conteoTareasConDesfase,
   esfuerzoDesviacionProyecto,
   dictamenPmo,
-  vac
+  vac,
+  rentabilidad,
+  ingresosProyecto = [],
+  simboloMoneda = 'S/',
+  onNuevoIngreso,
+  onEditarIngreso
 }) => {
   return (
     <div className="space-y-5">
@@ -234,6 +250,155 @@ export const PanelEVMProyecto: React.FC<PanelEVMProyectoProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Bloque Dual: Rentabilidad, Ingresos y ROI del Proyecto (REQ-PORTAFOLIO-04) */}
+      {rentabilidad && (
+        <div className="portal-surface bg-[#0D1526]/90 p-5 rounded-2xl border border-slate-800/80 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
+            <div className="space-y-0.5">
+              <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+                <Wallet className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>Rentabilidad, Ingresos y ROI</span>
+              </h3>
+              <p className="text-xs text-slate-400">
+                Flujo de ingresos vinculados al proyecto frente al costo real ejecutado (AC).
+              </p>
+            </div>
+            {onNuevoIngreso && (
+              <button
+                type="button"
+                onClick={onNuevoIngreso}
+                className="min-h-[36px] px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer active:scale-95"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>Registrar Ingreso</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 font-mono tabular-nums">
+            <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1">
+              <span className="text-[10px] font-sans uppercase tracking-wider text-slate-400 block">
+                Ingresos Cobrados
+              </span>
+              <div className="text-sm md:text-base font-bold text-emerald-400">
+                {simboloMoneda} {rentabilidad.ingresosCobrados.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </div>
+            </div>
+
+            <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1">
+              <span className="text-[10px] font-sans uppercase tracking-wider text-slate-400 block">
+                Por Cobrar
+              </span>
+              <div className="text-sm md:text-base font-bold text-amber-300">
+                {simboloMoneda} {rentabilidad.ingresosPendientes.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </div>
+            </div>
+
+            <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1">
+              <span className="text-[10px] font-sans uppercase tracking-wider text-slate-400 block">
+                Balance Neto Real
+              </span>
+              <div
+                className={`text-sm md:text-base font-bold ${
+                  rentabilidad.balanceNetoReal >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {rentabilidad.balanceNetoReal >= 0 ? '+' : '-'}
+                {simboloMoneda}{' '}
+                {Math.abs(rentabilidad.balanceNetoReal).toLocaleString('es-PE', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2
+                })}
+              </div>
+            </div>
+
+            <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1">
+              <span className="text-[10px] font-sans uppercase tracking-wider text-slate-400 block">
+                Margen %
+              </span>
+              <div
+                className={`text-sm md:text-base font-bold ${
+                  rentabilidad.margenPct === null
+                    ? 'text-slate-500'
+                    : rentabilidad.margenPct >= 0
+                      ? 'text-sky-300'
+                      : 'text-rose-400'
+                }`}
+              >
+                {rentabilidad.margenPct !== null ? `${rentabilidad.margenPct.toFixed(1)}%` : '—'}
+              </div>
+            </div>
+
+            <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 col-span-2 md:col-span-1">
+              <span className="text-[10px] font-sans uppercase tracking-wider text-slate-400 block">
+                ROI %
+              </span>
+              <div
+                className={`text-sm md:text-base font-bold ${
+                  rentabilidad.roiPct === null
+                    ? 'text-slate-500'
+                    : rentabilidad.roiPct >= 0
+                      ? 'text-emerald-400'
+                      : 'text-rose-400'
+                }`}
+              >
+                {rentabilidad.roiPct !== null
+                  ? `${rentabilidad.roiPct > 0 ? '+' : ''}${rentabilidad.roiPct.toFixed(1)}%`
+                  : '—'}
+              </div>
+            </div>
+          </div>
+
+          {ingresosProyecto.length === 0 ? (
+            <p className="text-xs text-slate-500 italic py-2">
+              Proyecto de costo puro o sin ingresos vinculados aún.
+            </p>
+          ) : (
+            <div className="space-y-1.5 pt-1">
+              {ingresosProyecto.map((ing) => {
+                const cobrado = esIngresoCobrado(ing);
+                const monto = obtenerMontoIngresoProyecto(ing);
+                return (
+                  <button
+                    key={ing.id}
+                    type="button"
+                    onClick={() => onEditarIngreso?.(ing)}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#040711]/60 hover:bg-slate-900/80 border border-slate-800/70 hover:border-emerald-500/35 flex items-center justify-between gap-3 text-left transition cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-slate-100 truncate">
+                        {ing.descripcion_ingreso || ing.codigo_legado}
+                      </p>
+                      <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono tabular-nums mt-0.5">
+                        <span>{ing.codigo_legado}</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="w-2.5 h-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          <span>{ing.fecha_ingreso || '-'}</span>
+                        </span>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 font-mono tabular-nums">
+                      <div className="text-xs font-bold text-emerald-300">
+                        +{simboloMoneda} {monto.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </div>
+                      <span
+                        className={`inline-block text-[9px] px-1.5 py-0.5 rounded font-bold uppercase border ${
+                          cobrado
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                        }`}
+                      >
+                        {cobrado ? 'Cobrado' : 'Pendiente'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Curva S Vectorial y Diagnóstico Ejecutivo */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

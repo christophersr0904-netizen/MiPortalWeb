@@ -22,6 +22,47 @@ interface WindowConWebkitAudio extends Window {
 
 type TareaConHorasLegacy = TareaRecord & { Horas_Reales?: number };
 
+/**
+ * Acredita tiempo real de foco (en segundos) sobre `horas_reales` de una tarea
+ * en Dexie y dispara sincronización pendiente + snapshot del puente local.
+ * Compartido entre Cockpit (`useCockpitPomodoro`) y Kanban (`PomodoroGlobalContext`).
+ */
+export async function acreditarHorasFocoEnTareaPorId(
+  tareaId: string,
+  duracionSegundos: number
+): Promise<number | null> {
+  const idLimpio = String(tareaId || '').trim();
+  if (!idLimpio || !Number.isFinite(duracionSegundos) || duracionSegundos <= 0) {
+    return null;
+  }
+
+  const incrementoHoras = Math.round((duracionSegundos / 3600) * 100) / 100;
+  if (incrementoHoras <= 0) return null;
+
+  try {
+    const tareaActual = (await db.tareas.get(idLimpio)) as TareaConHorasLegacy | undefined;
+    if (!tareaActual) return null;
+
+    const horasPrevias =
+      Number(tareaActual.horas_reales ?? tareaActual.Horas_Reales ?? 0) || 0;
+    const nuevasHorasReales = Math.round((horasPrevias + incrementoHoras) * 100) / 100;
+    const nowIso = new Date().toISOString();
+
+    await db.tareas.update(idLimpio, {
+      horas_reales: nuevasHorasReales,
+      sync_status: 'pending',
+      updated_at: nowIso
+    });
+
+    syncManager.syncPendingRecords().catch(() => {});
+    syncManager.guardarSnapshotEnPuenteLocal().catch(() => {});
+    return nuevasHorasReales;
+  } catch (err) {
+    console.warn('[Pomodoro FocusHours] Error al acreditar horas reales en Dexie:', err);
+    return null;
+  }
+}
+
 export type PerfilAlarma = 'zen' | 'digital' | 'cristal' | 'gong' | 'radar' | 'silencio';
 
 export const PERFILES_ALARMA: Array<{ id: PerfilAlarma; nombre: string; detalle: string }> = [
@@ -162,27 +203,7 @@ export function useCockpitPomodoro({
     const tareaId = String(itemFoco.raw?.id || itemFoco.id || '').trim();
     if (!tareaId) return;
 
-    try {
-      const tareaActual = (await db.tareas.get(tareaId)) as TareaConHorasLegacy | undefined;
-      if (!tareaActual) return;
-
-      const horasPrevias =
-        Number(tareaActual.horas_reales ?? tareaActual.Horas_Reales ?? 0) || 0;
-      const incrementoHoras = Math.round((duracionSegundos / 3600) * 100) / 100;
-      const nuevasHorasReales = Math.round((horasPrevias + incrementoHoras) * 100) / 100;
-      const nowIso = new Date().toISOString();
-
-      await db.tareas.update(tareaId, {
-        horas_reales: nuevasHorasReales,
-        sync_status: 'pending',
-        updated_at: nowIso
-      });
-
-      syncManager.syncPendingRecords().catch(() => {});
-      syncManager.guardarSnapshotEnPuenteLocal().catch(() => {});
-    } catch (err) {
-      console.warn('[Cockpit FocusHours] Error al acreditar horas reales en Dexie:', err);
-    }
+    await acreditarHorasFocoEnTareaPorId(tareaId, duracionSegundos);
   };
 
   const cerrarAudioActivo = () => {

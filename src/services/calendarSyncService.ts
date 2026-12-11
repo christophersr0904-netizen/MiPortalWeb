@@ -10,7 +10,7 @@
  */
 
 import { db } from '../db/db';
-import type { ActividadPersonal, AlcanceRecurrencia, TareaRecord, GastoRecord, IngresoRecord, CuotaRecord, DesktopWidgetBridge } from '../types';
+import type { ActividadPersonal, AlcanceRecurrencia, TareaRecord, HitoWbsRecord, GastoRecord, IngresoRecord, CuotaRecord, DesktopWidgetBridge } from '../types';
 import { syncManager } from './syncManager';
 import { esElementoArchivado } from '../utils/entityNormalizer';
 import {
@@ -55,7 +55,7 @@ export interface EntidadAgendable {
   id_evento_calendar?: string;
   notas_impedimentos?: string;
   notas_checklist?: string;
-  tipo_entidad?: 'ACTIVIDAD' | 'TAREA' | 'GASTO' | 'INGRESO' | 'CUOTA' | string;
+  tipo_entidad?: 'ACTIVIDAD' | 'TAREA' | 'GASTO' | 'INGRESO' | 'CUOTA' | 'HITO' | string;
   categoria_vida?: string;
   meta_macro_nombre?: string;
   proyecto_codigo?: string;
@@ -71,6 +71,7 @@ export type AgendableCalendarInput =
   | EntidadAgendable
   | ActividadPersonal
   | TareaRecord
+  | HitoWbsRecord
   | GastoRecord
   | IngresoRecord
   | CuotaRecord
@@ -171,24 +172,39 @@ const CLAVES_SUBCALENDARIOS_LEGACY = [
   'pmo_cal_id_MiPortalWeb - Proyectos'
 ] as const;
 
-function resolverTipoEntidadCalendar(act: EntidadAgendable): 'GASTO' | 'INGRESO' | 'CUOTA' | 'TAREA' | 'ACTIVIDAD' {
-  const tipoEntidad = String(act.tipo_entidad || '').toUpperCase();
-  const cod = String(act.codigo_legado || '').toUpperCase();
-  if (tipoEntidad === 'GASTO' || Boolean(act.descripcion_gasto) || cod.startsWith('GAS')) {
+export function resolverTipoEntidadCalendar(
+  act: AgendableCalendarInput
+): 'GASTO' | 'INGRESO' | 'CUOTA' | 'HITO' | 'TAREA' | 'ACTIVIDAD' {
+  const ent = act as unknown as EntidadAgendable;
+  const tipoEntidad = String(ent.tipo_entidad || '').toUpperCase();
+  const cod = String(ent.codigo_legado || '').toUpperCase();
+  if (tipoEntidad === 'GASTO' || Boolean(ent.descripcion_gasto) || cod.startsWith('GAS')) {
     return 'GASTO';
   }
-  if (tipoEntidad === 'INGRESO' || Boolean(act.descripcion_ingreso) || cod.startsWith('ING')) {
+  if (tipoEntidad === 'INGRESO' || Boolean(ent.descripcion_ingreso) || cod.startsWith('ING')) {
     return 'INGRESO';
   }
-  if (tipoEntidad === 'CUOTA' || Boolean(act.entidad_financiera) || cod.startsWith('CUO')) {
+  if (tipoEntidad === 'CUOTA' || Boolean(ent.entidad_financiera) || cod.startsWith('CUO')) {
     return 'CUOTA';
+  }
+  // GUARDIA ANTI-COLISIÓN POLIMÓRFICA (REQ-PORTAFOLIO-08):
+  // Evaluar 'HITO' estrictamente ANTES que 'TAREA' para que un HitoWbsRecord con proyecto_codigo nunca se clasifique como TAREA.
+  if (
+    tipoEntidad === 'HITO' ||
+    'nombre_elemento' in ent ||
+    'tipo_elemento_wbs' in ent ||
+    'wbs_code' in ent ||
+    cod.startsWith('HIT') ||
+    cod.startsWith('WP-')
+  ) {
+    return 'HITO';
   }
   if (
     tipoEntidad === 'TAREA' ||
     Boolean(
-      act.nombre_tarea_actividad ||
-        act.proyecto_codigo ||
-        act.hito_codigo ||
+      ent.nombre_tarea_actividad ||
+        ent.proyecto_codigo ||
+        ent.hito_codigo ||
         cod.startsWith('TAR')
     )
   ) {
@@ -217,6 +233,8 @@ async function leerEventIdDesdeDexie(actividad: AgendableCalendarInput): Promise
       rec = (await db.ingresos.get(actividadId)) as { id_evento_calendar?: string } | undefined;
     } else if (tipo === 'CUOTA' && db.cuotas && typeof db.cuotas.get === 'function') {
       rec = (await db.cuotas.get(actividadId)) as { id_evento_calendar?: string } | undefined;
+    } else if (tipo === 'HITO' && db.hitos_wbs && typeof db.hitos_wbs.get === 'function') {
+      rec = (await db.hitos_wbs.get(actividadId)) as { id_evento_calendar?: string } | undefined;
     } else if (tipo === 'TAREA' && db.tareas && typeof db.tareas.get === 'function') {
       rec = (await db.tareas.get(actividadId)) as { id_evento_calendar?: string } | undefined;
     } else if (tipo === 'ACTIVIDAD' && db.actividades_personales && typeof db.actividades_personales.get === 'function') {
@@ -914,51 +932,36 @@ async function persistirEventIdEnDexie(actividad: AgendableCalendarInput, eventI
   try {
     const eid = eventId ?? undefined;
     const now = new Date().toISOString();
-    const tipoEntidad = String(act.tipo_entidad || '').toUpperCase();
-    const cod = String(act.codigo_legado || '').toUpperCase();
+    const tipo = resolverTipoEntidadCalendar(act);
 
-    const isGasto =
-      tipoEntidad === 'GASTO' ||
-      Boolean(act.descripcion_gasto) ||
-      cod.startsWith('GAS');
-    const isIngreso =
-      tipoEntidad === 'INGRESO' ||
-      Boolean(act.descripcion_ingreso) ||
-      cod.startsWith('ING');
-    const isCuota =
-      tipoEntidad === 'CUOTA' ||
-      Boolean(act.entidad_financiera) ||
-      cod.startsWith('CUO');
-    const isTarea =
-      tipoEntidad === 'TAREA' ||
-      Boolean(
-        act.nombre_tarea_actividad ||
-          act.proyecto_codigo ||
-          act.hito_codigo ||
-          cod.startsWith('TAR')
-      );
-
-    if (isGasto && db.gastos && typeof db.gastos.update === 'function') {
+    if (tipo === 'GASTO' && db.gastos && typeof db.gastos.update === 'function') {
       await db.gastos.update(actividadId, {
         id_evento_calendar: eid,
         agendado_calendar: eventId ? 'Sí' : 'No',
         updated_at: now,
         sync_status: 'pending'
       } as unknown as Partial<GastoRecord>);
-    } else if (isIngreso && db.ingresos && typeof db.ingresos.update === 'function') {
+    } else if (tipo === 'INGRESO' && db.ingresos && typeof db.ingresos.update === 'function') {
       await db.ingresos.update(actividadId, {
         id_evento_calendar: eid,
         agendado_calendar: eventId ? 'Sí' : 'No',
         updated_at: now,
         sync_status: 'pending'
       } as unknown as Partial<IngresoRecord>);
-    } else if (isCuota && db.cuotas && typeof db.cuotas.update === 'function') {
+    } else if (tipo === 'CUOTA' && db.cuotas && typeof db.cuotas.update === 'function') {
       await db.cuotas.update(actividadId, {
         id_evento_calendar: eid,
         updated_at: now,
         sync_status: 'pending'
       });
-    } else if (isTarea && db.tareas && typeof db.tareas.update === 'function') {
+    } else if (tipo === 'HITO' && db.hitos_wbs && typeof db.hitos_wbs.update === 'function') {
+      await db.hitos_wbs.update(actividadId, {
+        id_evento_calendar: eid,
+        agendado_calendar: eventId ? 'Si' : 'No',
+        updated_at: now,
+        sync_status: 'pending'
+      });
+    } else if (tipo === 'TAREA' && db.tareas && typeof db.tareas.update === 'function') {
       await db.tareas.update(actividadId, {
         id_evento_calendar: eid,
         agendado_calendar: eventId ? 'Sí' : 'No',
@@ -1637,6 +1640,43 @@ export async function sincronizarTareaCalendar(
   opcionesAlcance?: OpcionesAlcanceCalendar
 ): Promise<ResultadoCalendarSync> {
   return sincronizarActividadCalendar(tarea, accion, opcionesAlcance);
+}
+
+/**
+ * Facade polimórfico opcional para despachar Hitos / Entregables WBS hacia Google Calendar
+ * como eventos de día completo (REQ-PORTAFOLIO-08).
+ */
+export async function sincronizarHitoCalendar(
+  hito: HitoWbsRecord,
+  accion: 'UPSERT' | 'DELETE' = 'UPSERT'
+): Promise<ResultadoCalendarSync> {
+  try {
+    const fechaLimite = String(hito.fecha_limite || hito.fecha_limite_plan || '')
+      .trim()
+      .slice(0, 10);
+    if (!fechaLimite && accion === 'UPSERT') {
+      return { success: false, mode: 'SKIPPED', message: 'Hito sin fecha límite válida' };
+    }
+    const agendado = hito.agendado_calendar === 'No' ? 'No' : 'Sí';
+    const tituloEvento = `[Hito ${hito.codigo_legado}] ${hito.nombre_elemento || hito.nombre_hito || 'Entregable WBS'}`;
+    return await sincronizarActividadCalendar(
+      {
+        ...hito,
+        tipo_entidad: 'HITO',
+        tipo_compromiso: 'PUNTUAL',
+        frecuencia_ciclo: 'NINGUNA',
+        nombre: tituloEvento,
+        fecha_programada: fechaLimite,
+        hora_inicio: '',
+        agendado_calendar: agendado,
+        notas_impedimentos: hito.criterio_dod || ''
+      },
+      accion
+    );
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Error al sincronizar hito con Google Calendar';
+    return { success: false, mode: 'OFFLINE', error: msg };
+  }
 }
 
 /**

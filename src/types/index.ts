@@ -303,6 +303,8 @@ export interface HitoWbsRecord {
   criterio_dod?: string;
   dependencia_hito_id?: string; // Código legado de dependencia(s)
   entregable_link?: string;
+  agendado_calendar?: 'Si' | 'Sí' | 'No';
+  id_evento_calendar?: string;
   created_at?: string;
   updated_at: string;
   version: number;
@@ -478,7 +480,7 @@ export interface ProyectoRecord {
   avance_real_pct: number;
   fecha_inicio_plan?: string;
   fecha_fin_plan?: string;
-  moneda_base: 'PEN' | 'USD';
+  moneda_base: 'PEN' | 'USD' | 'EUR';
   presupuesto_tope: number;
   costo_ejecutado_real_pen: number;
   costo_ejecutado_real_usd: number;
@@ -487,6 +489,7 @@ export interface ProyectoRecord {
   entregable_tangible_objeto?: string;
   fase_ciclo_vida?: string;
   ultima_revision?: string;
+  frecuencia_revision?: 'SEMANAL' | 'QUINCENAL' | 'MENSUAL' | string;
   health_status?: string;
   health_motivo?: string;
   spi?: number;
@@ -605,6 +608,7 @@ export interface IngresoRecord {
   id: string;
   user_id: string;
   codigo_legado: string; // ING-XXX
+  id_proyecto?: string;
   tipo_origen: string;
   categoria_ingreso: string;
   fecha_ingreso: string;
@@ -684,6 +688,99 @@ export interface ConfiguracionUsuarioRecord {
   codigo_legado?: string;
   user_id?: string;
   valor: unknown; // Valor tipado o estructura JSON
+  updated_at: string;
+  sync_status?: SyncStatus;
+}
+
+export interface TradeOffCriterioItem {
+  id: string;
+  nombre: string;
+  peso: number; // Porcentaje 0-100; la suma de criterios debe ser 100
+}
+
+export interface TradeOffOpcionItem {
+  id: string;
+  nombre: string;
+  puntajes: Record<string, number>; // criterioId -> puntaje (1..5)
+}
+
+/**
+ * Alineada a tabla `decisiones_tradeoff` (20261016000001_init_schema.sql:L300-L317)
+ */
+export interface DecisionTradeOffRecord {
+  id: string;
+  user_id?: string;
+  codigo_legado: string; // DTO-XXX
+  proyecto_id: string;
+  titulo_decision: string;
+  arquetipo_activo?: string;
+  criterios_json: TradeOffCriterioItem[];
+  alternativas_json: TradeOffOpcionItem[];
+  matriz_evaluacion_json?: Record<string, unknown>;
+  alternativa_recomendada?: string;
+  score_ganador?: number;
+  estado_decision?: 'Aprobada' | 'En_Revision' | 'Descartada';
+  fecha_registro?: string;
+  // Campos canónicos de consulta / vista 360°
+  opciones_json?: TradeOffOpcionItem[];
+  opcion_ganadora?: string;
+  puntaje_ganador?: number;
+  justificacion?: string;
+  fecha_decision: string; // YYYY-MM-DD o ISO para ordenamiento por índice Dexie
+  created_at: string;
+  updated_at: string;
+  sync_status?: SyncStatus;
+}
+
+export type CategoriaRiesgoProyecto =
+  | 'CRONOGRAMA'
+  | 'PRESUPUESTO'
+  | 'ALCANCE'
+  | 'TECNICO'
+  | 'EXTERNO';
+
+export type NivelProbabilidadRiesgo = 'BAJA' | 'MEDIA' | 'ALTA';
+export type NivelImpactoRiesgo = 'BAJO' | 'MEDIO' | 'ALTO';
+export type EstadoRiesgoProyecto = 'ACTIVO' | 'MITIGADO' | 'MATERIALIZADO' | 'CERRADO';
+
+export interface RiesgoProyectoRecord {
+  id: string;
+  user_id?: string;
+  proyecto_id: string;
+  codigo_legado: string; // RSK-XXX
+  titulo: string;
+  descripcion?: string;
+  categoria?: CategoriaRiesgoProyecto;
+  probabilidad: NivelProbabilidadRiesgo;
+  impacto: NivelImpactoRiesgo;
+  plan_mitigacion?: string;
+  estado: EstadoRiesgoProyecto;
+  created_at: string;
+  updated_at: string;
+  sync_status?: SyncStatus;
+}
+
+export type TipoRelacionProyecto = 'DEPENDE_DE' | 'RELACIONADO_CON' | 'PROGRAMA_PADRE';
+
+export interface ProyectoRelacionRecord {
+  id: string;
+  user_id?: string;
+  proyecto_origen_id: string;
+  proyecto_destino_id: string;
+  tipo_relacion: TipoRelacionProyecto;
+  nota?: string;
+  created_at: string;
+  updated_at: string;
+  sync_status?: SyncStatus;
+}
+
+export interface TareaProyectoVinculoRecord {
+  id: string;
+  user_id?: string;
+  tarea_id: string;
+  proyecto_id: string;
+  proyecto_codigo: string;
+  created_at: string;
   updated_at: string;
   sync_status?: SyncStatus;
 }

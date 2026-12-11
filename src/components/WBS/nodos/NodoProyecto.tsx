@@ -9,12 +9,22 @@ export interface NodoProyectoProps {
     direccion: 'TB' | 'LR';
     notasCount?: number;
     ingresosTotal?: number;
+    ingresosCobrados?: number;
+    ingresosPendientes?: number;
     pctAvance?: number;
   };
 }
 
 export const NodoProyecto: React.FC<NodoProyectoProps> = memo(({ data }) => {
-  const { proyecto, direccion, notasCount = 0, ingresosTotal = 0, pctAvance = 0 } = data;
+  const {
+    proyecto,
+    direccion,
+    notasCount = 0,
+    ingresosTotal = 0,
+    ingresosCobrados = 0,
+    ingresosPendientes = 0,
+    pctAvance = 0
+  } = data;
   const esHorizontal = direccion === 'LR';
 
   const fIni = proyecto.fecha_inicio_plan ? String(proyecto.fecha_inicio_plan).split('T')[0] : '—';
@@ -100,10 +110,13 @@ export const NodoProyecto: React.FC<NodoProyectoProps> = memo(({ data }) => {
           {ingresosTotal > 0 && (
             <span
               className="inline-flex items-center gap-1 text-[9.5px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 font-mono tabular-nums"
-              title={`Ingresos: PEN ${ingresosTotal.toLocaleString()}`}
+              title={`Cobrados: ${ingresosCobrados.toLocaleString('es-PE')} · Pendientes: ${ingresosPendientes.toLocaleString('es-PE')}`}
             >
-              <TrendingUp className="w-2.5 h-2.5 text-emerald-400" />
-              <span>PEN {ingresosTotal.toLocaleString()}</span>
+              <TrendingUp className="w-2.5 h-2.5 text-emerald-400" strokeWidth={1.75} />
+              <span>
+                Cob. {ingresosCobrados.toLocaleString('es-PE')}
+                {ingresosPendientes > 0 ? ` · Pend. ${ingresosPendientes.toLocaleString('es-PE')}` : ''}
+              </span>
             </span>
           )}
 

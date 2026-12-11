@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FolderKanban,
   FileDown,
@@ -10,6 +11,7 @@ import {
   Sparkles,
   LayoutGrid,
   Table as TableIcon,
+  CalendarRange,
   X,
   User,
   Briefcase,
@@ -34,18 +36,49 @@ import {
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
-import type { ProyectoRecord, TareaRecord } from '../../types';
+import type { GastoRecord, IngresoRecord, ProyectoRecord, TareaRecord } from '../../types';
 import {
   normalizeProyecto,
   type CanonicalProyecto
 } from '../../utils/entityNormalizer';
+import { obtenerSimboloMoneda } from '../../utils/monedaHelpers';
+import {
+  esIngresoDeProyecto,
+  resumirIngresosProyecto,
+  calcularRentabilidadProyecto,
+  type RentabilidadProyecto
+} from '../../utils/finanzasProyectoHelpers';
+import { triggerHaptic } from '../../utils/haptics';
 import { useUndoDelete } from '../../hooks/useUndoDelete';
 import { eliminarProyecto } from '../../services/proyectosService';
 import { ModalExportarPdf } from '../Modals/ModalExportarPdf';
 import { ModalNuevoProyecto } from '../Modals/ModalNuevoProyecto';
 import { ModalTareaFlow } from '../Modals/ModalTareaFlow';
 import { TarjetaProyecto } from '../PMO/TarjetaProyecto';
+import { VistaRoadmapPortafolio } from '../PMO/VistaRoadmapPortafolio';
 import CountUp from '../CountUp';
+
+const TIPOS_CARTERA_CANONICOS = [
+  'Hogar / Construcción',
+  'Negocio',
+  'Salud / Bienestar',
+  'Inversiones',
+  'Desarrollo Web',
+  'Profesional',
+  'Marketing',
+  'Infraestructura'
+] as const;
+
+function calcularProgresoTemporalProyecto(fechaInicio?: string, fechaFin?: string): number {
+  const fInicio = fechaInicio ? new Date(fechaInicio).getTime() : 0;
+  const fFin = fechaFin ? new Date(fechaFin).getTime() : 0;
+  const fHoy = Date.now();
+  if (fFin > 0 && fHoy >= fFin) return 100;
+  if (fInicio > 0 && fFin > fInicio) {
+    return Math.min(100, Math.max(0, Math.round(((fHoy - fInicio) / (fFin - fInicio)) * 100)));
+  }
+  return 0;
+}
 
 function leerCampoTextoExtra(obj: unknown, key: string): string {
   if (!obj || typeof obj !== 'object') return '';
@@ -55,20 +88,36 @@ function leerCampoTextoExtra(obj: unknown, key: string): string {
 
 interface ViewPortafolioProps {
   onSeleccionarProyecto: (proyectoId: string) => void;
+  onAbrirEnKanban?: (proyectoCodigo: string) => void;
 }
 
-export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarProyecto }) => {
+export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({
+  onSeleccionarProyecto,
+  onAbrirEnKanban
+}) => {
   const { programarEliminacion, estaOculto } = useUndoDelete();
 
   // Estados de Filtros
   const [filtroTipo, setFiltroTipo] = useState<string>('');
   const [filtrosPopoverAbierto, setFiltrosPopoverAbierto] = useState<boolean>(false);
   const filtrosPopoverRef = useRef<HTMLDivElement>(null);
+  const [esPantallaMovil, setEsPantallaMovil] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(max-width: 639px)');
+    const actualizar = () => setEsPantallaMovil(mql.matches);
+    actualizar();
+    mql.addEventListener('change', actualizar);
+    return () => mql.removeEventListener('change', actualizar);
+  }, []);
   const [filtroEstado, setFiltroEstado] = useState<string>('');
   const [filtroSalud, setFiltroSalud] = useState<string>('');
   const [filtroOrden, setFiltroOrden] = useState<string>('avance_desc');
   const [busqueda, setBusqueda] = useState<string>('');
-  const [vistaModo, setVistaModo] = useState<'grid' | 'table'>('grid');
+  const [vistaModo, setVistaModo] = useState<'grid' | 'table' | 'roadmap'>('grid');
 
   // Listener para evento custom global 'pmo:clear-filters' (tecla X) (REQ-UI-UX-16-FEAT)
   useEffect(() => {
@@ -86,11 +135,12 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
     };
   }, []);
 
-  // Cierre LIFO por Escape o clic fuera para el Popover Unificado de Filtros (REQ-UX-PORTAFOLIO-01)
+  // Cierre LIFO por Escape o clic fuera para el Popover / Bottom Sheet Unificado de Filtros (REQ-PORTAFOLIO-03)
   useEffect(() => {
     if (!filtrosPopoverAbierto) return;
 
     const handleMouseDown = (e: MouseEvent) => {
+      if (esPantallaMovil) return;
       if (
         filtrosPopoverRef.current &&
         !filtrosPopoverRef.current.contains(e.target as Node)
@@ -113,21 +163,28 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
       document.removeEventListener('mousedown', handleMouseDown);
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [filtrosPopoverAbierto]);
+  }, [filtrosPopoverAbierto, esPantallaMovil]);
 
   // Estados de modales canónicos
   const [modalPdfAbierto, setModalPdfAbierto] = useState(false);
   const [modalProyectoAbierto, setModalProyectoAbierto] = useState(false);
   const [proyectoAEditarId, setProyectoAEditarId] = useState<string | null>(null);
-  const [modalTareaProps, setModalTareaProps] = useState<{ abierto: boolean; proyectoCodigo?: string | null }>({
+  const [modalTareaProps, setModalTareaProps] = useState<{
+    abierto: boolean;
+    proyectoCodigo?: string | null;
+    tareaId?: string | null;
+  }>({
     abierto: false,
-    proyectoCodigo: null
+    proyectoCodigo: null,
+    tareaId: null
   });
   const [proyectoAEliminar, setProyectoAEliminar] = useState<CanonicalProyecto | null>(null);
 
   // Consultas reactivas Dexie filtradas con el búfer de deshacer
   const rawProyectosLive = useLiveQuery(() => db.proyectos.toArray(), []) ?? [];
   const rawTareasLive = useLiveQuery(() => db.tareas.toArray(), []) ?? [];
+  const rawGastosLive = useLiveQuery(() => db.gastos.toArray(), []) ?? [];
+  const rawIngresosLive = useLiveQuery(() => db.ingresos.toArray(), []) ?? [];
 
   const rawProyectos = useMemo(
     () =>
@@ -140,6 +197,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
     () =>
       rawTareasLive.filter((t: TareaRecord) => {
         if (estaOculto(t.id) || estaOculto(t.codigo_legado)) return false;
+        if (t.estado_tarea === '05_Archivado' || t.archivado === true) return false;
         const idProyLeg = leerCampoTextoExtra(t, 'ID_Proyecto');
         const pid = String(
           t.proyecto_codigo ||
@@ -153,8 +211,22 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
       }),
     [rawTareasLive, estaOculto]
   );
+  const rawGastos = useMemo(
+    () =>
+      rawGastosLive.filter(
+        (g: GastoRecord) => !estaOculto(g.id) && !estaOculto(g.codigo_legado)
+      ),
+    [rawGastosLive, estaOculto]
+  );
+  const rawIngresos = useMemo(
+    () =>
+      rawIngresosLive.filter(
+        (i: IngresoRecord) => !estaOculto(i.id) && !estaOculto(i.codigo_legado)
+      ),
+    [rawIngresosLive, estaOculto]
+  );
 
-  const proyectos: CanonicalProyecto[] = useMemo(() => {
+  const proyectosBase: CanonicalProyecto[] = useMemo(() => {
     return rawProyectos.map(normalizeProyecto);
   }, [rawProyectos]);
 
@@ -186,13 +258,106 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
     const mapa = new Map<string, { total: number; completadas: number }>();
     tareasPorProyecto.forEach((tareas, key) => {
       const total = tareas.length;
-      const completadas = tareas.filter((t: TareaRecord) =>
-        String(leerCampoTextoExtra(t, 'Estado_Tarea') || t.estado_tarea || '').includes('Completad')
-      ).length;
+      const completadas = tareas.filter((t: TareaRecord) => {
+        const st = String(leerCampoTextoExtra(t, 'Estado_Tarea') || t.estado_tarea || '').toLowerCase();
+        return st.includes('04_') || st.includes('completad');
+      }).length;
       mapa.set(key, { total, completadas });
     });
     return mapa;
   }, [tareasPorProyecto]);
+
+  // Costo ejecutado dinámico O(N) desde db.gastos cruzado con proyecto y tareas del proyecto (Verdad Única)
+  const costoRealPorProyecto = useMemo(() => {
+    const claveAProyectoId = new Map<string, string>();
+    proyectosBase.forEach((p) => {
+      if (p.id) claveAProyectoId.set(p.id.trim().toUpperCase(), p.id);
+      if (p.codigo_legado) claveAProyectoId.set(p.codigo_legado.trim().toUpperCase(), p.id);
+    });
+
+    const tareaAProyectoId = new Map<string, string>();
+    rawTareas.forEach((t) => {
+      const idProyLeg = leerCampoTextoExtra(t, 'ID_Proyecto');
+      const pid = String(
+        t.proyecto_codigo ||
+          leerCampoTextoExtra(t, 'id_proyecto') ||
+          (idProyLeg.startsWith('PRO-') ? idProyLeg : '') ||
+          t.proyecto_id ||
+          ''
+      )
+        .trim()
+        .toUpperCase();
+      const proyIdResuelto = pid ? claveAProyectoId.get(pid) : undefined;
+      if (proyIdResuelto) {
+        if (t.id) tareaAProyectoId.set(t.id.trim().toUpperCase(), proyIdResuelto);
+        if (t.codigo_legado) tareaAProyectoId.set(t.codigo_legado.trim().toUpperCase(), proyIdResuelto);
+      }
+    });
+
+    const totales = new Map<string, number>();
+    rawGastos.forEach((g) => {
+      const monto = Number(g.monto_pen ?? g.Monto_PEN ?? g.monto_original ?? 0) || 0;
+      if (monto <= 0) return;
+
+      const idP = String(g.id_proyecto || g.ID_Proyecto || g.proyecto_id || '').trim().toUpperCase();
+      const idOrig = String(g.id_origen_vinculado || '').trim().toUpperCase();
+      const idTar = String(g.id_tarea || g.ID_Tarea || g.tarea_id || '').trim().toUpperCase();
+
+      const proyIdDestino =
+        (idP ? claveAProyectoId.get(idP) : undefined) ||
+        (idOrig ? claveAProyectoId.get(idOrig) : undefined) ||
+        (idTar ? tareaAProyectoId.get(idTar) : undefined) ||
+        (idOrig ? tareaAProyectoId.get(idOrig) : undefined);
+
+      if (proyIdDestino) {
+        totales.set(proyIdDestino, Number(((totales.get(proyIdDestino) || 0) + monto).toFixed(2)));
+      }
+    });
+
+    return totales;
+  }, [proyectosBase, rawTareas, rawGastos]);
+
+  // Verdad Única: proyectos enriquecidos con avance dinámico (tareas) y costo real dinámico (gastos)
+  const proyectos: CanonicalProyecto[] = useMemo(() => {
+    return proyectosBase.map((p) => {
+      const res =
+        resumenTareasPorProyecto.get(p.codigo_legado) ||
+        resumenTareasPorProyecto.get(p.id) ||
+        { total: 0, completadas: 0 };
+      const avanceDinamico =
+        res.total > 0 ? Math.round((res.completadas / res.total) * 100) : p.avance_pct || 0;
+      const costoDinamico = costoRealPorProyecto.get(p.id);
+      const costoFinal = costoDinamico !== undefined ? costoDinamico : p.costo_real || 0;
+
+      return {
+        ...p,
+        avance_pct: avanceDinamico,
+        costo_real: costoFinal
+      };
+    });
+  }, [proyectosBase, resumenTareasPorProyecto, costoRealPorProyecto]);
+
+  // Rentabilidad (Ingresos cobrados, Balance Neto y ROI) por proyecto (REQ-PORTAFOLIO-04)
+  const rentabilidadPorProyecto = useMemo(() => {
+    const mapa = new Map<string, RentabilidadProyecto>();
+    if (rawIngresos.length === 0) return mapa;
+    proyectos.forEach((p) => {
+      const ingresosProy = rawIngresos.filter((ing) =>
+        esIngresoDeProyecto(ing, p.id, p.codigo_legado)
+      );
+      if (ingresosProy.length === 0) return;
+      const { ingresosCobrados, ingresosPendientes } = resumirIngresosProyecto(ingresosProy);
+      mapa.set(
+        p.id,
+        calcularRentabilidadProyecto({
+          ac: p.costo_real || 0,
+          ingresosCobrados,
+          ingresosPendientes
+        })
+      );
+    });
+    return mapa;
+  }, [proyectos, rawIngresos]);
 
   // Cálculos de KPIs Ejecutivos Consolidados (O(N))
   const {
@@ -211,13 +376,18 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
     countBloqueado,
     pctBurn,
     saldoRestante,
-    countsPorTipo
+    countsPorTipo,
+    tiposCarteraDisponibles
   } = useMemo(() => {
     const total = proyectos.length;
     let ejec = 0, plan = 0, back = 0, pausa = 0, cerr = 0;
     let sReal = 0, sMeta = 0, bac = 0, ac = 0;
     let cRango = 0, cRiesgo = 0, cBloq = 0;
-    const tiposMap: Record<string, number> = { Personal: 0, Profesional: 0, Inversiones: 0, Social: 0 };
+    const tiposMap: Record<string, number> = {};
+    TIPOS_CARTERA_CANONICOS.forEach((t) => {
+      tiposMap[t] = 0;
+    });
+    const tiposExtraSet = new Set<string>();
 
     proyectos.forEach((p) => {
       const st = String(p.estado || '');
@@ -227,19 +397,23 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
       else if (st.includes('04_En_Pausa') || st.includes('Pausa')) pausa++;
       else if (st.includes('06_Cerrado') || st.includes('Cerrado') || st.includes('04_Cerrado')) cerr++;
 
-      sReal += (p.avance_pct || 0);
-      sMeta += 60; // Meta proyectada referencial estándar
+      sReal += p.avance_pct || 0;
+      sMeta += calcularProgresoTemporalProyecto(p.fecha_inicio, p.fecha_fin);
 
-      bac += (p.presupuesto || 0);
-      ac += (p.costo_real || 0);
+      bac += p.presupuesto || 0;
+      ac += p.costo_real || 0;
 
       const h = String(p.health_status || '').toLowerCase();
       if (h.includes('bloqueado') || h.includes('crítico') || h.includes('critico')) cBloq++;
       else if (h.includes('riesgo') || h.includes('alerta')) cRiesgo++;
       else cRango++;
 
-      const tipo = p.tipo_iniciativa;
-      if (tipo && tiposMap[tipo] !== undefined) {
+      const tipo = String(p.tipo_iniciativa || '').trim();
+      if (tipo) {
+        if (tiposMap[tipo] === undefined) {
+          tiposMap[tipo] = 0;
+          tiposExtraSet.add(tipo);
+        }
         tiposMap[tipo]++;
       }
     });
@@ -248,6 +422,10 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
     const pMeta = total > 0 ? Math.round(sMeta / total) : 0;
     const burn = bac > 0 ? Math.round((ac / bac) * 100) : 0;
     const saldo = Math.max(0, bac - ac);
+    const listaTipos = [
+      ...TIPOS_CARTERA_CANONICOS,
+      ...Array.from(tiposExtraSet).sort((a, b) => a.localeCompare(b))
+    ];
 
     return {
       totalProyectos: total,
@@ -265,7 +443,8 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
       countBloqueado: cBloq,
       pctBurn: burn,
       saldoRestante: saldo,
-      countsPorTipo: tiposMap
+      countsPorTipo: tiposMap,
+      tiposCarteraDisponibles: listaTipos
     };
   }, [proyectos]);
 
@@ -406,8 +585,8 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
 
           {/* Zona Derecha: Buscador Ghost | Vista | Filtros Unificados | Reset | PDF | + Nuevo Proyecto */}
           <div className="flex items-center gap-1.5 flex-1 sm:flex-initial justify-end min-w-0">
-            {/* 1. Buscador Compacto Ghost (h-7) */}
-            <div className="relative flex-1 sm:flex-initial sm:w-44 lg:w-56 min-w-[120px] flex items-center bg-white/[0.03] border border-white/[0.07] focus-within:border-sky-500/40 rounded-lg h-7 transition-colors">
+            {/* 1. Buscador Compacto Ghost (táctil min-h-44px en móvil, h-7 en sm+) */}
+            <div className="relative flex-1 sm:flex-initial sm:w-44 lg:w-56 min-w-[120px] flex items-center bg-white/[0.03] border border-white/[0.07] focus-within:border-sky-500/40 rounded-lg min-h-[44px] sm:min-h-0 sm:h-7 transition-colors">
               <Search
                 className="w-3.5 h-3.5 text-slate-500 absolute left-2 pointer-events-none shrink-0"
                 strokeWidth={1.75}
@@ -443,14 +622,14 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
             <div
               role="group"
               aria-label="Modo de vista del portafolio"
-              className="h-7 inline-flex items-center p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.06] gap-0.5 shrink-0"
+              className="min-h-[44px] sm:min-h-0 sm:h-7 inline-flex items-center p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.06] gap-0.5 shrink-0"
             >
               <button
                 type="button"
                 onClick={() => setVistaModo('grid')}
                 aria-pressed={vistaModo === 'grid'}
                 title="Vista Tarjetas"
-                className={`h-6 px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                className={`min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 sm:h-6 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
                   vistaModo === 'grid'
                     ? 'bg-white/[0.09] text-slate-100 shadow-sm'
                     : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
@@ -464,7 +643,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                 onClick={() => setVistaModo('table')}
                 aria-pressed={vistaModo === 'table'}
                 title="Vista Tabla Ejecutiva"
-                className={`h-6 px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                className={`min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 sm:h-6 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
                   vistaModo === 'table'
                     ? 'bg-white/[0.09] text-slate-100 shadow-sm'
                     : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
@@ -473,19 +652,37 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                 <TableIcon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span className="hidden lg:inline">Tabla</span>
               </button>
+              <button
+                type="button"
+                id="btn-vista-roadmap-portafolio"
+                onClick={() => setVistaModo('roadmap')}
+                aria-pressed={vistaModo === 'roadmap'}
+                title="Mapa Temporal / Roadmap Multi-Proyecto"
+                className={`min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-6 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                  vistaModo === 'roadmap'
+                    ? 'bg-white/[0.09] text-sky-300 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                }`}
+              >
+                <CalendarRange className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span className="hidden lg:inline">Roadmap</span>
+              </button>
             </div>
 
-            {/* 3. Popover Unificado de Filtros (Cartera, Estado, Salud y Ordenamiento) */}
+            {/* 3. Popover / Bottom Sheet Unificado de Filtros (Cartera, Estado, Salud y Ordenamiento) */}
             <div ref={filtrosPopoverRef} className="relative shrink-0">
               <button
                 type="button"
                 id="btn-filtros-portafolio"
-                onClick={() => setFiltrosPopoverAbierto((prev) => !prev)}
+                onClick={() => {
+                  triggerHaptic('light');
+                  setFiltrosPopoverAbierto((prev) => !prev);
+                }}
                 aria-expanded={filtrosPopoverAbierto}
                 aria-label="Filtros y ordenamiento del portafolio"
                 title="Filtros (Cartera, Estado, Salud y Orden)"
-                className={`h-7 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
-                  filtrosSecundariosActivosCount > 0 ? 'px-2' : 'w-7'
+                className={`min-h-[44px] sm:min-h-0 sm:h-7 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                  filtrosSecundariosActivosCount > 0 ? 'px-2.5 sm:px-2' : 'min-w-[44px] sm:min-w-0 sm:w-7'
                 } ${
                   filtrosPopoverAbierto || filtrosSecundariosActivosCount > 0
                     ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
@@ -503,45 +700,55 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                 )}
               </button>
 
-              {filtrosPopoverAbierto && (
-                <div
-                  id="popover-filtros-unificados-portafolio"
-                  role="dialog"
-                  aria-label="Filtros del portafolio"
-                  className="absolute right-0 top-full mt-1.5 z-[9990] w-[356px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
-                >
-                  {/* Cabecera Popover */}
-                  <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                      <span className="text-xs font-semibold text-slate-100">Filtros y Orden</span>
-                      <span className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-white/[0.05] text-slate-400 leading-none">
-                        {proyectosFiltrados.length}/{totalProyectos}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {hayFiltrosActivos && (
+              {filtrosPopoverAbierto && (() => {
+                const panelFiltros = (
+                  <div
+                    id="popover-filtros-unificados-portafolio"
+                    role="dialog"
+                    aria-modal={esPantallaMovil ? 'true' : undefined}
+                    aria-label="Filtros del portafolio"
+                    onClick={(e) => e.stopPropagation()}
+                    className={
+                      esPantallaMovil
+                        ? 'motion-ios-sheet w-full bg-[#0D1526] border-t border-slate-800/60 rounded-t-2xl max-h-[85dvh] overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-slate-200 select-none shadow-2xl'
+                        : 'motion-ios-popover absolute right-0 top-full mt-1.5 z-[9990] w-[356px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none'
+                    }
+                  >
+                    {esPantallaMovil && (
+                      <div className="w-10 h-1 bg-slate-700 rounded-full mx-auto mb-3" aria-hidden="true" />
+                    )}
+                    {/* Cabecera Popover */}
+                    <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        <span className="text-xs font-semibold text-slate-100">Filtros y Orden</span>
+                        <span className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-white/[0.05] text-slate-400 leading-none">
+                          {proyectosFiltrados.length}/{totalProyectos}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {hayFiltrosActivos && (
+                          <button
+                            type="button"
+                            onClick={limpiarFiltros}
+                            className="min-h-[36px] sm:min-h-0 sm:h-6 px-2.5 sm:px-2 rounded-md text-[11px] font-medium text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 inline-flex items-center gap-1 transition cursor-pointer"
+                            title="Limpiar todos los filtros (Atajo: X)"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            <span>Limpiar</span>
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={limpiarFiltros}
-                          className="h-6 px-2 rounded-md text-[11px] font-medium text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 inline-flex items-center gap-1 transition cursor-pointer"
-                          title="Limpiar todos los filtros (Atajo: X)"
+                          onClick={() => setFiltrosPopoverAbierto(false)}
+                          className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-6 sm:w-6 rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+                          aria-label="Cerrar filtros"
+                          title="Cerrar (Esc)"
                         >
-                          <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
-                          <span>Limpiar</span>
+                          <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setFiltrosPopoverAbierto(false)}
-                        className="h-6 w-6 rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
-                        aria-label="Cerrar filtros"
-                        title="Cerrar (Esc)"
-                      >
-                        <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      </button>
+                      </div>
                     </div>
-                  </div>
 
                   <div className="space-y-3 max-h-[68vh] overflow-y-auto custom-scrollbar pr-0.5">
                     {/* 1. Cartera / Categoría */}
@@ -552,11 +759,29 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                       </span>
                       <div className="flex flex-wrap gap-1">
                         {[
-                          { key: '', label: 'Todos', count: totalProyectos, icon: <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
-                          { key: 'Personal', label: 'Personal', count: countsPorTipo.Personal || 0, icon: <User className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
-                          { key: 'Profesional', label: 'Profesional', count: countsPorTipo.Profesional || 0, icon: <Briefcase className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
-                          { key: 'Inversiones', label: 'Inversiones', count: countsPorTipo.Inversiones || 0, icon: <TrendingUp className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
-                          { key: 'Social', label: 'Social', count: countsPorTipo.Social || 0, icon: <Users className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /> }
+                          {
+                            key: '',
+                            label: 'Todos',
+                            count: totalProyectos,
+                            icon: <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          },
+                          ...tiposCarteraDisponibles.map((tipo) => ({
+                            key: tipo,
+                            label: tipo,
+                            count: countsPorTipo[tipo] || 0,
+                            icon:
+                              tipo === 'Personal' ? (
+                                <User className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                              ) : tipo === 'Social' ? (
+                                <Users className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                              ) : tipo === 'Inversiones' ? (
+                                <TrendingUp className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                              ) : tipo === 'Profesional' || tipo === 'Negocio' ? (
+                                <Briefcase className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                              ) : (
+                                <FolderKanban className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                              )
+                          }))
                         ].map((item) => (
                           <button
                             key={item.key || 'all'}
@@ -678,7 +903,23 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                     </div>
                   </div>
                 </div>
-              )}
+                );
+
+                if (esPantallaMovil && typeof document !== 'undefined') {
+                  return createPortal(
+                    <div
+                      onClick={(e) => {
+                        if (e.target === e.currentTarget) setFiltrosPopoverAbierto(false);
+                      }}
+                      className="fixed inset-0 z-[9995] bg-slate-950/75 backdrop-blur-sm flex items-end justify-center"
+                    >
+                      {panelFiltros}
+                    </div>,
+                    document.body
+                  );
+                }
+                return panelFiltros;
+              })()}
             </div>
 
             {/* 4. Reset Rápido cuando hay filtros activos */}
@@ -686,7 +927,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
               <button
                 type="button"
                 onClick={limpiarFiltros}
-                className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-300 bg-transparent hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+                className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-7 sm:w-7 rounded-lg text-slate-400 hover:text-rose-300 bg-transparent hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
                 title="Restablecer filtros (Atajo: X)"
                 aria-label="Restablecer todos los filtros"
               >
@@ -698,7 +939,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
             <button
               type="button"
               onClick={() => setModalPdfAbierto(true)}
-              className="h-7 px-2 rounded-lg text-slate-400 hover:text-slate-100 bg-transparent hover:bg-white/[0.06] text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+              className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-7 px-2 rounded-lg text-slate-400 hover:text-slate-100 bg-transparent hover:bg-white/[0.06] text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
               title="Compilar y Descargar Ficha Ejecutiva en PDF"
               aria-label="Exportar PDF"
             >
@@ -719,7 +960,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                 setProyectoAEditarId(null);
                 setModalProyectoAbierto(true);
               }}
-              className="h-7 px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer active:scale-95 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+              className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-7 px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer active:scale-95 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
               title="Crear Nuevo Proyecto Estratégico"
               aria-label="Nuevo Proyecto"
             >
@@ -734,10 +975,10 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
       {/* CUERPO SCROLLABLE DEL PORTAFOLIO (KPIs, Distribución, Tarjetas / Tabla) */}
       <div className="flex-1 overflow-y-auto overscroll-contain p-3 md:p-5 lg:p-6 pb-24 md:pb-8 custom-scrollbar space-y-4 md:space-y-5">
 
-      {/* SECCIÓN 1: KPI CARDS EJECUTIVAS CON COUNTUP Y CUADRÍCULA 2X2 MÓVIL (REQ-UX-PORTAFOLIO-02) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      {/* SECCIÓN 1: KPI CARDS EJECUTIVAS — CARRUSEL SNAP MÓVIL SIN PÉRDIDA DE CONTEXTO + GRID DESKTOP (REQ-PORTAFOLIO-03) */}
+      <div className="flex overflow-x-auto snap-x snap-mandatory gap-2.5 pb-1 -mx-1 px-1 sm:mx-0 sm:px-0 sm:pb-0 sm:grid sm:grid-cols-2 lg:grid-cols-4 sm:gap-4 sm:overflow-visible scrollbar-none">
         {/* KPI 1: TOTAL PROYECTOS & FASES */}
-        <div className="bg-slate-900/60 p-3 sm:p-4 rounded-xl border border-white/[0.08] hover:border-sky-400/25 flex flex-col justify-between relative overflow-hidden group transition-colors duration-200">
+        <div className="min-w-[228px] sm:min-w-0 shrink-0 snap-start bg-slate-900/60 p-3 sm:p-4 rounded-xl border border-white/[0.08] hover:border-sky-400/25 flex flex-col justify-between relative overflow-hidden group transition-colors duration-200">
           <div className="flex items-center justify-between gap-1.5">
             <span className="text-[11px] font-medium text-slate-400 tracking-wide truncate leading-none">
               Iniciativas
@@ -746,8 +987,8 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
               <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />
             </span>
           </div>
-          <div className="mt-2 sm:my-2.5 flex items-baseline gap-2">
-            <div className="text-xl sm:text-3xl font-bold text-slate-100 font-mono tabular-nums tracking-tight leading-none" id="kpi-total-proyectos">
+          <div className="my-2 sm:my-2.5 flex items-baseline gap-2">
+            <div className="text-2xl sm:text-3xl font-bold text-slate-100 font-mono tabular-nums tracking-tight leading-none" id="kpi-total-proyectos">
               <CountUp
                 to={totalProyectos}
                 duration={1.2}
@@ -755,11 +996,11 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                 className="font-mono font-bold tabular-nums"
               />
             </div>
-            <span className="hidden sm:inline text-[11px] font-medium text-slate-400 font-mono tabular-nums" id="kpi-sub-total-proyectos">
+            <span className="text-[11px] font-medium text-slate-400 font-mono tabular-nums" id="kpi-sub-total-proyectos">
               {proyEjecucion + proyPlan} act.
             </span>
           </div>
-          <div className="hidden sm:flex items-center gap-1.5 flex-wrap pt-2.5 border-t border-white/[0.06] text-[10px] font-medium text-slate-400 font-mono tabular-nums">
+          <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-white/[0.06] text-[10px] font-medium text-slate-400 font-mono tabular-nums">
             <span className="text-emerald-300 font-semibold" id="kpi-proy-ejecucion">{proyEjecucion} ejec.</span>
             <span className="text-slate-600">•</span>
             <span className="text-sky-300 font-semibold" id="kpi-proy-plan">{proyPlan} plan.</span>
@@ -769,7 +1010,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
         </div>
 
         {/* KPI 2: AVANCE GLOBAL PONDERADO */}
-        <div className="bg-slate-900/60 p-3 sm:p-4 rounded-xl border border-white/[0.08] hover:border-sky-400/25 flex flex-col justify-between relative overflow-hidden group transition-colors duration-200">
+        <div className="min-w-[228px] sm:min-w-0 shrink-0 snap-start bg-slate-900/60 p-3 sm:p-4 rounded-xl border border-white/[0.08] hover:border-sky-400/25 flex flex-col justify-between relative overflow-hidden group transition-colors duration-200">
           <div className="flex items-center justify-between gap-1.5">
             <span className="text-[11px] font-medium text-slate-400 tracking-wide truncate leading-none">
               Avance Global
@@ -778,8 +1019,8 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
               <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
             </span>
           </div>
-          <div className="mt-2 sm:my-2.5 flex items-baseline justify-between gap-1">
-            <div className="text-xl sm:text-3xl font-bold text-sky-300 font-mono tabular-nums tracking-tight leading-none" id="kpi-avance-promedio">
+          <div className="my-2 sm:my-2.5 flex items-baseline justify-between gap-1">
+            <div className="text-2xl sm:text-3xl font-bold text-sky-300 font-mono tabular-nums tracking-tight leading-none" id="kpi-avance-promedio">
               <CountUp
                 to={promReal}
                 duration={1.2}
@@ -788,11 +1029,11 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                 className="font-mono font-bold tabular-nums"
               />
             </div>
-            <span className="hidden sm:inline text-[11px] font-medium text-slate-400 font-mono tabular-nums" id="kpi-avance-meta">
-              Meta {promMeta}%
+            <span className="text-[11px] font-medium text-slate-400 font-mono tabular-nums" id="kpi-avance-meta">
+              Cronog. {promMeta}% t
             </span>
           </div>
-          <div className="hidden sm:block space-y-1 pt-2.5 border-t border-white/[0.06]">
+          <div className="space-y-1 pt-2 border-t border-white/[0.06]">
             <div className="w-full bg-white/[0.07] h-1.5 rounded-full overflow-hidden relative">
               <div
                 id="kpi-avance-meta-bar"
@@ -809,7 +1050,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
         </div>
 
         {/* KPI 3: CONSUMO PRESUPUESTARIO (BURN RATE) */}
-        <div className="bg-slate-900/60 p-3 sm:p-4 rounded-xl border border-white/[0.08] hover:border-sky-400/25 flex flex-col justify-between relative overflow-hidden group transition-colors duration-200">
+        <div className="min-w-[244px] sm:min-w-0 shrink-0 snap-start bg-slate-900/60 p-3 sm:p-4 rounded-xl border border-white/[0.08] hover:border-sky-400/25 flex flex-col justify-between relative overflow-hidden group transition-colors duration-200">
           <div className="flex items-center justify-between gap-1.5">
             <span className="text-[11px] font-medium text-slate-400 tracking-wide truncate leading-none">
               Presupuesto
@@ -818,8 +1059,8 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
               <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
             </span>
           </div>
-          <div className="mt-2 sm:my-2.5 min-w-0">
-            <div className="text-base sm:text-2xl font-bold text-slate-100 font-mono tabular-nums tracking-tight truncate leading-none" id="kpi-gasto-total">
+          <div className="my-2 sm:my-2.5 min-w-0">
+            <div className="text-lg sm:text-2xl font-bold text-slate-100 font-mono tabular-nums tracking-tight truncate leading-none" id="kpi-gasto-total">
               <CountUp
                 to={sumaAC}
                 duration={1.2}
@@ -830,7 +1071,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                 className="font-mono font-bold tabular-nums"
               />
             </div>
-            <div className="hidden sm:flex text-[11px] text-slate-400 items-center gap-1.5 font-mono tabular-nums mt-1">
+            <div className="flex text-[11px] text-slate-400 items-center gap-1.5 font-mono tabular-nums mt-1 flex-wrap">
               <span>de</span>
               <b className="text-slate-300 font-medium" id="kpi-presupuesto-total">
                 PEN {sumaBAC.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -849,7 +1090,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
               </span>
             </div>
           </div>
-          <div className="hidden sm:flex justify-between items-center pt-2.5 border-t border-white/[0.06] text-[10px] font-mono tabular-nums text-slate-400">
+          <div className="flex justify-between items-center pt-2 border-t border-white/[0.06] text-[10px] font-mono tabular-nums text-slate-400">
             <span>Saldo restante</span>
             <b className="text-emerald-300 font-semibold" id="kpi-saldo-restante">
               PEN {saldoRestante.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -858,7 +1099,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
         </div>
 
         {/* KPI 4: SALUD & RIESGOS DEL PORTAFOLIO */}
-        <div className="bg-slate-900/60 p-3 sm:p-4 rounded-xl border border-white/[0.08] hover:border-sky-400/25 flex flex-col justify-between relative overflow-hidden group transition-colors duration-200">
+        <div className="min-w-[228px] sm:min-w-0 shrink-0 snap-start bg-slate-900/60 p-3 sm:p-4 rounded-xl border border-white/[0.08] hover:border-sky-400/25 flex flex-col justify-between relative overflow-hidden group transition-colors duration-200">
           <div className="flex items-center justify-between gap-1.5">
             <span className="text-[11px] font-medium text-slate-400 tracking-wide truncate leading-none">
               Salud
@@ -880,7 +1121,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
               )}
             </div>
           </div>
-          <div className="mt-2 sm:my-2.5">
+          <div className="my-2 sm:my-2.5">
             <div className="text-lg sm:text-2xl font-bold text-slate-100 tracking-tight flex items-center gap-1.5 font-mono tabular-nums leading-none" id="kpi-alertas-criticas">
               {countBloqueado + countRiesgo === 0 ? (
                 <span className="text-emerald-300 inline-flex items-baseline gap-1">
@@ -904,13 +1145,13 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                 </span>
               )}
             </div>
-            <p className="hidden sm:block text-[11px] text-slate-400 mt-1 truncate" id="kpi-alertas-desc">
+            <p className="text-[11px] text-slate-400 mt-1 truncate" id="kpi-alertas-desc">
               {countBloqueado + countRiesgo === 0
                 ? 'Portafolio operando en rango normal'
                 : `${countBloqueado} bloqueado(s) • ${countRiesgo} en riesgo`}
             </p>
           </div>
-          <div className="hidden sm:flex items-center gap-2 pt-2.5 border-t border-white/[0.06] text-[10px] font-semibold font-mono tabular-nums">
+          <div className="flex items-center gap-2 pt-2 border-t border-white/[0.06] text-[10px] font-semibold font-mono tabular-nums">
             <span className="text-emerald-300 flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
               <span>{countRango}</span>
@@ -1063,8 +1304,16 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
         </div>
       </div>
 
-      {/* SECCIÓN 3A: VISTA CUADRÍCULA DE TARJETAS ENRIQUECIDAS */}
-      {vistaModo === 'grid' ? (
+      {/* SECCIÓN 3C: VISTA MAPA TEMPORAL / ROADMAP MULTI-PROYECTO (REQ-PORTAFOLIO-07) */}
+      {vistaModo === 'roadmap' ? (
+        <VistaRoadmapPortafolio
+          proyectos={proyectosFiltrados}
+          onSeleccionarProyecto={onSeleccionarProyecto}
+          onAbrirTarea={(tareaId) =>
+            setModalTareaProps({ abierto: true, proyectoCodigo: null, tareaId })
+          }
+        />
+      ) : vistaModo === 'grid' ? (
         proyectosFiltrados.length === 0 ? (
           proyectos.length === 0 ? (
             /* Estado Vacío Editorial: Portafolio sin proyectos (REQ-UX-PORTAFOLIO-04) */
@@ -1118,12 +1367,17 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
               const resumen = resumenTareasPorProyecto.get(p.codigo_legado) ||
                               resumenTareasPorProyecto.get(p.id) ||
                               { total: 0, completadas: 0 };
+              const rent = rentabilidadPorProyecto.get(p.id);
               return (
                 <TarjetaProyecto
                   key={p.id ? 'proy_' + p.id : 'proy_cod_' + p.codigo_legado}
                   proyecto={p}
                   resumenTareas={resumen}
+                  ingresosCobrados={rent?.ingresosCobrados}
+                  balanceNeto={rent?.balanceNetoReal}
+                  roiPct={rent?.roiPct}
                   onSeleccionarProyecto={onSeleccionarProyecto}
+                  onAbrirEnKanban={onAbrirEnKanban}
                   onAñadirTarea={handleAñadirTarea}
                   onEditarProyecto={handleEditarProyecto}
                   onEliminarProyecto={handleEliminarProyecto}
@@ -1138,7 +1392,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
           <table className="w-full min-w-[960px] text-left border-collapse text-xs">
             <thead className="bg-white/[0.03] border-b border-white/[0.08] text-[11px] font-semibold text-slate-300">
               <tr>
-                <th className="py-3 px-4">Proyecto</th>
+                <th className="py-3 px-4 sticky left-0 z-10 bg-[#0D1526] border-r border-white/[0.06] sm:static sm:bg-transparent sm:border-r-0">Proyecto</th>
                 <th className="py-3 px-3 text-center whitespace-nowrap">Salud</th>
                 <th className="py-3 px-3 whitespace-nowrap">Estado</th>
                 <th className="py-3 px-3 text-right min-w-[140px] whitespace-nowrap">Avance Real</th>
@@ -1160,6 +1414,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                 const bac = p.presupuesto || 0;
                 const ac = p.costo_real || 0;
                 const varianza = bac > 0 ? bac - ac : 0;
+                const simboloMoneda = obtenerSimboloMoneda(p.raw?.moneda_base);
 
                 const h = String(p.health_status || '').toLowerCase();
                 const isCrit = h.includes('bloqueado') || h.includes('crítico') || h.includes('critico');
@@ -1172,7 +1427,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                     onClick={() => onSeleccionarProyecto(p.codigo_legado || p.id)}
                     className="hover:bg-white/[0.03] border-b border-white/[0.05] last:border-b-0 transition-colors cursor-pointer"
                   >
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-4 sticky left-0 z-10 bg-[#0D1526] border-r border-white/[0.05] sm:static sm:bg-transparent sm:border-r-0">
                       <div className="flex items-center gap-2.5">
                         <span className="font-mono tabular-nums font-semibold text-[11px] bg-white/[0.045] text-slate-300 px-2 py-0.5 rounded-md border border-white/[0.07] shrink-0">
                           {p.codigo_legado}
@@ -1226,16 +1481,16 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
                     </td>
                     <td className="py-3 px-3 text-right whitespace-nowrap font-mono tabular-nums text-[11px]">
                       <div className="text-slate-100">
-                        PEN {ac.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        {simboloMoneda} {ac.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </div>
                       <div className="text-[10px] text-slate-500">
-                        de PEN {bac.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        de {simboloMoneda} {bac.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </div>
                     </td>
                     <td className="py-3 px-3 text-right whitespace-nowrap font-mono tabular-nums text-[11px] font-semibold">
                       {bac > 0 ? (
                         <span className={varianza >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
-                          {varianza >= 0 ? '+' : '-'}PEN{' '}
+                          {varianza >= 0 ? '+' : '-'}{simboloMoneda}{' '}
                           {Math.abs(varianza).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
                       ) : (
@@ -1260,21 +1515,6 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
       )}
       </div>
 
-      {/* FAB Flotante Cobalt en Móvil (Paridad Calendario / Kanban - REQ-UX-PORTAFOLIO-04) */}
-      <button
-        type="button"
-        id="fab-nuevo-proyecto-movil"
-        onClick={() => {
-          setProyectoAEditarId(null);
-          setModalProyectoAbierto(true);
-        }}
-        className="fixed bottom-20 right-4 z-30 w-11 h-11 rounded-full bg-sky-500/90 hover:bg-sky-400 text-white shadow-lg shadow-sky-500/25 flex items-center justify-center md:hidden transition active:scale-95 cursor-pointer"
-        aria-label="Nuevo Proyecto"
-        title="Crear Nuevo Proyecto"
-      >
-        <Plus className="w-5 h-5" strokeWidth={2} aria-hidden="true" />
-      </button>
-
       {/* Modales Canónicos del Portafolio */}
       <ModalExportarPdf
         abierto={modalPdfAbierto}
@@ -1293,8 +1533,8 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({ onSeleccionarPro
 
       <ModalTareaFlow
         isOpen={modalTareaProps.abierto}
-        onClose={() => setModalTareaProps({ abierto: false, proyectoCodigo: null })}
-        tareaId={null}
+        onClose={() => setModalTareaProps({ abierto: false, proyectoCodigo: null, tareaId: null })}
+        tareaId={modalTareaProps.tareaId ?? null}
         initialProyectoCodigo={modalTareaProps.proyectoCodigo}
       />
 

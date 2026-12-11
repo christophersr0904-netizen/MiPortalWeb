@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -16,25 +16,24 @@ import {
   Edit3,
   Check,
   ExternalLink,
-  RotateCcw,
   PlayCircle,
   PauseCircle,
-  Cpu,
-  Building2,
-  Briefcase,
-  Coins
+  ClipboardCheck,
+  Columns3,
+  FileText
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
+import { syncManager } from '../../services/syncManager';
 import { IconoCategoriaIniciativa } from '../PMO/IconoCategoriaIniciativa';
 import { calcularRutaCriticaCPM } from '../../services/cpmService';
 import { ModalGasto } from '../Modals/ModalGasto';
+import { ModalIngreso } from '../Modals/ModalIngreso';
 import { ModalTareaFlow } from '../Modals/ModalTareaFlow';
 import { ModalNuevoProyecto } from '../Modals/ModalNuevoProyecto';
 import { ModalExportarPdf } from '../Modals/ModalExportarPdf';
 import { ModalNuevoHito } from '../Modals/ModalNuevoHito';
 import { ModalDesgloseTareasIA, type TareaPropuestaIA } from '../Modals/ModalDesgloseTareasIA';
-import { SelectIconicoCobalt, type OpcionSelectCobalt } from '../UI/SelectIconicoCobalt';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import { deduplicarPorCodigoCanonico, sanitizarUrlExterna } from '../../utils/entityNormalizer';
 import { generateSafeUUID } from '../../utils/uuidGenerator';
@@ -42,8 +41,27 @@ import { useUndoDelete } from '../../hooks/useUndoDelete';
 import { eliminarProyecto } from '../../services/proyectosService';
 import { PanelEVMProyecto } from './Detalle360/PanelEVMProyecto';
 import { PanelWBSProyecto } from './Detalle360/PanelWBSProyecto';
+import { VistaBolsilloProyecto360 } from './Detalle360/VistaBolsilloProyecto360';
+import { PanelTradeOffProyecto } from './Detalle360/PanelTradeOffProyecto';
+import { PanelRiesgosProyecto } from './Detalle360/PanelRiesgosProyecto';
+import { PanelRelacionesProyecto } from './Detalle360/PanelRelacionesProyecto';
+import { PanelMetasVinculadasProyecto } from './Detalle360/PanelMetasVinculadasProyecto';
+import { ModalRevisionSemanal360 } from './Detalle360/ModalRevisionSemanal360';
+import { SeccionNotasVinculadasModal } from '../Notas/SeccionNotasVinculadasModal';
+import { useNotasDeEntidad } from '../../hooks/useNotasVinculadas';
+import { usePomodoroGlobal } from '../../context/PomodoroGlobalContext';
+import { normalizarHealthStatusASalud360, type SaludSugerida360 } from '../../utils/revisionSemanalHelpers';
+import { combinarTareasDeProyecto } from '../../utils/multiProyectoHelpers';
 import { calcularDesfaseDias, calcularDesviacionEsfuerzo } from '../../utils/metricasEjecucionHelpers';
-import type { ProyectoRecord, GastoRecord, TareaRecord, HitoWbsRecord, SubtareaPaso } from '../../types';
+import { formatFechaIsoLocal } from '../../utils/timeFormatters';
+import { normalizarMonedaProyecto, obtenerSimboloMoneda } from '../../utils/monedaHelpers';
+import {
+  esIngresoDeProyecto,
+  resumirIngresosProyecto,
+  calcularRentabilidadProyecto
+} from '../../utils/finanzasProyectoHelpers';
+import { triggerHaptic } from '../../utils/haptics';
+import type { ProyectoRecord, GastoRecord, IngresoRecord, TareaRecord, HitoWbsRecord, SubtareaPaso, DecisionTradeOffRecord, TareaProyectoVinculoRecord } from '../../types';
 
 type AnyRecord = Record<string, unknown>;
 
@@ -62,37 +80,26 @@ function getPropNum(obj: unknown, key: string, fallback = 0): number {
 
 interface ViewDetalle360Props {
   proyectoIdSeleccionado?: string | null;
+  hitoCodigoInicial?: string | null;
+  onHitoInicialConsumido?: () => void;
+  onSeleccionarOtroProyecto?: (proyectoId: string) => void;
+  onAbrirEnKanban?: (proyectoCodigo: string) => void;
   onVolverAlPortafolio: () => void;
 }
 
-type SubTab360 = 'wbs' | 'evm' | 'tradeoff' | 'gobernanza';
+type SubTab360 = 'wbs' | 'evm' | 'tradeoff' | 'gobernanza' | 'notas';
 
 const PESTANAS_360: { id: SubTab360; etiqueta: string; icono: React.ComponentType<{ className?: string; strokeWidth?: number }> }[] = [
   { id: 'wbs', etiqueta: 'WBS & Ruta Crítica', icono: GitFork },
   { id: 'evm', etiqueta: 'Rendimiento EVM & Curva S', icono: TrendingUp },
   { id: 'tradeoff', etiqueta: 'Matriz Trade-Off', icono: Scale },
-  { id: 'gobernanza', etiqueta: 'Gobernanza & Salud', icono: ShieldCheck }
+  { id: 'gobernanza', etiqueta: 'Gobernanza & Salud', icono: ShieldCheck },
+  { id: 'notas', etiqueta: 'Notas', icono: FileText }
 ];
-
-const OPCIONES_TIPO_DILEMA: OpcionSelectCobalt[] = [
-  { valor: 'Tecnología / Software', etiqueta: 'Tecnología / Software', icono: Cpu },
-  { valor: 'Activo / Infraestructura', etiqueta: 'Activo / Infraestructura', icono: Building2 },
-  { valor: 'Servicio Profesional / Contrato', etiqueta: 'Servicio Profesional / Contrato', icono: Briefcase },
-  { valor: 'Inversión Patrimonial', etiqueta: 'Inversión Patrimonial', icono: Coins }
-];
-
-interface CriterioTradeOff {
-  id: string;
-  nombre: string;
-  peso: number;
-  scoreA: number;
-  scoreB: number;
-  scoreC: number;
-}
 
 const obtenerEstadoSalud = (rawStatus?: string) => {
   const textoLimpio = String(rawStatus || '')
-    .replace(/[\u{1F300}-\u{1F9FF}|🔴|🟢|🟡]/gu, '')
+    .replace(/[\u{1F300}-\u{1F9FF}\u{2600}-\u{27BF}]/gu, '')
     .trim() || 'Saludable';
   const lower = textoLimpio.toLowerCase();
 
@@ -107,7 +114,7 @@ const obtenerEstadoSalud = (rawStatus?: string) => {
       badgeClass: 'bg-rose-950/60 text-rose-300 border-rose-800/80'
     };
   }
-  if (lower.includes('riesgo') || lower.includes('amarillo') || lower.includes('alerta')) {
+  if (lower.includes('riesgo') || lower.includes('amarillo') || lower.includes('ambar') || lower.includes('ámbar') || lower.includes('alerta')) {
     return {
       etiqueta: 'En Riesgo',
       esCrit: false,
@@ -148,36 +155,44 @@ const obtenerEstadoEjecucionMeta = (rawEstado?: string) => {
 
 export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
   proyectoIdSeleccionado,
+  hitoCodigoInicial,
+  onHitoInicialConsumido,
+  onSeleccionarOtroProyecto,
+  onAbrirEnKanban,
   onVolverAlPortafolio
 }) => {
   const [subTabActiva, setSubTabActiva] = useState<SubTab360>('wbs');
+  const [modoVistaMovil, setModoVistaMovil] = useState<'BOLSILLO' | 'COMPLETO'>('BOLSILLO');
+  const [hitoEnfoqueLocal, setHitoEnfoqueLocal] = useState<string | null>(null);
+  const {
+    tareaActivaId: pomodoroTareaActivaId,
+    enEjecucion: pomodoroEnEjecucion,
+    iniciarPomodoroParaTarea
+  } = usePomodoroGlobal();
+
+  useEffect(() => {
+    if (hitoCodigoInicial) {
+      setSubTabActiva('wbs');
+      setModoVistaMovil('COMPLETO');
+    }
+  }, [hitoCodigoInicial]);
 
   // Modales interactivos
   const [isModalGastoOpen, setIsModalGastoOpen] = useState(false);
+  const [isModalIngresoOpen, setIsModalIngresoOpen] = useState(false);
   const [isModalTareaOpen, setIsModalTareaOpen] = useState(false);
   const [modalEditarAbierto, setModalEditarAbierto] = useState(false);
   const [modalPdfAbierto, setModalPdfAbierto] = useState(false);
   const [modalNuevoHitoAbierto, setModalNuevoHitoAbierto] = useState(false);
   const [faseSeleccionadaParaHito, setFaseSeleccionadaParaHito] = useState<string | undefined>(undefined);
+  const [hitoAEditar, setHitoAEditar] = useState<HitoWbsRecord | null>(null);
   const [paqueteParaDesgloseIA, setPaqueteParaDesgloseIA] = useState<HitoWbsRecord | null>(null);
   const [tareaAEditarId, setTareaAEditarId] = useState<string | null>(null);
+  const [hitoPreseleccionadoTarea, setHitoPreseleccionadoTarea] = useState<string | null>(null);
   const [hitoPreseleccionadoGasto, setHitoPreseleccionadoGasto] = useState<string | undefined>(undefined);
-
-  // Estado de Matriz Trade-Off interactiva
-  const [toTitulo, setToTitulo] = useState('Selección de Infraestructura y Servidor Cloud');
-  const [toTipo, setToTipo] = useState('Tecnología / Software');
-  const [toOpcionA, setToOpcionA] = useState('AWS / Arquitectura Estándar');
-  const [toOpcionB, setToOpcionB] = useState('GCP / Modelo Serverless');
-  const [toOpcionC, setToOpcionC] = useState('On-Premise / Híbrido');
-  const [criteriosTradeOff, setCriteriosTradeOff] = useState<CriterioTradeOff[]>([
-    { id: 'crit-1', nombre: 'Costo Total de Propiedad (TCO)', peso: 35, scoreA: 3.5, scoreB: 4.5, scoreC: 2.0 },
-    { id: 'crit-2', nombre: 'Velocidad de Despliegue y Time-to-Market', peso: 25, scoreA: 4.0, scoreB: 4.8, scoreC: 2.5 },
-    { id: 'crit-3', nombre: 'Seguridad, Gobernanza y SLA 99.9%', peso: 20, scoreA: 4.5, scoreB: 4.2, scoreC: 4.0 },
-    { id: 'crit-4', nombre: 'Facilidad de Soporte y Curva de Aprendizaje', peso: 20, scoreA: 4.0, scoreB: 4.2, scoreC: 3.0 }
-  ]);
-  const [historialTradeOff, setHistorialTradeOff] = useState<
-    Array<{ id: string; fecha: string; titulo: string; tipo: string; ganador: string; score: number }>
-  >([]);
+  const [gastoAEditar, setGastoAEditar] = useState<GastoRecord | null>(null);
+  const [ingresoAEditar, setIngresoAEditar] = useState<IngresoRecord | null>(null);
+  const [modalRevisionAbierto, setModalRevisionAbierto] = useState(false);
 
   const { programarEliminacion, estaOculto } = useUndoDelete();
 
@@ -186,7 +201,18 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
   const rawHitos = useLiveQuery(() => db.hitos_wbs.toArray(), []) ?? [];
   const rawTareas = useLiveQuery(() => db.tareas.toArray(), []) ?? [];
   const rawGastos = useLiveQuery(() => db.gastos.toArray(), []) ?? [];
+  const rawIngresos = useLiveQuery(() => db.ingresos.toArray(), []) ?? [];
   const rawSubtareas = useLiveQuery(() => db.subtareas_pasos.toArray(), []) ?? [];
+  const rawDecisionesTradeOff = useLiveQuery(
+    async (): Promise<DecisionTradeOffRecord[]> =>
+      db.decisiones_tradeoff ? db.decisiones_tradeoff.toArray() : [],
+    []
+  ) ?? [];
+  const rawVinculosTareasProyecto = useLiveQuery(
+    async (): Promise<TareaProyectoVinculoRecord[]> =>
+      db.tareas_proyectos_vinculos ? db.tareas_proyectos_vinculos.toArray() : [],
+    []
+  ) ?? [];
 
   const proyectos = useMemo(
     () => deduplicarPorCodigoCanonico(rawProyectos.filter((item) => !estaOculto(item.id) && !estaOculto(item.codigo_legado))),
@@ -203,6 +229,10 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
   const gastos = useMemo(
     () => deduplicarPorCodigoCanonico(rawGastos.filter((item) => !estaOculto(item.id) && !estaOculto(item.codigo_legado) && !estaOculto(item.id_origen_vinculado) && !estaOculto(getPropStr(item, "ID_Proyecto")))),
     [rawGastos, estaOculto]
+  );
+  const ingresos = useMemo(
+    () => deduplicarPorCodigoCanonico(rawIngresos.filter((item) => !estaOculto(item.id) && !estaOculto(item.codigo_legado))),
+    [rawIngresos, estaOculto]
   );
   const todasSubtareas = useMemo(
     () => deduplicarPorCodigoCanonico(rawSubtareas.filter((s) => !estaOculto(s.id) && !estaOculto(s.codigo_legado) && !estaOculto(s.id_padre_vinculado))),
@@ -232,6 +262,7 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
 
   const proyCod = proyectoActivo?.codigo_legado || proyectoActivo?.id || '';
   const proyId = proyectoActivo?.id || '';
+  const notasVinculadasProyecto = useNotasDeEntidad(proyCod);
 
   // Hitos del proyecto activo deduplicados por clave canónica
   const hitosProyecto = useMemo(() => {
@@ -278,12 +309,14 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
     return { idsHitosSet: s, hitoCanonicalKeyMap: map };
   }, [hitosProyecto]);
 
-  // Tareas del proyecto activo deduplicadas por clave canónica
-  const tareasProyecto = useMemo(() => {
-    if (!proyectoActivo) return [];
+  // Tareas del proyecto activo (propias + compartidas vía tareas_proyectos_vinculos sin duplicar)
+  const { tareasProyecto, tareasCompartidasMap } = useMemo(() => {
+    if (!proyectoActivo) {
+      return { tareasProyecto: [] as TareaRecord[], tareasCompartidasMap: new Map<string, string>() };
+    }
     const cUpper = String(proyCod || '').trim().toUpperCase();
     const idUpper = String(proyId || '').trim().toUpperCase();
-    const filtradas = tareas.filter((t: TareaRecord) => {
+    const primariasRaw = tareas.filter((t: TareaRecord) => {
       const tProy = String(t.proyecto_codigo || t.ID_Proyecto || t.proyecto_id || '').trim().toUpperCase();
       const tHito = String(t.hito_codigo || t.hito_id || t.ID_Hito || t.id_hito || '').trim().toUpperCase();
       return (
@@ -292,8 +325,25 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
         (tHito !== '' && idsHitosSet.has(tHito))
       );
     });
-    return deduplicarPorCodigoCanonico(filtradas);
-  }, [tareas, proyectoActivo, proyCod, proyId, idsHitosSet]);
+    const primarias = deduplicarPorCodigoCanonico(primariasRaw);
+    const vinculosDelProyecto = rawVinculosTareasProyecto.filter((v) => {
+      const vCod = String(v.proyecto_codigo || '').trim().toUpperCase();
+      const vId = String(v.proyecto_id || '').trim().toUpperCase();
+      return (cUpper !== '' && vCod === cUpper) || (idUpper !== '' && vId === idUpper);
+    });
+
+    const combinadas = combinarTareasDeProyecto(primarias, vinculosDelProyecto, tareas);
+    const mapaComp = new Map<string, string>();
+    for (const item of combinadas) {
+      if (item.esCompartida) {
+        mapaComp.set(item.tarea.id, item.proyectoOrigenCodigo);
+      }
+    }
+    return {
+      tareasProyecto: combinadas.map((item) => item.tarea),
+      tareasCompartidasMap: mapaComp
+    };
+  }, [tareas, rawVinculosTareasProyecto, proyectoActivo, proyCod, proyId, idsHitosSet]);
 
   // Mapas de tareas por hito (resueltos siempre a la clave canónica del paquete WP)
   const { tareasPorHito, tareasGenerales, tareaIdToHitoMap } = useMemo(() => {
@@ -329,7 +379,8 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
     if (!gastos) return { gastosPorHito: porHito, gastosGenerales: generales, gastosProyectoTotal: todosProy };
 
     gastos.forEach((g: GastoRecord) => {
-      const gProy = String(g.ID_Proyecto || g.proyecto_id || '').trim().toUpperCase();
+      const gProy = String(g.id_proyecto || g.ID_Proyecto || g.proyecto_id || '').trim().toUpperCase();
+      const gOrig = String(g.id_origen_vinculado || '').trim().toUpperCase();
       const rawGHito = String(g.ID_Hito || g.id_hito || g.hito_id || '').trim().toUpperCase();
       let gHito = hitoCanonicalKeyMap.get(rawGHito) || (idsHitosSet.has(rawGHito) ? rawGHito : '');
       const gTarea = String(g.ID_Tarea || g.tarea_id || g.ID_Entidad_Vinculada || g.id_origen_vinculado || '').trim().toUpperCase();
@@ -338,9 +389,11 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
         gHito = tareaIdToHitoMap.get(gTarea)!;
       }
 
+      const proyCodUpper = proyCod.toUpperCase();
+      const proyIdUpper = proyId.toUpperCase();
       const perteneceProy =
-        gProy === proyCod.toUpperCase() ||
-        gProy === proyId.toUpperCase() ||
+        (Boolean(gProy) && (gProy === proyCodUpper || gProy === proyIdUpper)) ||
+        (Boolean(gOrig) && (gOrig === proyCodUpper || gOrig === proyIdUpper)) ||
         Boolean(gHito && idsHitosSet.has(gHito)) ||
         Boolean(gTarea && tareaIdToHitoMap.has(gTarea));
 
@@ -357,6 +410,12 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
 
     return { gastosPorHito: porHito, gastosGenerales: generales, gastosProyectoTotal: todosProy };
   }, [gastos, proyCod, proyId, idsHitosSet, hitoCanonicalKeyMap, tareaIdToHitoMap]);
+
+  // Ingresos vinculados al proyecto activo (sin bug startsWith('') — REQ-PORTAFOLIO-04)
+  const ingresosProyecto = useMemo(() => {
+    if (!ingresos || (!proyId && !proyCod)) return [];
+    return ingresos.filter((ing) => esIngresoDeProyecto(ing, proyId, proyCod));
+  }, [ingresos, proyId, proyCod]);
 
   // Mapa de gastos imputados directamente a tareas
   const gastosPorTareaMap = useMemo(() => {
@@ -543,6 +602,14 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
   const ac = acCalculado > 0 ? acCalculado : parseFloat(String(proyectoActivo.costo_ejecutado_real_pen || 0)) || 0;
   const cc = ccCalculado;
 
+  // Rentabilidad Dual (Ingresos, Balance Neto, Margen % y ROI % — REQ-PORTAFOLIO-04)
+  const { ingresosCobrados, ingresosPendientes } = resumirIngresosProyecto(ingresosProyecto);
+  const rentabilidadProyecto = calcularRentabilidadProyecto({
+    ac,
+    ingresosCobrados,
+    ingresosPendientes
+  });
+
   // Progreso físico ponderado
   const avReal = proyectoActivo.avance_real_pct ?? getPropNum(proyectoActivo, 'Avance_Real_Pct') ?? 0;
   const pctAvance = Math.round(avReal <= 1 && avReal > 0 ? avReal * 100 : avReal);
@@ -576,20 +643,24 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
   const totalDias = fInicio > 0 && fFin > fInicio ? Math.round((fFin - fInicio) / (1000 * 60 * 60 * 24)) : 0;
   const diasTranscurridos = fInicio > 0 ? Math.max(0, Math.round((fHoy - fInicio) / (1000 * 60 * 60 * 24))) : 0;
 
-  // Días sin revisión de gobernanza
+  // Símbolo y código real de moneda del proyecto (REQ-PORTAFOLIO-02)
+  const codigoMoneda = normalizarMonedaProyecto(proyectoActivo.moneda_base);
+  const simboloMoneda = obtenerSimboloMoneda(codigoMoneda);
+
+  // Días sin revisión de gobernanza (null si nunca se revisó)
   const revDate = proyectoActivo.ultima_revision || getPropStr(proyectoActivo, 'Ultima_Revision');
-  const diasSinRevision = revDate
+  const diasSinRevision: number | null = revDate
     ? Math.max(0, Math.floor((fHoy - new Date(revDate).getTime()) / (1000 * 60 * 60 * 24)))
-    : 0;
+    : null;
 
   // Dictamen Ejecutivo PMO
   let dictamenPmo = '';
   if (cpi >= 1 && spi >= 1) {
-    dictamenPmo = `Proyecto en estado ÓPTIMO. El rendimiento en costo (CPI: ${cpi.toFixed(2)}) y en cronograma (SPI: ${spi.toFixed(2)}) superan la línea base. Las variaciones son favorables (+PEN ${cv.toLocaleString('es-PE', { maximumFractionDigits: 1 })} en costo). Continuar bajo el plan previsto.`;
+    dictamenPmo = `Proyecto en estado ÓPTIMO. El rendimiento en costo (CPI: ${cpi.toFixed(2)}) y en cronograma (SPI: ${spi.toFixed(2)}) superan la línea base. Las variaciones son favorables (+${simboloMoneda} ${cv.toLocaleString('es-PE', { maximumFractionDigits: 1 })} en costo). Continuar bajo el plan previsto.`;
   } else if (cpi >= 1 && spi < 1) {
-    dictamenPmo = `DESFASE TEMPORAL CON AHORRO EN COSTOS (CPI: ${cpi.toFixed(2)}, SPI: ${spi.toFixed(2)}). El cronograma presenta un retraso equivalente a SV: PEN ${sv.toLocaleString('es-PE', { maximumFractionDigits: 1 })}. Se sugiere evaluar la asignación de holguras presupuestarias a tareas críticas para acelerar la entrega.`;
+    dictamenPmo = `DESFASE TEMPORAL CON AHORRO EN COSTOS (CPI: ${cpi.toFixed(2)}, SPI: ${spi.toFixed(2)}). El cronograma presenta un retraso equivalente a SV: ${simboloMoneda} ${sv.toLocaleString('es-PE', { maximumFractionDigits: 1 })}. Se sugiere evaluar la asignación de holguras presupuestarias a tareas críticas para acelerar la entrega.`;
   } else if (cpi < 1 && spi >= 1) {
-    dictamenPmo = `SOBRECOSTO DETECTADO CON RITMO ADECUADO (CPI: ${cpi.toFixed(2)}, SPI: ${spi.toFixed(2)}). La ejecución física avanza a tiempo, pero el costo real supera el valor ganado (CV: PEN ${cv.toLocaleString('es-PE', { maximumFractionDigits: 1 })}). La proyección final a la conclusión (EAC) se estima en PEN ${eac.toLocaleString('es-PE')}.`;
+    dictamenPmo = `SOBRECOSTO DETECTADO CON RITMO ADECUADO (CPI: ${cpi.toFixed(2)}, SPI: ${spi.toFixed(2)}). La ejecución física avanza a tiempo, pero el costo real supera el valor ganado (CV: ${simboloMoneda} ${cv.toLocaleString('es-PE', { maximumFractionDigits: 1 })}). La proyección final a la conclusión (EAC) se estima en ${simboloMoneda} ${eac.toLocaleString('es-PE')}.`;
   } else {
     dictamenPmo = `ALERTA ROJA PMO: DIVERGENCIA CRÍTICA EN COSTO Y PLAZO (CPI: ${cpi.toFixed(2)}, SPI: ${spi.toFixed(2)}). Se registran pérdidas tanto en cronograma como en presupuesto. Se requiere convocar a sesión de control ejecutivo para recortar alcance no esencial o refinanciar el proyecto.`;
   }
@@ -597,6 +668,7 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
 
   // Abrir modal canónico Bento para crear entregable / hito WBS
   const abrirModalCrearHitoFase = (nombreFase?: string) => {
+    setHitoAEditar(null);
     setFaseSeleccionadaParaHito(nombreFase && nombreFase !== 'Fase General' ? nombreFase : undefined);
     setModalNuevoHitoAbierto(true);
   };
@@ -633,6 +705,8 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
       await db.tareas.add(nuevaTarea);
     }
 
+    syncManager.syncPendingRecords().catch(() => {});
+
     const nomPaq =
       paqueteParaDesgloseIA.nombre_elemento ||
       paqueteParaDesgloseIA.Nombre_Elemento ||
@@ -646,52 +720,56 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
   };
 
 
-  // Check-in de gobernanza hoy
+  // Check-in de gobernanza hoy (fecha local + sync_status pending — REQ-PORTAFOLIO-02)
   const registrarCheckinHoy = async () => {
-    const hoyStr = new Date().toISOString().split('T')[0];
+    const hoyStr = formatFechaIsoLocal(new Date());
+    const nowIso = new Date().toISOString();
     await db.proyectos.update(proyectoActivo.id, {
-      ultima_revision: hoyStr
+      ultima_revision: hoyStr,
+      updated_at: nowIso,
+      sync_status: 'pending'
     });
+    syncManager.syncPendingRecords().catch(() => {});
     mostrarToastCobalt(`Check-in registrado para ${proyectoActivo.codigo_legado} (${hoyStr})`, 'success');
   };
 
-  // Guardar Decisión de Trade-off
-  const guardarDecisionTradeOff = () => {
-    // Calcular alternativa ganadora
-    let sumaA = 0;
-    let sumaB = 0;
-    let sumaC = 0;
-    let pesoTotal = 0;
-
-    criteriosTradeOff.forEach((c) => {
-      pesoTotal += c.peso;
-      sumaA += (c.peso / 100) * c.scoreA;
-      sumaB += (c.peso / 100) * c.scoreB;
-      sumaC += (c.peso / 100) * c.scoreC;
+  const actualizarFrecuenciaRevision = async (nuevaFrecuencia: string) => {
+    await db.proyectos.update(proyectoActivo.id, {
+      frecuencia_revision: nuevaFrecuencia,
+      updated_at: new Date().toISOString(),
+      sync_status: 'pending'
     });
+    syncManager.syncPendingRecords().catch(() => {});
+    mostrarToastCobalt(`Frecuencia de control actualizada a ${nuevaFrecuencia}`, 'info');
+  };
 
-    let ganador = toOpcionA;
-    let scoreGanador = sumaA;
-    if (sumaB > scoreGanador) {
-      ganador = toOpcionB;
-      scoreGanador = sumaB;
+  const actualizarSaludDirecta = async (nuevaSalud: SaludSugerida360) => {
+    await db.proyectos.update(proyectoActivo.id, {
+      health_status: nuevaSalud,
+      updated_at: new Date().toISOString(),
+      sync_status: 'pending'
+    });
+    syncManager.syncPendingRecords().catch(() => {});
+    mostrarToastCobalt(`Estado de salud actualizado a ${nuevaSalud}`, 'success');
+  };
+
+  // Botón Play Pomodoro Global en tareas del 360° (REQ-PORTAFOLIO-08)
+  const handleIniciarPomodoroTarea360 = async (tarea: TareaRecord) => {
+    if (!tarea.id) return;
+    if (tarea.estado_tarea !== '03_En_Proceso') {
+      await db.tareas.update(tarea.id, {
+        estado_tarea: '03_En_Proceso',
+        updated_at: new Date().toISOString(),
+        sync_status: 'pending'
+      });
+      syncManager.syncPendingRecords().catch(() => {});
     }
-    if (sumaC > scoreGanador) {
-      ganador = toOpcionC;
-      scoreGanador = sumaC;
-    }
-
-    const nuevaDecision = {
-      id: generateSafeUUID(),
-      fecha: new Date().toLocaleDateString('es-PE'),
-      titulo: toTitulo,
-      tipo: toTipo,
-      ganador,
-      score: Number(scoreGanador.toFixed(2))
-    };
-
-    setHistorialTradeOff([nuevaDecision, ...historialTradeOff]);
-    mostrarToastCobalt(`Decisión guardada: ${ganador} (Score: ${scoreGanador.toFixed(2)}/5.00)`, 'success');
+    iniciarPomodoroParaTarea({
+      tareaId: tarea.id,
+      titulo: tarea.nombre_tarea_actividad || tarea.codigo_legado || 'Tarea'
+    });
+    triggerHaptic('medium');
+    mostrarToastCobalt(`En foco: ${tarea.nombre_tarea_actividad}`, 'success');
   };
 
   return (
@@ -711,6 +789,18 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
         </button>
 
         <div className="flex items-center gap-2 flex-wrap min-w-0">
+          {onAbrirEnKanban && proyectoActivo.codigo_legado && (
+            <button
+              type="button"
+              id="btn-abrir-proyecto-en-kanban-360"
+              onClick={() => onAbrirEnKanban(proyectoActivo.codigo_legado)}
+              className="min-h-[36px] h-9 px-3 rounded-xl border border-slate-800/80 bg-[#0D1526] text-slate-200 hover:border-sky-500/40 hover:text-sky-300 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              title={`Abrir ${proyectoActivo.codigo_legado} en Tablero Kanban`}
+            >
+              <Columns3 className="w-4 h-4 text-sky-400" strokeWidth={1.75} />
+              <span>Abrir en Kanban</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setModalPdfAbierto(true)}
@@ -756,6 +846,98 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
         </div>
       </div>
 
+      {/* SEGMENTED CONTROL MÓVIL: BOLSILLO vs COMPLETO (REQ-PORTAFOLIO-03) */}
+      <div
+        role="tablist"
+        aria-label="Modo de visualización móvil del proyecto"
+        className="flex md:hidden items-center p-1 rounded-xl bg-[#0D1526] border border-slate-800/60 gap-1"
+      >
+        {(
+          [
+            { id: 'BOLSILLO', label: 'Bolsillo' },
+            { id: 'COMPLETO', label: 'Completo' }
+          ] as const
+        ).map((tab) => {
+          const activo = modoVistaMovil === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activo}
+              onClick={() => {
+                triggerHaptic('selection');
+                setModoVistaMovil(tab.id);
+              }}
+              className={`flex-1 min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                activo
+                  ? 'bg-sky-500/15 text-sky-300 border border-sky-500/35'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* MODO BOLSILLO MÓVIL (<768px) */}
+      {modoVistaMovil === 'BOLSILLO' && (
+        <div className="md:hidden">
+          <VistaBolsilloProyecto360
+            proyectoActivo={proyectoActivo}
+            estadoSalud={estadoSalud}
+            pctAvance={pctAvance}
+            pctTiempo={pctTiempo}
+            burnPct={burnPct}
+            saldoRestante={saldoRestante}
+            simboloMoneda={simboloMoneda}
+            hitosProyecto={hitosProyecto}
+            tareasProyecto={tareasProyecto}
+            tareasCompartidasMap={tareasCompartidasMap}
+            subtareasPorTareaMap={subtareasPorTareaMap}
+            onAbrirTarea={(tareaId) => {
+              setHitoPreseleccionadoTarea(null);
+              setTareaAEditarId(tareaId);
+              setIsModalTareaOpen(true);
+            }}
+            onCrearTarea={() => {
+              setTareaAEditarId(null);
+              setHitoPreseleccionadoTarea(null);
+              setIsModalTareaOpen(true);
+            }}
+            onRegistrarGasto={() => {
+              setGastoAEditar(null);
+              setHitoPreseleccionadoGasto(undefined);
+              setIsModalGastoOpen(true);
+            }}
+            rentabilidad={rentabilidadProyecto}
+            onRegistrarIngreso={() => {
+              setIngresoAEditar(null);
+              setIsModalIngresoOpen(true);
+            }}
+            onRegistrarCheckinHoy={() => void registrarCheckinHoy()}
+            onAbrirEnKanban={onAbrirEnKanban}
+            onVerNotas={() => {
+              setModoVistaMovil('COMPLETO');
+              setSubTabActiva('notas');
+            }}
+            onIniciarPomodoro={(t) => void handleIniciarPomodoroTarea360(t)}
+            pomodoroTareaActivaId={pomodoroTareaActivaId}
+            pomodoroEnEjecucion={pomodoroEnEjecucion}
+            onVer360Completo={(hitoCod) => {
+              setModoVistaMovil('COMPLETO');
+              if (hitoCod) {
+                setSubTabActiva('wbs');
+                setHitoEnfoqueLocal(hitoCod);
+              }
+            }}
+          />
+        </div>
+      )}
+
+      {/* DETALLE 360° COMPLETO (Siempre visible en md+ o cuando modoVistaMovil === 'COMPLETO') */}
+      <div className={`${modoVistaMovil === 'BOLSILLO' ? 'hidden md:block' : 'block'} space-y-6`}>
       {/* HERO CARD DEL PROYECTO & OKR / DOD (ADN .portal-surface - REQ-UX-PORTAFOLIO-03) */}
       <div className="portal-surface bg-[#0D1526]/90 rounded-2xl p-5 sm:p-6 border border-slate-800/80 relative">
         {/* Encabezado Principal del Proyecto */}
@@ -859,7 +1041,7 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
         </div>
 
         {/* BENTO GRID DE KPIS FINANCIEROS Y OPERATIVOS 360° (Sub-cajas profundas ADN TarjetaProyecto) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-4 border-t border-slate-800/80">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 pt-4 border-t border-slate-800/80">
           {/* KPI 1: Salud Operativa */}
           <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 flex flex-col justify-between font-mono tabular-nums">
             <div className="flex items-center justify-between text-[10.5px] font-sans font-bold text-slate-400">
@@ -890,11 +1072,11 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
             <div className="my-1.5 space-y-1.5">
               <div className="flex items-baseline justify-between gap-1">
                 <b className={`text-sm font-bold ${burnPct > 100 ? 'text-rose-400' : 'text-emerald-400'}`}>
-                  PEN {ac.toLocaleString('es-PE', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                  {simboloMoneda} {ac.toLocaleString('es-PE', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                 </b>
                 <span className="text-[10px] font-sans text-slate-500">de</span>
                 <b className="text-xs font-bold text-slate-300">
-                  PEN {bac.toLocaleString('es-PE', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                  {simboloMoneda} {bac.toLocaleString('es-PE', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                 </b>
               </div>
               <div className="w-full bg-slate-800/70 h-1.5 rounded-full overflow-hidden">
@@ -905,8 +1087,22 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
                 />
               </div>
             </div>
-            <div className="text-[10px] font-sans font-medium text-slate-400">
-              {burnPct > 100 ? 'Sobregiro presupuestario' : 'En margen presupuestal'}
+            <div className="text-[10px] font-sans font-medium text-slate-400 flex items-center justify-between gap-1">
+              <span>{burnPct > 100 ? 'Sobregiro presupuestario' : 'En margen presupuestal'}</span>
+              {rentabilidadProyecto.ingresosTotales > 0 && (
+                <span
+                  className={`font-mono tabular-nums font-bold ${
+                    rentabilidadProyecto.balanceNetoReal >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                  title="Balance Neto Real (Ingresos Cobrados - AC)"
+                >
+                  Neto {rentabilidadProyecto.balanceNetoReal >= 0 ? '+' : '-'}
+                  {simboloMoneda}{' '}
+                  {Math.abs(rentabilidadProyecto.balanceNetoReal).toLocaleString('es-PE', {
+                    maximumFractionDigits: 0
+                  })}
+                </span>
+              )}
             </div>
           </div>
 
@@ -954,7 +1150,7 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
             </div>
             <div className="my-1">
               <div className="text-sm font-bold text-slate-100">
-                PEN {saldoRestante.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {simboloMoneda} {saldoRestante.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </div>
               <div className="text-[10px] font-sans text-slate-500 mt-0.5">Saldo disponible</div>
             </div>
@@ -998,8 +1194,18 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
               : tab.id === 'evm'
                 ? `CPI ${cpi.toFixed(2)}`
                 : tab.id === 'tradeoff'
-                  ? String(historialTradeOff.length)
-                  : `${diasSinRevision}d`;
+                  ? String(
+                      rawDecisionesTradeOff.filter(
+                        (d) =>
+                          d.proyecto_id === proyectoActivo.id ||
+                          d.proyecto_id === proyectoActivo.codigo_legado
+                      ).length
+                    )
+                : tab.id === 'notas'
+                  ? String(notasVinculadasProyecto.length)
+                  : diasSinRevision !== null
+                    ? `${diasSinRevision}d`
+                    : 'S/R';
 
           return (
             <button
@@ -1008,7 +1214,7 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
               role="tab"
               aria-selected={estaActiva}
               onClick={() => setSubTabActiva(tab.id)}
-              className={`relative h-8 px-3 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap shrink-0 ${estaActiva
+              className={`relative min-h-[40px] md:min-h-0 md:h-8 px-3 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap shrink-0 ${estaActiva
                   ? 'text-sky-200'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
                 }`}
@@ -1052,19 +1258,41 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
           gastosPorTareaMap={gastosPorTareaMap}
           tareasGenerales={tareasGenerales}
           gastosGenerales={gastosGenerales}
+          tareasCompartidasMap={tareasCompartidasMap}
+          onIniciarPomodoro={(t) => void handleIniciarPomodoroTarea360(t)}
+          pomodoroTareaActivaId={pomodoroTareaActivaId}
+          pomodoroEnEjecucion={pomodoroEnEjecucion}
           onAbrirModalCrearHitoFase={abrirModalCrearHitoFase}
-          onCrearTareaHito={() => {
+          onCrearTareaHito={(hitoCod) => {
             setTareaAEditarId(null);
+            setHitoPreseleccionadoTarea(hitoCod ?? null);
             setIsModalTareaOpen(true);
           }}
           onEditarTarea={(tareaId) => {
+            setHitoPreseleccionadoTarea(null);
             setTareaAEditarId(tareaId);
             setIsModalTareaOpen(true);
           }}
+          onEditarHito={(hito) => {
+            setHitoAEditar(hito);
+            setFaseSeleccionadaParaHito(hito.fase_asociada || undefined);
+            setModalNuevoHitoAbierto(true);
+          }}
+          onEditarGasto={(gasto) => {
+            setGastoAEditar(gasto);
+            setHitoPreseleccionadoGasto(undefined);
+            setIsModalGastoOpen(true);
+          }}
           onDesglosarConIA={(paquete) => setPaqueteParaDesgloseIA(paquete)}
           onRegistrarGastoHito={(hitoIdKey) => {
+            setGastoAEditar(null);
             setHitoPreseleccionadoGasto(hitoIdKey);
             setIsModalGastoOpen(true);
+          }}
+          hitoCodigoInicial={hitoCodigoInicial ?? hitoEnfoqueLocal}
+          onHitoInicialConsumido={() => {
+            setHitoEnfoqueLocal(null);
+            onHitoInicialConsumido?.();
           }}
         />
       )}
@@ -1090,311 +1318,39 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
           esfuerzoDesviacionProyecto={esfuerzoDesviacionProyecto}
           dictamenPmo={dictamenPmo}
           vac={vac}
+          rentabilidad={rentabilidadProyecto}
+          ingresosProyecto={ingresosProyecto}
+          simboloMoneda={simboloMoneda}
+          onNuevoIngreso={() => {
+            setIngresoAEditar(null);
+            setIsModalIngresoOpen(true);
+          }}
+          onEditarIngreso={(ing) => {
+            setIngresoAEditar(ing);
+            setIsModalIngresoOpen(true);
+          }}
         />
       )}
 
       {/* ================================================================= */}
-      {/* SUBPESTAÑA 3: MATRIZ TRADE-OFF                                    */}
+      {/* SUBPESTAÑA 3: MATRIZ TRADE-OFF PERSISTENTE (REQ-PORTAFOLIO-06)    */}
       {/* ================================================================= */}
       {subTabActiva === 'tradeoff' && (
-        <div className="space-y-6">
-          <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl border border-slate-800 flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="w-3 h-3 rounded-full bg-sky-500 shrink-0" />
-                <h2 className="text-base font-black text-slate-100">
-                  Matriz de Decisión Ponderada (Trade-Off Analysis)
-                </h2>
-                <span className="text-[10px] bg-sky-950/60 text-sky-300 font-bold px-2 py-0.5 rounded-full border border-sky-800">
-                  Decisiones Tipo 1 / Alto Valor
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                Evaluación multicriterio objetiva para adquisiciones de alto valor, contratos y alternativas clave.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setCriteriosTradeOff([
-                  { id: `c-${Date.now()}-1`, nombre: 'Costo / Inversión', peso: 30, scoreA: 4, scoreB: 3, scoreC: 2 },
-                  { id: `c-${Date.now()}-2`, nombre: 'Plazo de Entrega', peso: 25, scoreA: 3, scoreB: 5, scoreC: 2 },
-                  { id: `c-${Date.now()}-3`, nombre: 'Calidad Técnica', peso: 25, scoreA: 5, scoreB: 4, scoreC: 3 },
-                  { id: `c-${Date.now()}-4`, nombre: 'Garantía / SLA', peso: 20, scoreA: 4, scoreB: 4, scoreC: 4 }
-                ]);
-              }}
-              className="h-9 px-3 rounded-xl border border-slate-800 bg-[#0D1526] hover:border-sky-500/40 text-sky-300 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Restablecer Criterios</span>
-            </button>
-          </div>
-
-          {/* Evaluador Interactivo Multicriterio */}
-          <div className="portal-surface bg-[#0D1526] p-6 rounded-2xl space-y-5 border border-slate-800">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="md:col-span-2">
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Título de la Decisión / Adquisición
-                </label>
-                <input
-                  type="text"
-                  value={toTitulo}
-                  onChange={(e) => setToTitulo(e.target.value)}
-                  className="w-full border border-slate-700 bg-slate-900 rounded-xl p-2.5 text-xs text-slate-100 outline-none focus:border-indigo-500"
-                />
-              </div>
-              <div>
-                <SelectIconicoCobalt
-                  label="Tipo de Dilema"
-                  valor={toTipo}
-                  onChange={(val) => setToTipo(val)}
-                  opciones={OPCIONES_TIPO_DILEMA}
-                />
-              </div>
-            </div>
-
-            {/* Nombres de Alternativas */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-800">
-              <div>
-                <label className="block text-[11px] font-bold text-sky-400 mb-1">Opción A (Estándar)</label>
-                <input
-                  type="text"
-                  value={toOpcionA}
-                  onChange={(e) => setToOpcionA(e.target.value)}
-                  className="w-full border border-slate-800 bg-slate-950 rounded-lg p-2 text-xs text-slate-200"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-indigo-400 mb-1">Opción B (Competidor)</label>
-                <input
-                  type="text"
-                  value={toOpcionB}
-                  onChange={(e) => setToOpcionB(e.target.value)}
-                  className="w-full border border-slate-800 bg-slate-950 rounded-lg p-2 text-xs text-slate-200"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-purple-400 mb-1">Opción C (Alternativa)</label>
-                <input
-                  type="text"
-                  value={toOpcionC}
-                  onChange={(e) => setToOpcionC(e.target.value)}
-                  className="w-full border border-slate-800 bg-slate-950 rounded-lg p-2 text-xs text-slate-200"
-                />
-              </div>
-            </div>
-
-            {/* Tabla de Criterios y Puntajes */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                  Criterios de Ponderación (Suma = 100%)
-                </span>
-                {(() => {
-                  const sumaPesos = criteriosTradeOff.reduce((acc, c) => acc + c.peso, 0);
-                  return (
-                    <div
-                      className={`px-2 py-0.5 rounded text-[10.5px] font-mono font-bold ${sumaPesos === 100
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                        }`}
-                    >
-                      Suma: {sumaPesos}%
-                    </div>
-                  );
-                })()}
-              </div>
-
-              <div className="overflow-x-auto rounded-xl border border-slate-800">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-900 text-slate-300 border-b border-slate-800">
-                    <tr>
-                      <th className="p-3 font-bold w-1/3">Criterio de Evaluación</th>
-                      <th className="p-3 font-bold text-center w-24">Peso (%)</th>
-                      <th className="p-3 font-bold text-center">Score A (1-5)</th>
-                      <th className="p-3 font-bold text-center">Score B (1-5)</th>
-                      <th className="p-3 font-bold text-center">Score C (1-5)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800 bg-slate-900/60 font-mono tabular-nums">
-                    {criteriosTradeOff.map((c, i) => (
-                      <tr key={c.id}>
-                        <td className="p-2.5 font-sans">
-                          <input
-                            type="text"
-                            value={c.nombre}
-                            onChange={(e) => {
-                              const nuevo = [...criteriosTradeOff];
-                              nuevo[i].nombre = e.target.value;
-                              setCriteriosTradeOff(nuevo);
-                            }}
-                            className="w-full bg-transparent border-0 text-slate-200 font-medium focus:underline"
-                          />
-                        </td>
-                        <td className="p-2.5 text-center">
-                          <input
-                            type="number"
-                            min="0"
-                            max="100"
-                            value={c.peso}
-                            onChange={(e) => {
-                              const nuevo = [...criteriosTradeOff];
-                              nuevo[i].peso = parseFloat(e.target.value) || 0;
-                              setCriteriosTradeOff(nuevo);
-                            }}
-                            className="w-16 h-8 bg-[#040711]/80 rounded-lg text-center text-xs font-mono font-bold tabular-nums text-slate-200 border border-slate-800/80 focus:border-sky-500/60 focus:bg-[#080d1a] outline-none transition-colors duration-150 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                          />
-                        </td>
-                        <td className="p-2.5 text-center">
-                          <input
-                            type="number"
-                            min="1"
-                            max="5"
-                            step="0.5"
-                            value={c.scoreA}
-                            onChange={(e) => {
-                              const nuevo = [...criteriosTradeOff];
-                              nuevo[i].scoreA = parseFloat(e.target.value) || 0;
-                              setCriteriosTradeOff(nuevo);
-                            }}
-                            className="w-16 h-8 bg-[#040711]/80 rounded-lg text-center text-xs font-mono font-bold tabular-nums text-sky-400 border border-slate-800/80 focus:border-sky-500/60 focus:bg-[#080d1a] outline-none transition-colors duration-150 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                          />
-                        </td>
-                        <td className="p-2.5 text-center">
-                          <input
-                            type="number"
-                            min="1"
-                            max="5"
-                            step="0.5"
-                            value={c.scoreB}
-                            onChange={(e) => {
-                              const nuevo = [...criteriosTradeOff];
-                              nuevo[i].scoreB = parseFloat(e.target.value) || 0;
-                              setCriteriosTradeOff(nuevo);
-                            }}
-                            className="w-16 h-8 bg-[#040711]/80 rounded-lg text-center text-xs font-mono font-bold tabular-nums text-indigo-400 border border-slate-800/80 focus:border-sky-500/60 focus:bg-[#080d1a] outline-none transition-colors duration-150 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                          />
-                        </td>
-                        <td className="p-2.5 text-center">
-                          <input
-                            type="number"
-                            min="1"
-                            max="5"
-                            step="0.5"
-                            value={c.scoreC}
-                            onChange={(e) => {
-                              const nuevo = [...criteriosTradeOff];
-                              nuevo[i].scoreC = parseFloat(e.target.value) || 0;
-                              setCriteriosTradeOff(nuevo);
-                            }}
-                            className="w-16 h-8 bg-[#040711]/80 rounded-lg text-center text-xs font-mono font-bold tabular-nums text-purple-400 border border-slate-800/80 focus:border-sky-500/60 focus:bg-[#080d1a] outline-none transition-colors duration-150 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                          />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* Showcase de Ganador */}
-            {(() => {
-              let scoreA = 0;
-              let scoreB = 0;
-              let scoreC = 0;
-              criteriosTradeOff.forEach((c) => {
-                scoreA += (c.peso / 100) * c.scoreA;
-                scoreB += (c.peso / 100) * c.scoreB;
-                scoreC += (c.peso / 100) * c.scoreC;
-              });
-
-              let ganadorNom = toOpcionA;
-              let ganadorScore = scoreA;
-              if (scoreB > ganadorScore) {
-                ganadorNom = toOpcionB;
-                ganadorScore = scoreB;
-              }
-              if (scoreC > ganadorScore) {
-                ganadorNom = toOpcionC;
-                ganadorScore = scoreC;
-              }
-
-              return (
-                <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-slate-800">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-                      <CheckCircle2 className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider block">
-                        Alternativa Ganadora Recomendada
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <b className="text-sm font-black text-slate-100">{ganadorNom}</b>
-                        <span className="font-mono tabular-nums text-xs font-bold text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-800">
-                          Score: {ganadorScore.toFixed(2)} / 5.00
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={guardarDecisionTradeOff}
-                    className="h-10 px-4 rounded-xl bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 hover:from-sky-500 hover:to-cyan-400 text-slate-950 text-xs font-bold flex items-center gap-2 shadow-[0_0_20px_rgba(56,189,248,0.25)] hover:shadow-[0_0_25px_rgba(56,189,248,0.4)] transition-[transform,box-shadow] duration-150 active:scale-95 cursor-pointer"
-                  >
-                    <Check className="w-4 h-4 stroke-[2.2]" />
-                    <span>Guardar y Aprobar Decisión</span>
-                  </button>
-                </div>
-              );
-            })()}
-          </div>
-
-          {/* Historial de Decisiones Guardadas */}
-          <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl space-y-3 border border-slate-800">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-              <Scale className="w-4 h-4 text-slate-400" />
-              <span>Registro Histórico de Decisiones Ponderadas</span>
-            </h3>
-            {historialTradeOff.length === 0 ? (
-              <div className="p-4 text-center text-slate-500 italic bg-slate-900 rounded-xl text-xs">
-                Sin decisiones guardadas en esta sesión.
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {historialTradeOff.map((h) => (
-                  <div
-                    key={h.id}
-                    className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between text-xs"
-                  >
-                    <div>
-                      <span className="font-bold text-slate-200 block">{h.titulo}</span>
-                      <span className="text-[10px] text-slate-400 font-mono">
-                        {h.fecha} • {h.tipo}
-                      </span>
-                    </div>
-                    <span className="font-mono font-bold text-emerald-400 bg-emerald-950/60 px-2 py-1 rounded border border-emerald-800">
-                      {h.ganador} ({h.score}/5.00)
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+        <PanelTradeOffProyecto
+          proyectoId={proyectoActivo.id}
+          proyectoCodigo={proyectoActivo.codigo_legado}
+        />
       )}
 
       {/* ================================================================= */}
-      {/* SUBPESTAÑA 4: GOBERNANZA & SALUD                                  */}
+      {/* SUBPESTAÑA 4: GOBERNANZA, RIESGOS & REVISIÓN SEMANAL 360°         */}
       {/* ================================================================= */}
       {subTabActiva === 'gobernanza' && (
         <div className="space-y-6">
-          <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl border border-slate-800 flex flex-wrap items-center justify-between gap-4">
+          <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl border border-slate-800/40 flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="w-3 h-3 rounded-full bg-sky-500 shrink-0" />
+              <div className="flex flex-wrap items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={1.75} />
                 <h2 className="text-base font-black text-slate-100">
                   Ficha de Gobernanza, Control & Auditoría
                 </h2>
@@ -1403,49 +1359,91 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                Control de revisiones periódicas, stakeholders involucrados y alineamiento estratégico OKR.
+                Control de revisiones periódicas, radar de riesgos activos y alineamiento estratégico OKR.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={registrarCheckinHoy}
-              className="h-9 px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Check className="w-3.5 h-3.5" strokeWidth={2} />
-              <span>Registrar Check-in de Control Hoy</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                id="btn-iniciar-revision-semanal-360"
+                onClick={() => setModalRevisionAbierto(true)}
+                className="min-h-[44px] px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-extrabold flex items-center gap-2 shadow-md shadow-sky-950/50 transition-colors cursor-pointer"
+              >
+                <ClipboardCheck className="w-4 h-4" strokeWidth={2} />
+                <span>Iniciar Revisión Semanal 360°</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void registrarCheckinHoy()}
+                className="min-h-[44px] px-3.5 rounded-xl bg-[#040711]/70 hover:bg-slate-800/70 border border-slate-800/70 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2} />
+                <span>Check-in Rápido Hoy</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl space-y-4 border border-slate-800">
+            <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl space-y-4 border border-slate-800/40">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
                 Parámetros de Auditoría y Ciclo de Vida
               </h3>
               <div className="space-y-2.5 text-xs">
-                <div className="flex justify-between items-center py-2 border-b border-slate-800">
+                <div className="flex justify-between items-center py-2 border-b border-slate-800/70">
                   <span className="text-slate-400">Última Revisión Registrada:</span>
-                  <b className="font-mono text-slate-200">
-                    {proyectoActivo.ultima_revision || getPropStr(proyectoActivo, 'Ultima_Revision') || 'Hoy'}
+                  <b className="font-mono tabular-nums text-slate-200">
+                    {revDate || 'Sin revisión'}
                   </b>
                 </div>
-                <div className="flex justify-between items-center py-2 border-b border-slate-800">
-                  <span className="text-slate-400">Frecuencia de Control:</span>
-                  <b className="text-slate-200">Semanal</b>
+                <div className="flex justify-between items-center py-2 border-b border-slate-800/70 gap-3">
+                  <label htmlFor="select-frecuencia-revision" className="text-slate-400">
+                    Frecuencia de Control:
+                  </label>
+                  <select
+                    id="select-frecuencia-revision"
+                    value={proyectoActivo.frecuencia_revision || 'SEMANAL'}
+                    onChange={(e) => void actualizarFrecuenciaRevision(e.target.value)}
+                    className="min-h-[34px] rounded-lg bg-[#040711] border border-slate-800/80 px-2.5 text-xs font-semibold text-slate-100 focus:outline-none focus:border-sky-500/60"
+                  >
+                    <option value="SEMANAL">Semanal</option>
+                    <option value="QUINCENAL">Quincenal</option>
+                    <option value="MENSUAL">Mensual</option>
+                  </select>
                 </div>
-                <div className="flex justify-between items-center py-2 border-b border-slate-800">
+                <div className="flex justify-between items-center py-2 border-b border-slate-800/70 gap-3">
+                  <label htmlFor="select-salud-directa" className="text-slate-400">
+                    Estado de Salud:
+                  </label>
+                  <select
+                    id="select-salud-directa"
+                    value={normalizarHealthStatusASalud360(proyectoActivo.health_status)}
+                    onChange={(e) => void actualizarSaludDirecta(e.target.value as SaludSugerida360)}
+                    className="min-h-[34px] rounded-lg bg-[#040711] border border-slate-800/80 px-2.5 text-xs font-bold text-slate-100 focus:outline-none focus:border-sky-500/60"
+                  >
+                    <option value="VERDE">VERDE · Saludable</option>
+                    <option value="AMBAR">ÁMBAR · En Riesgo</option>
+                    <option value="ROJO">ROJO · Crítico</option>
+                  </select>
+                </div>
+                <div className="flex justify-between items-center py-2 border-b border-slate-800/70">
                   <span className="text-slate-400">Días sin Revisión:</span>
                   <span
-                    className={`font-mono font-bold px-2 py-0.5 rounded border text-[11px] ${diasSinRevision <= 7
-                        ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
-                        : diasSinRevision <= 14
-                          ? 'bg-amber-500/20 text-amber-400 border-amber-500/30'
-                          : 'bg-rose-500/20 text-rose-400 border-rose-500/30'
-                      }`}
+                    className={`font-mono tabular-nums font-bold px-2 py-0.5 rounded border text-[11px] ${
+                      diasSinRevision === null
+                        ? 'bg-slate-800/80 text-slate-300 border-slate-700'
+                        : diasSinRevision <= 7
+                          ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                          : diasSinRevision <= 14
+                            ? 'bg-amber-500/20 text-amber-400 border-amber-500/30'
+                            : 'bg-rose-500/20 text-rose-400 border-rose-500/30'
+                    }`}
                   >
-                    {diasSinRevision} {diasSinRevision === 1 ? 'día' : 'días'}
+                    {diasSinRevision === null
+                      ? 'Sin revisión'
+                      : `${diasSinRevision} ${diasSinRevision === 1 ? 'día' : 'días'}`}
                   </span>
                 </div>
-                <div className="flex justify-between items-center py-2 border-b border-slate-800">
+                <div className="flex justify-between items-center py-2 border-b border-slate-800/70">
                   <span className="text-slate-400">Terceros Involucrados:</span>
                   <span className="text-slate-300 font-medium">
                     {proyectoActivo.terceros_involucrados || 'Sin contratistas asignados'}
@@ -1458,10 +1456,10 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
                       href={sanitizarUrlExterna(proyectoActivo.alcance_detallado_url_drive)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-indigo-400 font-bold hover:underline inline-flex items-center gap-1"
+                      className="text-sky-400 font-bold hover:underline inline-flex items-center gap-1"
                     >
                       <span>Ver Carpeta</span>
-                      <ExternalLink className="w-3 h-3" />
+                      <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
                     </a>
                   ) : (
                     <span className="text-slate-500 italic">No vinculado</span>
@@ -1470,12 +1468,12 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
               </div>
             </div>
 
-            <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl space-y-4 border border-slate-800">
+            <div className="portal-surface bg-[#0D1526] p-5 rounded-2xl space-y-4 border border-slate-800/40">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                Estrategia y Criterios de Éxito
+                Estrategia, Criterios y Último Dictamen
               </h3>
               <div className="space-y-3 text-xs">
-                <div className="p-3 bg-slate-900 rounded-xl space-y-1">
+                <div className="p-3 bg-[#040711]/70 border border-slate-800/60 rounded-xl space-y-1">
                   <span className="font-bold text-slate-400 uppercase text-[10px] tracking-wider">
                     North Star OKR
                   </span>
@@ -1483,7 +1481,7 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
                     {proyectoActivo.north_star_okr || 'No definido.'}
                   </p>
                 </div>
-                <div className="p-3 bg-slate-900 rounded-xl space-y-1">
+                <div className="p-3 bg-[#040711]/70 border border-slate-800/60 rounded-xl space-y-1">
                   <span className="font-bold text-slate-400 uppercase text-[10px] tracking-wider">
                     Definition of Done (DoD) Contractual
                   </span>
@@ -1491,11 +1489,52 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
                     {proyectoActivo.criterios_aceptacion_dod || 'Criterios de entrega y calidad verificados.'}
                   </p>
                 </div>
+                {proyectoActivo.health_motivo && (
+                  <div className="p-3 bg-sky-950/25 border border-sky-500/25 rounded-xl space-y-1">
+                    <span className="font-bold text-sky-300 uppercase text-[10px] tracking-wider">
+                      Última Nota de Revisión ({revDate || 'reciente'})
+                    </span>
+                    <p className="text-slate-200 leading-relaxed">
+                      {proyectoActivo.health_motivo}
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
           </div>
+
+          {/* RADAR DE RIESGOS E IMPEDIMENTOS (REQ-PORTAFOLIO-06) */}
+          <PanelRiesgosProyecto
+            proyectoId={proyectoActivo.id}
+            proyectoCodigo={proyectoActivo.codigo_legado}
+          />
+
+          {/* RED DE PROYECTOS INTERRELACIONADOS (REQ-PORTAFOLIO-07) */}
+          <PanelRelacionesProyecto
+            proyectoActivo={proyectoActivo}
+            todosProyectos={proyectos}
+            todasTareas={tareas}
+            onSeleccionarOtroProyecto={onSeleccionarOtroProyecto}
+          />
+
+          {/* VÍNCULO PROYECTOS <-> METAS DE VIDA (REQ-PORTAFOLIO-08) */}
+          <PanelMetasVinculadasProyecto proyectoId={proyectoActivo.id} />
         </div>
       )}
+
+      {/* ================================================================= */}
+      {/* SUBPESTAÑA 5: NOTAS Y BITÁCORA DEL PROYECTO (REQ-PORTAFOLIO-08)   */}
+      {/* ================================================================= */}
+      {subTabActiva === 'notas' && (
+        <div className="space-y-4">
+          <SeccionNotasVinculadasModal
+            codigoEntidad={proyectoActivo.codigo_legado}
+            tipoEntidad="PROYECTO"
+            tituloEntidad={proyectoActivo.nombre_proyecto || proyectoActivo.codigo_legado}
+          />
+        </div>
+      )}
+      </div>
 
       {/* Modal Canónico de Gasto (Invocado desde WBS) */}
       <ModalGasto
@@ -1503,9 +1542,23 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
         onClose={() => {
           setIsModalGastoOpen(false);
           setHitoPreseleccionadoGasto(undefined);
+          setGastoAEditar(null);
         }}
+        gastoEditar={gastoAEditar}
         proyectoPreseleccionadoId={proyCod || proyId}
         tareaPreseleccionadaId={hitoPreseleccionadoGasto}
+      />
+
+      {/* Modal Canónico de Ingreso (CRUD de Ingresos en 360° — REQ-PORTAFOLIO-04) */}
+      <ModalIngreso
+        isOpen={isModalIngresoOpen}
+        onClose={() => {
+          setIsModalIngresoOpen(false);
+          setIngresoAEditar(null);
+        }}
+        ingresoEditar={ingresoAEditar}
+        initialProyectoId={proyectoActivo.id}
+        initialProyectoCodigo={proyectoActivo.codigo_legado}
       />
 
       {/* Modal Canónico de TareaFlow (Invocado desde WBS) */}
@@ -1514,9 +1567,11 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
         onClose={() => {
           setIsModalTareaOpen(false);
           setTareaAEditarId(null);
+          setHitoPreseleccionadoTarea(null);
         }}
         tareaId={tareaAEditarId}
         initialProyectoCodigo={proyCod || proyId}
+        initialHitoCodigo={hitoPreseleccionadoTarea}
       />
 
       {/* Modal Canónico de Edición de Proyecto */}
@@ -1541,21 +1596,24 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
         />
       )}
 
-      {/* Modal Canónico Bento para Nuevo Hito / Entregable WBS */}
+      {/* Modal Canónico Bento para Nuevo / Editar Hito / Entregable WBS */}
       {proyectoActivo && (
         <ModalNuevoHito
           abierto={modalNuevoHitoAbierto}
           onCerrar={() => {
             setModalNuevoHitoAbierto(false);
             setFaseSeleccionadaParaHito(undefined);
+            setHitoAEditar(null);
           }}
           proyectoId={proyectoActivo.id}
           proyectoCodigo={proyectoActivo.codigo_legado}
           faseSugerida={faseSeleccionadaParaHito}
           fasesDisponibles={fasesAgrupadas.map((f) => f.nombre)}
+          hitoAEditar={hitoAEditar}
           onHitoCreado={() => {
             setModalNuevoHitoAbierto(false);
             setFaseSeleccionadaParaHito(undefined);
+            setHitoAEditar(null);
           }}
         />
       )}
@@ -1568,6 +1626,22 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
         proyecto={proyectoActivo}
         onAprobarTareas={handleAprobarTareasIA}
       />
+
+      {/* Modal Guiado de Revisión Semanal 360° (REQ-PORTAFOLIO-06) */}
+      {proyectoActivo && (
+        <ModalRevisionSemanal360
+          abierto={modalRevisionAbierto}
+          onCerrar={() => setModalRevisionAbierto(false)}
+          proyecto={proyectoActivo}
+          hitosProyecto={hitosProyecto}
+          tareasProyecto={tareasProyecto}
+          spi={spi}
+          cpi={cpi}
+          burnPct={burnPct}
+          simboloMoneda={simboloMoneda}
+          rentabilidad={rentabilidadProyecto}
+        />
+      )}
     </div>
   );
 };

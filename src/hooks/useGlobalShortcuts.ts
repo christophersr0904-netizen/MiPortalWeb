@@ -232,10 +232,15 @@ export function useGlobalShortcuts({
       if (e.ctrlKey || e.metaKey || e.altKey) {
         if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
           e.preventDefault();
-          // Enfocar buscador contextual si existe
-          const searchInput = document.querySelector<HTMLInputElement>(
-            '#input-busqueda-drawer-archivados, #input-busqueda-kanban, input[type="search"]'
+          // Enfocar el primer buscador contextual visible (Drawer Archivados o Kanban desktop/móvil)
+          const candidatos = Array.from(
+            document.querySelectorAll<HTMLInputElement>(
+              '#input-busqueda-drawer-archivados, #filter-buscar-tarea, #filter-buscar-tarea-mobile, #input-busqueda-kanban, input[type="search"]'
+            )
           );
+          const searchInput =
+            candidatos.find((el) => el.offsetParent !== null || el.getClientRects().length > 0) ||
+            candidatos[0];
           if (searchInput) {
             searchInput.focus();
             searchInput.select();

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import {
@@ -13,20 +13,37 @@ import {
   LayoutTemplate,
   Network,
   ListTodo,
-  Wallet
+  Wallet,
+  Loader2,
+  Square
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { SelectIconicoCobalt } from '../UI/SelectIconicoCobalt';
 import { InputFechaCobalt } from '../UI/InputFechaCobalt';
+import { PanelValidacionArquitectoIA } from './PanelValidacionArquitectoIA';
+import { useGeminiStream } from '../../hooks/useGeminiStream';
+import {
+  mapearPrioridadIaATareaWiz,
+  normalizarPesosPaquetesWP,
+  parsearPropuestaArquitectoIA,
+  type PropuestaArquitectoIA
+} from '../../utils/arquitectoProyectoIaParser';
 import {
   OPCIONES_ARQUETIPO,
   OPCIONES_MAGNITUD,
   OPCIONES_ESTADO_PROYECTO,
   OPCIONES_ESTADO_PARTIDA
 } from '../../constants/uiMappers';
-import { db } from '../../db/db';
+import { db, registrarTombstone } from '../../db/db';
 import { syncManager } from '../../services/syncManager';
 import type { ProyectoRecord, HitoWbsRecord, TareaRecord, GastoRecord } from '../../types';
+import { generarCodigoCorrelativoSeguro } from '../../utils/entityNormalizer';
+import {
+  calcularMontoPenPorMoneda,
+  normalizarMonedaProyecto,
+  type MonedaProyecto
+} from '../../utils/monedaHelpers';
+import { formatFechaIsoLocal } from '../../utils/timeFormatters';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import { generateSafeUUID } from '../../utils/uuidGenerator';
 
@@ -56,6 +73,7 @@ interface TareaWizItem {
   hitoCodigo: string;
   prioridad: string;
   horasEstimadas: number;
+  fechaProgramada?: string;
 }
 
 interface GastoWizItem {
@@ -89,7 +107,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
   const [tipoIniciativa, setTipoIniciativa] = useState('Hogar / Construcción');
   const [magnitudComplejidad, setMagnitudComplejidad] = useState('Medium');
   const [arquetipoProyecto, setArquetipoProyecto] = useState('1_Infraestructura');
-  const [monedaBase, setMonedaBase] = useState<'PEN' | 'USD' | 'EUR'>('PEN');
+  const [monedaBase, setMonedaBase] = useState<MonedaProyecto>('PEN');
   const [presupuestoTope, setPresupuestoTope] = useState<string>('');
   const [fechaInicioPlan, setFechaInicioPlan] = useState('');
   const [fechaFinPlan, setFechaFinPlan] = useState('');
@@ -102,8 +120,52 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
   const [hitosWiz, setHitosWiz] = useState<HitoWizItem[]>([]);
   const [tareasWiz, setTareasWiz] = useState<TareaWizItem[]>([]);
   const [gastosWiz, setGastosWiz] = useState<GastoWizItem[]>([]);
+  const hitosOriginalesIdsRef = useRef<Set<string>>(new Set());
+  const tareasOriginalesIdsRef = useRef<Set<string>>(new Set());
+  const gastosOriginalesIdsRef = useRef<Set<string>>(new Set());
   const [guardando, setGuardando] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Arquitecto IA (Captura Express)
+  const {
+    streamedText: textoStreamIA,
+    status: estadoStreamIA,
+    isFallback: iaEsFallback,
+    startStream: iniciarStreamIA,
+    abortStream: abortarStreamIA,
+    reset: resetStreamIA
+  } = useGeminiStream();
+  const [propuestaIA, setPropuestaIA] = useState<PropuestaArquitectoIA | null>(null);
+  const [errorParseoIA, setErrorParseoIA] = useState<string | null>(null);
+
+  // Limpiar estado de Arquitecto IA al cerrar modal o entrar en modo edición
+  useEffect(() => {
+    if (!abierto || proyectoAEditarId) {
+      resetStreamIA();
+      setPropuestaIA(null);
+      setErrorParseoIA(null);
+    }
+  }, [abierto, proyectoAEditarId, resetStreamIA]);
+
+  // Parsear propuesta estructurada al completar el stream
+  useEffect(() => {
+    if (estadoStreamIA !== 'completed' || !textoStreamIA.trim() || proyectoAEditarId) return;
+    const hoyLocal = formatFechaIsoLocal(new Date());
+    const parseada = parsearPropuestaArquitectoIA(textoStreamIA, {
+      fechaInicio: fechaInicioPlan || hoyLocal,
+      fechaFin: fechaFinPlan,
+      presupuestoTope: Number(presupuestoTope) || 0
+    });
+    if (parseada) {
+      setPropuestaIA(parseada);
+      setErrorParseoIA(null);
+    } else {
+      setPropuestaIA(null);
+      setErrorParseoIA(
+        'No se pudo estructurar la propuesta recibida. Intenta regenerar o ajustar la descripción del proyecto.'
+      );
+    }
+  }, [estadoStreamIA, textoStreamIA, proyectoAEditarId, fechaInicioPlan, fechaFinPlan, presupuestoTope]);
 
   // Resolutores limpios de información IA basados en uiMappers
   const arquetipoInfo = useMemo(
@@ -129,11 +191,12 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
           if (proy) {
             setCodigoProyecto(proy.codigo_legado || '');
             setNombreProyecto(proy.nombre_proyecto || '');
+            setDescripcion(proy.descripcion || '');
             setEstadoProyecto(proy.estado_proyecto || '02_Planificado');
             setTipoIniciativa(proy.tipo_iniciativa || 'Hogar / Construcción');
             setMagnitudComplejidad(proy.magnitud_complejidad || 'Medium');
             setArquetipoProyecto(proy.arquetipo_proyecto || '1_Infraestructura');
-            setMonedaBase((proy.moneda_base as 'PEN' | 'USD') || 'PEN');
+            setMonedaBase(normalizarMonedaProyecto(proy.moneda_base));
             setPresupuestoTope(proy.presupuesto_tope ? String(proy.presupuesto_tope) : '');
             setFechaInicioPlan(proy.fecha_inicio_plan || '');
             setFechaFinPlan(proy.fecha_fin_plan || '');
@@ -141,20 +204,32 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
             setCriteriosDoD(proy.criterios_aceptacion_dod || '');
             setEntregableTangible(proy.entregable_tangible_objeto || '');
 
-            const hitosExistentes = await db.hitos_wbs
-              .where('proyecto_id')
-              .equals(proy.codigo_legado)
-              .or('proyecto_id')
-              .equals(proy.id)
-              .toArray();
+            const clavesProyecto = new Set(
+              [proy.codigo_legado, proy.id].filter(Boolean).map((v) => String(v).trim().toUpperCase())
+            );
 
+            const [hitosExistentes, todasTareas, todosGastos] = await Promise.all([
+              db.hitos_wbs
+                .where('proyecto_id')
+                .equals(proy.codigo_legado)
+                .or('proyecto_id')
+                .equals(proy.id)
+                .toArray(),
+              db.tareas.toArray(),
+              db.gastos.toArray()
+            ]);
+
+            hitosOriginalesIdsRef.current = new Set(hitosExistentes.map((h) => h.id));
             if (hitosExistentes.length > 0) {
               setHitosWiz(
                 hitosExistentes.map((h) => ({
                   id: h.id,
                   codigo: h.codigo_legado,
                   nombre: h.nombre_elemento,
-                  tipo: (h.tipo_elemento_wbs as any) || 'PAQUETE_TRABAJO',
+                  tipo:
+                    h.tipo_elemento_wbs === 'HITO_MARCADOR'
+                      ? 'HITO_MARCADOR'
+                      : 'PAQUETE_TRABAJO',
                   wbsCode: h.wbs_code || '',
                   fase: h.fase_asociada || '',
                   pesoPct: (h.peso_pct || 0) <= 1 ? (h.peso_pct || 0) * 100 : (h.peso_pct || 0),
@@ -165,26 +240,71 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
             } else {
               setHitosWiz([]);
             }
+
+            const tareasExistentes = todasTareas.filter((t) => {
+              const cod = String(t.proyecto_codigo || '').trim().toUpperCase();
+              if (!cod || !clavesProyecto.has(cod)) return false;
+              return t.estado_tarea !== '05_Archivado' && !t.archivado;
+            });
+            tareasOriginalesIdsRef.current = new Set(tareasExistentes.map((t) => t.id));
+            setTareasWiz(
+              tareasExistentes.map((t) => ({
+                id: t.id,
+                codigo: t.codigo_legado,
+                nombre: t.nombre_tarea_actividad,
+                hitoCodigo: t.hito_codigo || '',
+                prioridad: t.prioridad_eisenhower || '02_P2_Media',
+                horasEstimadas: Number(t.horas_estimadas) || 0
+              }))
+            );
+
+            const gastosExistentes = todosGastos.filter((g) => {
+              const idP = String(g.id_proyecto || g.ID_Proyecto || '').trim().toUpperCase();
+              const idOrig = String(g.id_origen_vinculado || '').trim().toUpperCase();
+              return (Boolean(idP) && clavesProyecto.has(idP)) || (Boolean(idOrig) && clavesProyecto.has(idOrig));
+            });
+            gastosOriginalesIdsRef.current = new Set(gastosExistentes.map((g) => g.id));
+            setGastosWiz(
+              gastosExistentes.map((g) => ({
+                id: g.id,
+                codigo: g.codigo_legado,
+                concepto: g.descripcion_gasto || 'Partida de gasto',
+                monto: Number(g.monto_original ?? g.monto_pen ?? 0) || 0,
+                categoria: g.categoria_gasto || 'Materiales / Recursos'
+              }))
+            );
           }
         };
-        cargarProyectoAEditar();
+        void cargarProyectoAEditar();
         setTabActiva('datos');
       } else {
         const initCorrelativo = async () => {
-          const count = await db.proyectos.count();
-          setCodigoProyecto(`PRO-${String(count + 1).padStart(3, '0')}`);
+          const nuevoCodigo = await generarCodigoCorrelativoSeguro(db.proyectos, 'PRO', 3);
+          setCodigoProyecto(nuevoCodigo);
         };
-        initCorrelativo();
-        const hoy = new Date().toISOString().split('T')[0];
+        void initCorrelativo();
+        const hoy = formatFechaIsoLocal(new Date());
         setFechaInicioPlan(hoy);
         setFechaFinPlan('');
         setNombreProyecto('');
         setDescripcion('');
         setEstadoProyecto('02_Planificado');
+        setEstadoPartida('Cero Absoluto (Greenfield)');
+        setPerfilEjecutor('Ejecutor Directo');
+        setRecursosMateriales('');
+        setRestricciones('');
+        setTipoIniciativa('Hogar / Construcción');
+        setMagnitudComplejidad('Medium');
+        setArquetipoProyecto('1_Infraestructura');
+        setMonedaBase('PEN');
         setPresupuestoTope('');
         setNorthStarOKR('');
         setCriteriosDoD('');
         setEntregableTangible('');
+        setMetodologia('');
+        hitosOriginalesIdsRef.current = new Set();
+        tareasOriginalesIdsRef.current = new Set();
+        gastosOriginalesIdsRef.current = new Set();
         setHitosWiz([]);
         setTareasWiz([]);
         setGastosWiz([]);
@@ -193,86 +313,109 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
     }
   }, [abierto, proyectoAEditarId]);
 
-  // Generador inteligente de estructura de ejemplo / IA
-  const generarPropuestaEstructura = () => {
+  // Arquitecto IA: invocación real con streaming + validación interactiva
+  const lanzarArquitectoIA = (instruccionRefinamiento?: string) => {
+    if (proyectoAEditarId) return;
+    const nombreLimpio = nombreProyecto.trim();
+    if (!nombreLimpio) {
+      setTabActiva('datos');
+      setErrorMsg('Ingresa al menos el Nombre del Proyecto para que el Arquitecto IA diseñe el plan.');
+      mostrarToastCobalt('Ingresa el Nombre del Proyecto antes de generar el plan con IA', 'error');
+      return;
+    }
+
+    setErrorMsg(null);
+    setErrorParseoIA(null);
+    setPropuestaIA(null);
+    setTabActiva('datos');
+
+    const hoyLocal = formatFechaIsoLocal(new Date());
+    const payload: Record<string, unknown> = {
+      nombre: nombreLimpio,
+      objetivo: descripcion.trim() || entregableTangible.trim() || nombreLimpio,
+      tipo_iniciativa: tipoIniciativa,
+      fecha_inicio: fechaInicioPlan || hoyLocal,
+      fecha_fin: fechaFinPlan || '',
+      presupuesto_tope: Number(presupuestoTope) || 0,
+      moneda_base: monedaBase
+    };
+    if (instruccionRefinamiento && instruccionRefinamiento.trim().length > 0) {
+      payload.instruccion_refinamiento = instruccionRefinamiento.trim();
+    }
+
+    void iniciarStreamIA('arquitecto_proyecto_completo', payload);
+  };
+
+  const aplicarPropuestaArquitectoAlWizard = (propuestaFinal: PropuestaArquitectoIA) => {
     const proyCode = codigoProyecto || 'PRO-999';
-    const wp1: HitoWizItem = {
-      id: generateSafeUUID(),
-      codigo: `WP-${proyCode}-01`,
-      nombre: 'Fase 1: Diagnóstico, Planificación y Diseño',
-      tipo: 'PAQUETE_TRABAJO',
-      wbsCode: '1.1',
-      fase: '01_Iniciacion',
-      pesoPct: 30,
-      fechaLimite: fechaInicioPlan || new Date().toISOString().split('T')[0],
-      presupuesto: presupuestoTope ? Math.round(Number(presupuestoTope) * 0.3) : 500
-    };
-    const wp2: HitoWizItem = {
-      id: generateSafeUUID(),
-      codigo: `WP-${proyCode}-02`,
-      nombre: 'Fase 2: Ejecución e Implementación Central',
-      tipo: 'PAQUETE_TRABAJO',
-      wbsCode: '1.2',
-      fase: '02_Ejecucion',
-      pesoPct: 50,
-      fechaLimite: fechaFinPlan || '',
-      presupuesto: presupuestoTope ? Math.round(Number(presupuestoTope) * 0.5) : 1000
-    };
-    const hit3: HitoWizItem = {
-      id: generateSafeUUID(),
-      codigo: `HIT-${proyCode}-03`,
-      nombre: 'Hito de Cierre y Verificación DoD',
-      tipo: 'HITO_MARCADOR',
-      wbsCode: '1.3',
-      fase: '03_Cierre',
-      pesoPct: 20,
-      fechaLimite: fechaFinPlan || '',
-      presupuesto: 0
-    };
+    const hitosConPesos = normalizarPesosPaquetesWP(propuestaFinal.hitos, true);
+    const hitosSeleccionados = hitosConPesos.filter((h) => h.seleccionado);
 
-    setHitosWiz([wp1, wp2, hit3]);
+    const mapaWpTempACodigo = new Map<string, string>();
+    const nuevosHitos: HitoWizItem[] = hitosSeleccionados.map((h, index) => {
+      const esMarcador = h.tipo_elemento_wbs === 'HITO_MARCADOR';
+      const prefijo = esMarcador ? 'HIT' : 'WP';
+      const codigoGenerado = `${prefijo}-${proyCode}-${String(index + 1).padStart(2, '0')}`;
+      if (!esMarcador) {
+        mapaWpTempACodigo.set(h.id_temp, codigoGenerado);
+      }
+      return {
+        id: generateSafeUUID(),
+        codigo: codigoGenerado,
+        nombre: h.nombre_elemento,
+        tipo: h.tipo_elemento_wbs,
+        wbsCode: `1.${index + 1}`,
+        fase: h.fase_asociada || 'Fase 1: Planificación',
+        pesoPct: esMarcador ? 0 : h.peso_pct,
+        fechaLimite: h.fecha_limite || fechaFinPlan || fechaInicioPlan,
+        presupuesto: esMarcador ? 0 : h.presupuesto_asignado
+      };
+    });
 
-    const tar1: TareaWizItem = {
+    const tareasSeleccionadas = propuestaFinal.tareas.filter(
+      (t) => t.seleccionado && mapaWpTempACodigo.has(t.hito_temp_id)
+    );
+    const nuevasTareas: TareaWizItem[] = tareasSeleccionadas.map((t, index) => ({
       id: generateSafeUUID(),
-      codigo: `TAR-${proyCode}-01`,
-      nombre: 'Definir especificaciones técnicas y cotizar materiales/recursos',
-      hitoCodigo: wp1.codigo,
-      prioridad: '01_P1_Alta',
-      horasEstimadas: 8
-    };
-    const tar2: TareaWizItem = {
-      id: generateSafeUUID(),
-      codigo: `TAR-${proyCode}-02`,
-      nombre: 'Despliegue operativo y construcción del entregable tangible',
-      hitoCodigo: wp2.codigo,
-      prioridad: '01_P1_Alta',
-      horasEstimadas: 24
-    };
-    const tar3: TareaWizItem = {
-      id: generateSafeUUID(),
-      codigo: `TAR-${proyCode}-03`,
-      nombre: 'Revisión final de calidad, pruebas y conciliación de gastos',
-      hitoCodigo: hit3.codigo,
-      prioridad: '02_P2_Media',
-      horasEstimadas: 6
-    };
+      codigo: `TAR-${proyCode}-${String(index + 1).padStart(2, '0')}`,
+      nombre: t.nombre_tarea,
+      hitoCodigo: mapaWpTempACodigo.get(t.hito_temp_id) || '',
+      prioridad: mapearPrioridadIaATareaWiz(t.prioridad_eisenhower),
+      horasEstimadas: t.horas_estimadas,
+      fechaProgramada: t.fecha_programada
+    }));
 
-    setTareasWiz([tar1, tar2, tar3]);
+    const gastosSeleccionados = (propuestaFinal.gastos_estimados || []).filter(
+      (g) => g.seleccionado && g.monto > 0
+    );
+    const nuevosGastos: GastoWizItem[] = gastosSeleccionados.map((g, index) => ({
+      id: generateSafeUUID(),
+      codigo: `GAS-${proyCode}-${String(index + 1).padStart(2, '0')}`,
+      concepto: g.concepto,
+      monto: g.monto,
+      categoria: g.categoria || 'Materiales / Recursos'
+    }));
 
-    if (!presupuestoTope) {
-      setPresupuestoTope('1500');
+    setHitosWiz(nuevosHitos);
+    setTareasWiz(nuevasTareas);
+    if (nuevosGastos.length > 0) {
+      setGastosWiz(nuevosGastos);
     }
-    if (!northStarOKR) {
-      setNorthStarOKR(`Culminar exitosamente ${nombreProyecto || 'el proyecto'} en tiempo y presupuesto.`);
+    if (propuestaFinal.north_star_okr.trim()) {
+      setNorthStarOKR(propuestaFinal.north_star_okr.trim());
     }
-    if (!criteriosDoD) {
-      setCriteriosDoD('1. Entregable funcionando al 100%.\n2. Archivos respaldados.\n3. Gastos registrados y balance cuadrado.');
-    }
-    if (!entregableTangible) {
-      setEntregableTangible('Objeto, producto o reporte final completamente finalizado y verificado.');
+    if (propuestaFinal.criterios_aceptacion_dod.trim()) {
+      setCriteriosDoD(propuestaFinal.criterios_aceptacion_dod.trim());
     }
 
+    setPropuestaIA(null);
+    setErrorParseoIA(null);
+    resetStreamIA();
     setTabActiva('hitos');
+    mostrarToastCobalt(
+      `Plan aplicado: ${nuevosHitos.length} elementos WBS y ${nuevasTareas.length} tareas cargadas`,
+      'success'
+    );
   };
 
   const agregarHito = (tipo: 'PAQUETE_TRABAJO' | 'HITO_MARCADOR') => {
@@ -341,37 +484,195 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
     setErrorMsg(null);
     try {
       const nowIso = new Date().toISOString();
+      const hoyLocal = formatFechaIsoLocal(new Date());
       const presNum = parseFloat(presupuestoTope) || 0;
 
       // MODO EDICIÓN
       if (proyectoAEditarId) {
         let targetId = proyectoAEditarId;
-        const proyExistente = await db.proyectos.get(proyectoAEditarId);
+        let proyExistente = await db.proyectos.get(proyectoAEditarId);
         if (!proyExistente) {
-          const proyPorCod = await db.proyectos.where('codigo_legado').equals(proyectoAEditarId).first();
-          if (proyPorCod) targetId = proyPorCod.id;
+          proyExistente = await db.proyectos.where('codigo_legado').equals(proyectoAEditarId).first();
+          if (proyExistente) targetId = proyExistente.id;
+        }
+        const proyCodFinal = proyExistente?.codigo_legado || codigoProyecto;
+        const userIdBase = proyExistente?.user_id || '00000000-0000-0000-0000-000000000001';
+
+        const idsHitosActuales = new Set(hitosWiz.map((h) => h.id));
+        const idsTareasActuales = new Set(tareasWiz.map((t) => t.id));
+        const idsGastosActuales = new Set(gastosWiz.map((g) => g.id));
+
+        const hitosEliminados = Array.from(hitosOriginalesIdsRef.current).filter(
+          (id) => !idsHitosActuales.has(id)
+        );
+        const tareasEliminadas = Array.from(tareasOriginalesIdsRef.current).filter(
+          (id) => !idsTareasActuales.has(id)
+        );
+        const gastosEliminados = Array.from(gastosOriginalesIdsRef.current).filter(
+          (id) => !idsGastosActuales.has(id)
+        );
+
+        await db.transaction('rw', [db.proyectos, db.hitos_wbs, db.tareas, db.gastos], async () => {
+          await db.proyectos.update(targetId, {
+            nombre_proyecto: nombreProyecto.trim(),
+            descripcion: descripcion.trim() || undefined,
+            tipo_iniciativa: tipoIniciativa,
+            categoria_tshirt:
+              magnitudComplejidad === 'Light'
+                ? 'S-Light'
+                : magnitudComplejidad === 'Heavy'
+                ? 'L-Heavy'
+                : 'M-Medium',
+            magnitud_complejidad: magnitudComplejidad,
+            arquetipo_proyecto: arquetipoProyecto,
+            estado_proyecto: estadoProyecto,
+            moneda_base: monedaBase,
+            presupuesto_tope: presNum,
+            fecha_inicio_plan: fechaInicioPlan || undefined,
+            fecha_fin_plan: fechaFinPlan || undefined,
+            north_star_okr: northStarOKR.trim() || undefined,
+            criterios_aceptacion_dod: criteriosDoD.trim() || undefined,
+            entregable_tangible_objeto: entregableTangible.trim() || undefined,
+            updated_at: nowIso,
+            sync_status: 'pending'
+          });
+
+          // Persistir altas/ediciones/bajas de Hitos WBS
+          for (const hId of hitosEliminados) {
+            await db.hitos_wbs.delete(hId);
+          }
+          for (const h of hitosWiz) {
+            const pesoNorm = h.pesoPct > 1 ? h.pesoPct / 100 : h.pesoPct;
+            if (hitosOriginalesIdsRef.current.has(h.id)) {
+              await db.hitos_wbs.update(h.id, {
+                codigo_legado: h.codigo,
+                tipo_elemento_wbs: h.tipo,
+                wbs_code: h.wbsCode,
+                fase_asociada: h.fase,
+                nombre_elemento: h.nombre,
+                peso_pct: pesoNorm,
+                fecha_limite: h.fechaLimite || fechaFinPlan || hoyLocal,
+                presupuesto_asignado: h.presupuesto,
+                updated_at: nowIso,
+                sync_status: 'pending'
+              });
+            } else {
+              const hitoRecord: HitoWbsRecord = {
+                id: h.id,
+                user_id: userIdBase,
+                codigo_legado: h.codigo,
+                proyecto_id: proyCodFinal,
+                tipo_elemento_wbs: h.tipo,
+                wbs_code: h.wbsCode,
+                fase_asociada: h.fase,
+                nombre_elemento: h.nombre,
+                estado: '01_Pendiente',
+                peso_pct: pesoNorm,
+                fecha_limite: h.fechaLimite || fechaFinPlan || hoyLocal,
+                presupuesto_asignado: h.presupuesto,
+                updated_at: nowIso,
+                version: 1,
+                sync_status: 'pending'
+              };
+              await db.hitos_wbs.add(hitoRecord);
+            }
+          }
+
+          // Persistir altas/ediciones/bajas de Tareas
+          for (const tId of tareasEliminadas) {
+            await db.tareas.delete(tId);
+          }
+          for (const t of tareasWiz) {
+            if (tareasOriginalesIdsRef.current.has(t.id)) {
+              await db.tareas.update(t.id, {
+                codigo_legado: t.codigo,
+                hito_codigo: t.hitoCodigo || undefined,
+                nombre_tarea_actividad: t.nombre,
+                prioridad_eisenhower: t.prioridad,
+                horas_estimadas: t.horasEstimadas,
+                updated_at: nowIso,
+                sync_status: 'pending'
+              });
+            } else {
+              const tareaRecord: TareaRecord = {
+                id: t.id,
+                user_id: userIdBase,
+                codigo_legado: t.codigo,
+                proyecto_codigo: proyCodFinal,
+                hito_codigo: t.hitoCodigo || undefined,
+                nombre_tarea_actividad: t.nombre,
+                estado_tarea: '01_Backlog',
+                prioridad_eisenhower: t.prioridad,
+                horas_estimadas: t.horasEstimadas,
+                horas_reales: 0,
+                fecha_programada: fechaInicioPlan || hoyLocal,
+                updated_at: nowIso,
+                sync_status: 'pending'
+              };
+              await db.tareas.add(tareaRecord);
+            }
+          }
+
+          // Persistir altas/ediciones/bajas de Gastos
+          for (const gId of gastosEliminados) {
+            await db.gastos.delete(gId);
+          }
+          for (const g of gastosWiz) {
+            const { monedaOriginal, tipoCambio, montoPen } = calcularMontoPenPorMoneda(g.monto, monedaBase);
+            if (gastosOriginalesIdsRef.current.has(g.id)) {
+              await db.gastos.update(g.id, {
+                codigo_legado: g.codigo,
+                categoria_gasto: g.categoria,
+                monto_original: g.monto,
+                moneda_original: monedaOriginal,
+                tipo_cambio: tipoCambio,
+                monto_pen: montoPen,
+                descripcion_gasto: g.concepto,
+                updated_at: nowIso,
+                sync_status: 'pending'
+              });
+            } else {
+              const gastoRecord: GastoRecord = {
+                id: g.id,
+                user_id: userIdBase,
+                codigo_legado: g.codigo,
+                id_proyecto: proyCodFinal,
+                tipo_origen: 'PROYECTO',
+                id_origen_vinculado: proyCodFinal,
+                categoria_gasto: g.categoria,
+                fecha_gasto: fechaInicioPlan || hoyLocal,
+                monto_original: g.monto,
+                moneda_original: monedaOriginal,
+                tipo_cambio: tipoCambio,
+                monto_pen: montoPen,
+                descripcion_gasto: g.concepto,
+                estado_pago: 'PROGRAMADO',
+                metodo_pago: 'Transferencia',
+                updated_at: nowIso,
+                sync_status: 'pending'
+              };
+              await db.gastos.add(gastoRecord);
+            }
+          }
+        });
+
+        for (const hId of hitosEliminados) {
+          await registrarTombstone('hitos_wbs', hId);
+        }
+        for (const tId of tareasEliminadas) {
+          await registrarTombstone('tareas', tId);
+        }
+        for (const gId of gastosEliminados) {
+          await registrarTombstone('gastos', gId);
         }
 
-        await db.proyectos.update(targetId, {
-          nombre_proyecto: nombreProyecto.trim(),
-          tipo_iniciativa: tipoIniciativa,
-          categoria_tshirt: magnitudComplejidad === 'Light' ? 'S-Light' : magnitudComplejidad === 'Heavy' ? 'L-Heavy' : 'M-Medium',
-          magnitud_complejidad: magnitudComplejidad,
-          arquetipo_proyecto: arquetipoProyecto,
-          estado_proyecto: estadoProyecto,
-          moneda_base: monedaBase === 'USD' ? 'USD' : 'PEN',
-          presupuesto_tope: presNum,
-          fecha_inicio_plan: fechaInicioPlan || undefined,
-          fecha_fin_plan: fechaFinPlan || undefined,
-          north_star_okr: northStarOKR.trim() || undefined,
-          criterios_aceptacion_dod: criteriosDoD.trim() || undefined,
-          entregable_tangible_objeto: entregableTangible.trim() || undefined,
-          updated_at: nowIso
+        syncManager.syncPendingRecords().catch((err) => {
+          console.warn('[ModalNuevoProyecto] Error al sincronizar cambios de edición:', err);
         });
 
         mostrarToastCobalt('Proyecto actualizado con éxito', 'success', 2500);
         if (onProyectoCreado) {
-          onProyectoCreado(codigoProyecto);
+          onProyectoCreado(proyCodFinal);
         }
         onCerrar();
         return;
@@ -385,6 +686,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
         user_id: '00000000-0000-0000-0000-000000000001',
         codigo_legado: codigoProyecto,
         nombre_proyecto: nombreProyecto.trim(),
+        descripcion: descripcion.trim() || undefined,
         tipo_iniciativa: tipoIniciativa,
         categoria_tshirt: magnitudComplejidad === 'Light' ? 'S-Light' : magnitudComplejidad === 'Heavy' ? 'L-Heavy' : 'M-Medium',
         magnitud_complejidad: magnitudComplejidad,
@@ -393,7 +695,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
         avance_real_pct: 0,
         fecha_inicio_plan: fechaInicioPlan || undefined,
         fecha_fin_plan: fechaFinPlan || undefined,
-        moneda_base: monedaBase === 'USD' ? 'USD' : 'PEN',
+        moneda_base: monedaBase,
         presupuesto_tope: presNum,
         costo_ejecutado_real_pen: 0,
         costo_ejecutado_real_usd: 0,
@@ -402,7 +704,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
         entregable_tangible_objeto: entregableTangible.trim() || undefined,
         health_status: 'Saludable',
         updated_at: nowIso,
-        sync_status: 'synced'
+        sync_status: 'pending'
       };
 
       await db.transaction('rw', [db.proyectos, db.hitos_wbs, db.tareas, db.gastos], async () => {
@@ -421,11 +723,11 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
             nombre_elemento: h.nombre,
             estado: '01_Pendiente',
             peso_pct: h.pesoPct > 1 ? h.pesoPct / 100 : h.pesoPct,
-            fecha_limite: h.fechaLimite || fechaFinPlan || nowIso.split('T')[0],
+            fecha_limite: h.fechaLimite || fechaFinPlan || hoyLocal,
             presupuesto_asignado: h.presupuesto,
             updated_at: nowIso,
             version: 1,
-            sync_status: 'synced'
+            sync_status: 'pending'
           };
           await db.hitos_wbs.add(hitoRecord);
         }
@@ -443,15 +745,16 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
             prioridad_eisenhower: t.prioridad,
             horas_estimadas: t.horasEstimadas,
             horas_reales: 0,
-            fecha_programada: fechaInicioPlan || nowIso.split('T')[0],
+            fecha_programada: t.fechaProgramada || fechaInicioPlan || hoyLocal,
             updated_at: nowIso,
-            sync_status: 'synced'
+            sync_status: 'pending'
           };
           await db.tareas.add(tareaRecord);
         }
 
         // Guardar gastos si existen
         for (const g of gastosWiz) {
+          const { monedaOriginal, tipoCambio, montoPen } = calcularMontoPenPorMoneda(g.monto, monedaBase);
           const gastoRecord: GastoRecord = {
             id: g.id,
             user_id: '00000000-0000-0000-0000-000000000001',
@@ -460,11 +763,11 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
             tipo_origen: 'PROYECTO',
             id_origen_vinculado: codigoProyecto,
             categoria_gasto: g.categoria,
-            fecha_gasto: fechaInicioPlan || nowIso.split('T')[0],
+            fecha_gasto: fechaInicioPlan || hoyLocal,
             monto_original: g.monto,
-            moneda_original: monedaBase === 'USD' ? 'USD' : 'PEN',
-            tipo_cambio: 1,
-            monto_pen: monedaBase === 'USD' ? g.monto * 3.75 : g.monto,
+            moneda_original: monedaOriginal,
+            tipo_cambio: tipoCambio,
+            monto_pen: montoPen,
             descripcion_gasto: g.concepto,
             estado_pago: 'PROGRAMADO',
             metodo_pago: 'Transferencia',
@@ -520,7 +823,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
     >
       <div
         id="modal-proyecto-wizard-card"
-        className="w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl border border-slate-800/60 shadow-cobalt-2 relative transform-gpu transition-[transform,opacity] duration-200 bg-[#0D1526] text-slate-100"
+        className="w-full max-w-4xl max-h-[92dvh] sm:max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl border border-slate-800/60 shadow-cobalt-2 relative transform-gpu transition-[transform,opacity] duration-200 bg-[#0D1526] text-slate-100"
       >
         {/* Drag handle móvil */}
         <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto my-2.5 block sm:hidden shrink-0" />
@@ -549,16 +852,18 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              id="btn-ia-generar-propuesta"
-              onClick={generarPropuestaEstructura}
-              className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-sky-500 via-indigo-500 to-sky-400 hover:from-sky-400 hover:to-indigo-400 text-white font-bold text-xs shadow-md shadow-sky-950/60 flex items-center gap-2 border border-sky-300/40 transition-[transform,box-shadow] duration-150 active:scale-95 hover:shadow-[0_0_20px_rgba(56,189,248,0.35)] cursor-pointer group"
-              title="Generar propuesta WBS automática con IA"
-            >
-              <Sparkles className="w-4 h-4 text-amber-300 shrink-0 group-hover:rotate-12 transition-transform duration-200" strokeWidth={1.75} />
-              <span>Generar Estructura con IA</span>
-            </button>
+            {!proyectoAEditarId && tabActiva !== 'datos' && (
+              <button
+                type="button"
+                onClick={() => lanzarArquitectoIA()}
+                disabled={estadoStreamIA === 'streaming'}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 font-bold text-xs flex items-center gap-1.5 border border-sky-500/35 transition-colors cursor-pointer disabled:opacity-50"
+                title="Abrir Arquitecto IA y diseñar estructura WBS"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-sky-300 shrink-0" strokeWidth={1.75} />
+                <span className="hidden sm:inline">Arquitecto IA</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onCerrar}
@@ -572,19 +877,26 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
 
         {/* NAVEGACIÓN POR PESTAÑAS STICKY CON MICRO-INTERACCIONES */}
         <div className="sticky top-0 z-20 px-6 py-2 bg-[#090E1A] border-b border-slate-800 flex items-center gap-2 shrink-0 overflow-x-auto text-xs font-bold custom-scrollbar">
-          {[
-            { id: 'datos', label: 'General', icono: LayoutTemplate },
-            { id: 'hitos', label: 'Estructura WBS', icono: Network, count: hitosWiz.length },
-            { id: 'tareas', label: 'Tareas', icono: ListTodo, count: tareasWiz.length },
-            { id: 'gastos', label: 'Presupuesto', icono: Wallet, count: gastosWiz.length }
-          ].map((tab) => {
+          {(
+            [
+              { id: 'datos', label: 'General', icono: LayoutTemplate },
+              { id: 'hitos', label: 'Estructura WBS', icono: Network, count: hitosWiz.length },
+              { id: 'tareas', label: 'Tareas', icono: ListTodo, count: tareasWiz.length },
+              { id: 'gastos', label: 'Presupuesto', icono: Wallet, count: gastosWiz.length }
+            ] as Array<{
+              id: 'datos' | 'hitos' | 'tareas' | 'gastos';
+              label: string;
+              icono: typeof LayoutTemplate;
+              count?: number;
+            }>
+          ).map((tab) => {
             const IconoTab = tab.icono;
             const esActivo = tabActiva === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setTabActiva(tab.id as any)}
+                onClick={() => setTabActiva(tab.id)}
                 className={`relative px-3.5 py-2 rounded-xl transition-colors duration-150 flex items-center gap-2 font-bold shrink-0 cursor-pointer active:scale-95 ${
                   esActivo
                     ? 'text-white'
@@ -625,16 +937,105 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
           {/* TAB 1: DATOS GENERALES */}
           {tabActiva === 'datos' && (
             <div className="space-y-4">
-              {/* BANNER GUÍA DE CREACIÓN Y ESTRUCTURACIÓN */}
-              <div className="p-3.5 bg-[#0D1526] border border-slate-800/80 rounded-2xl flex items-center gap-3 shadow-2xs">
-                <Sparkles className="w-5 h-5 text-sky-400 shrink-0" />
-                <div className="text-[11px] leading-relaxed text-slate-300 flex-1">
-                  <span className="font-bold text-slate-100">Creación Asistida:</span>{' '}
-                  Ingresa el <strong className="text-sky-400 font-semibold">Nombre</strong> y un resumen en{' '}
-                  <strong className="text-sky-400 font-semibold">Descripción / Alcance</strong>. Haz clic arriba en{' '}
-                  <strong className="text-sky-400 font-semibold">"Generar Estructura con IA"</strong> para desglosar hitos, tareas y presupuesto adaptados a tu sector.
+              {/* ARQUITECTO IA (CAPTURA EXPRESS) — SOLO EN MODO CREACIÓN */}
+              {!proyectoAEditarId && (
+                <div className="space-y-3">
+                  <div className="p-4 bg-[#0D1526] border border-sky-500/30 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-[0_10px_25px_-5px_rgba(2,6,23,0.8),0_8px_10px_-6px_rgba(30,58,138,0.18)]">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shrink-0 mt-0.5">
+                        <Sparkles className="w-4 h-4 text-sky-400" strokeWidth={1.75} />
+                      </div>
+                      <div className="text-[11px] leading-relaxed text-slate-300 min-w-0">
+                        <p className="font-extrabold text-slate-100 text-xs">
+                          Arquitecto IA (Captura Express)
+                        </p>
+                        <p className="mt-0.5">
+                          Completa el <strong className="text-sky-300 font-semibold">Nombre</strong>,{' '}
+                          <strong className="text-sky-300 font-semibold">Descripción / Objetivo</strong> y (opcional) fechas/presupuesto. La IA propondrá OKR, DoD, WBS (100% normalizado) y tareas listas para validar antes de guardar.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {estadoStreamIA === 'streaming' ? (
+                        <button
+                          type="button"
+                          onClick={abortarStreamIA}
+                          className="min-h-[44px] px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-bold text-xs border border-rose-500/35 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer w-full sm:w-auto"
+                        >
+                          <Square className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          <span>Detener</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          id="btn-ia-generar-propuesta"
+                          onClick={() => lanzarArquitectoIA()}
+                          className="min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-sky-500 via-indigo-500 to-sky-400 hover:from-sky-400 hover:to-indigo-400 text-white font-bold text-xs shadow-md shadow-sky-950/60 inline-flex items-center justify-center gap-2 border border-sky-300/40 transition-[transform,box-shadow] duration-150 active:scale-[0.98] cursor-pointer w-full sm:w-auto"
+                        >
+                          <Sparkles className="w-4 h-4 text-amber-300 shrink-0" strokeWidth={1.75} />
+                          <span>Diseñar Plan con IA</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* INDICADOR DE PROGRESO EN STREAMING */}
+                  {estadoStreamIA === 'streaming' && (
+                    <div className="p-3.5 rounded-2xl bg-[#0D1526] border border-sky-500/30 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Loader2
+                          className="w-4 h-4 text-sky-400 animate-spin shrink-0"
+                          strokeWidth={1.75}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-100">
+                            Diseñando estructura WBS, hitos y tareas operativas...
+                          </p>
+                          <p className="text-[11px] text-slate-400 truncate">
+                            Validando pesos porcentuales (100%) y vínculo exclusivo a paquetes de trabajo
+                          </p>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-lg bg-[#040711] border border-slate-800/60 text-[10px] font-mono tabular-nums text-sky-300 shrink-0">
+                        {textoStreamIA.length} chars
+                      </span>
+                    </div>
+                  )}
+
+                  {/* ERROR CONTROLADO DE PARSEO IA */}
+                  {errorParseoIA && estadoStreamIA !== 'streaming' && (
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <span>{errorParseoIA}</span>
+                      <button
+                        type="button"
+                        onClick={() => lanzarArquitectoIA()}
+                        className="min-h-[36px] px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-bold text-[11px] border border-amber-400/30 cursor-pointer"
+                      >
+                        Reintentar
+                      </button>
+                    </div>
+                  )}
+
+                  {/* PANEL INTERACTIVO DE VALIDACIÓN ANTES DE APLICAR */}
+                  {propuestaIA && estadoStreamIA !== 'streaming' && (
+                    <PanelValidacionArquitectoIA
+                      propuesta={propuestaIA}
+                      isFallback={iaEsFallback}
+                      monedaBase={monedaBase}
+                      cargandoRefinamiento={false}
+                      onChangePropuesta={setPropuestaIA}
+                      onRefinar={(instruccion) => lanzarArquitectoIA(instruccion)}
+                      onAplicar={aplicarPropuestaArquitectoAlWizard}
+                      onDescartar={() => {
+                        setPropuestaIA(null);
+                        setErrorParseoIA(null);
+                        resetStreamIA();
+                      }}
+                    />
+                  )}
                 </div>
-              </div>
+              )}
 
               {/* BANNER GLASSMORPHISM DE CLASIFICACIÓN ADAPTATIVA IA */}
               <div
@@ -1306,7 +1707,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
         </form>
 
         {/* PIE DEL MODAL (STICKY) */}
-        <div className="sticky bottom-0 z-20 px-6 py-3.5 border-t border-slate-800 flex items-center justify-between bg-[#0A101D] shrink-0 gap-3">
+        <div className="sticky bottom-0 z-20 px-6 py-3.5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-slate-800 flex items-center justify-between bg-[#0A101D] shrink-0 gap-3">
           <div className="flex items-center gap-3">
             <button
               type="button"

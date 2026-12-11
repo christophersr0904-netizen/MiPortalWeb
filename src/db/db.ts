@@ -16,7 +16,11 @@ import type {
   HabitoLogRecord,
   TombstoneRecord,
   SyncDeletionRecord,
-  ConfiguracionUsuarioRecord
+  ConfiguracionUsuarioRecord,
+  DecisionTradeOffRecord,
+  RiesgoProyectoRecord,
+  ProyectoRelacionRecord,
+  TareaProyectoVinculoRecord
 } from '../types';
 import { extraerCodigoCanonico, fusionarRegistrosDuplicados } from '../utils/entityNormalizer';
 import seedPmo from './seedPmo.json';
@@ -71,6 +75,10 @@ export class PMODatabase extends Dexie {
   tombstones!: Table<TombstoneRecord, string>;
   sync_deletions!: Table<SyncDeletionRecord, string>;
   configuracion_usuario!: Table<ConfiguracionUsuarioRecord, string>;
+  decisiones_tradeoff!: Table<DecisionTradeOffRecord, string>;
+  riesgos_proyecto!: Table<RiesgoProyectoRecord, string>;
+  proyectos_relaciones!: Table<ProyectoRelacionRecord, string>;
+  tareas_proyectos_vinculos!: Table<TareaProyectoVinculoRecord, string>;
 
   constructor() {
     super('PMOPersonalModularDB');
@@ -117,6 +125,15 @@ export class PMODatabase extends Dexie {
     this.version(9).stores({
       configuracion_usuario: 'id, codigo_legado, updated_at, sync_status'
     });
+    this.version(10).stores({
+      decisiones_tradeoff: 'id, user_id, proyecto_id, fecha_decision, sync_status',
+      riesgos_proyecto: 'id, user_id, proyecto_id, estado, impacto, sync_status',
+      metas_planes: 'id, user_id, codigo_legado, categoria_vida, estado, proyecto_id, sync_status'
+    });
+    this.version(11).stores({
+      proyectos_relaciones: 'id, user_id, proyecto_origen_id, proyecto_destino_id, tipo_relacion, sync_status',
+      tareas_proyectos_vinculos: 'id, user_id, tarea_id, proyecto_id, proyecto_codigo, sync_status'
+    });
 
     this.on('versionchange', () => {
       this.close();
@@ -129,15 +146,124 @@ export class PMODatabase extends Dexie {
 
 export const db = new PMODatabase();
 
+export const LS_SEED_DISABLED_KEY = 'pmo_cloud_synced_no_seed_v1';
+
+const SEED_SYNTHETIC_ID_REGEX = /^(?:[phtsngim]|id)0{6,7}-0{4}-0{4}-0{4}-[0-9a-f]{12}$/i;
+const STRICT_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * Semilla de hidratación canónica a partir de volcado_sheets_pmo.json (281+ registros auditados)
- * Verificación e inserción idempotente tabla por tabla preservando claves duales legacy y normalizadas.
+ * REQ-FIX-SYNC-TAREAS-CUARENTENA-01 / REQ-FIX-SEED-FLASH-01:
+ * Detecta IDs sintéticos no-UUID provenientes de semillas legadas (ej. `p0000000-...`,
+ * `h0000000-...`, `t0000000-...`). Nunca coincide con UUIDs RFC 4122 válidos.
+ */
+export function esIdSemillaSintetico(id?: unknown): boolean {
+  if (typeof id !== 'string') return false;
+  const limpio = id.trim();
+  return !STRICT_UUID_REGEX.test(limpio) && SEED_SYNTHETIC_ID_REGEX.test(limpio);
+}
+
+/**
+ * Determina si el entorno apunta a una instancia real de Supabase (no mock/offline).
+ */
+export function tieneSupabaseRealConfigurado(): boolean {
+  try {
+    const url = String(import.meta.env?.VITE_SUPABASE_URL || '').trim();
+    const key = String(import.meta.env?.VITE_SUPABASE_ANON_KEY || '').trim();
+    if (!url || !key) return false;
+    return !url.toLowerCase().includes('mock') && !key.toLowerCase().includes('mock');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Persiste bandera local para garantizar que cuentas reales o ya sincronizadas
+ * jamás vuelvan a auto-inyectar datos semilla demo al recargar la página.
+ */
+export function marcarCuentaSincronizadaSinSemilla(): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(LS_SEED_DISABLED_KEY, 'true');
+    }
+  } catch {
+    // Entornos sin localStorage disponible
+  }
+}
+
+/**
+ * Evalúa si debe omitirse la auto-siembra demo (cuenta Supabase real o ya sincronizada).
+ */
+export function debeOmitirSiembraInicial(): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      if (window.localStorage.getItem(LS_SEED_DISABLED_KEY) === 'true') {
+        return true;
+      }
+    }
+  } catch {
+    // Continuar con evaluación de entorno
+  }
+  return tieneSupabaseRealConfigurado();
+}
+
+/**
+ * REQ-FIX-SEED-FLASH-01: Purga de una sola vez cualquier registro remanente con ID
+ * semilla sintético (`p0000...`, `h0000...`, `t0000...`) en proyectos, hitos WBS y tareas.
+ */
+export async function purgarRegistrosSemillaSinteticos(): Promise<number> {
+  let totalPurgados = 0;
+  const tablasObjetivo: Array<Table<{ id?: string }, string>> = [
+    db.proyectos as unknown as Table<{ id?: string }, string>,
+    db.hitos_wbs as unknown as Table<{ id?: string }, string>,
+    db.tareas as unknown as Table<{ id?: string }, string>
+  ];
+
+  for (const tabla of tablasObjetivo) {
+    try {
+      if (!tabla || typeof tabla.toArray !== 'function') continue;
+      const registros = await tabla.toArray();
+      if (!Array.isArray(registros) || registros.length === 0) continue;
+
+      const idsSinteticos = registros
+        .map((r) => (r?.id ? String(r.id) : ''))
+        .filter((id) => id !== '' && esIdSemillaSintetico(id));
+
+      if (idsSinteticos.length === 0) continue;
+
+      if (typeof tabla.bulkDelete === 'function') {
+        await tabla.bulkDelete(idsSinteticos);
+      } else if (typeof tabla.delete === 'function') {
+        await Promise.all(idsSinteticos.map((id) => tabla.delete(id).catch(() => { })));
+      }
+      totalPurgados += idsSinteticos.length;
+    } catch {
+      // Tolerar entornos de test con tablas mockeadas parcialmente
+    }
+  }
+
+  return totalPurgados;
+}
+
+/**
+ * Semilla de hidratación canónica únicamente para primera ejecución offline/mock.
+ * En cuentas reales de Supabase o tras la primera sincronización, omite toda siembra
+ * y purga cualquier registro semilla sintético remanente para erradicar el flash al recargar.
  */
 export async function inicializarDatosSemillaSiVacio(_userId: string = '00000000-0000-0000-0000-000000000001'): Promise<void> {
   if (!initialSeed) return;
 
   if (typeof performance !== 'undefined' && performance.mark) {
     performance.mark('t1_dexie_start');
+  }
+
+  // REQ-FIX-SEED-FLASH-01: Nunca re-inyectar datos semilla demo en cuentas Supabase reales o ya sincronizadas
+  if (debeOmitirSiembraInicial()) {
+    await purgarRegistrosSemillaSinteticos();
+    await sanearDuplicadosDexie();
+    if (typeof performance !== 'undefined' && performance.mark) {
+      performance.mark('t2_dexie_resolved');
+    }
+    return;
   }
 
   // Consulta de conteo concurrente en una sola ronda I/O (< 25 ms)
@@ -162,55 +288,71 @@ export async function inicializarDatosSemillaSiVacio(_userId: string = '00000000
     db.habito_cumplimiento_logs.count()
   ]);
 
-  // Siembras condicionales únicamente cuando la tabla respectiva se encuentra vacía (count === 0),
-  // evitando re-inyectar UUIDs sintéticos de semilla sobre bases ya sincronizadas con Supabase.
+  const totalRegistrosActuales =
+    countAct + countSub + countHit + countNot + countProy +
+    countTar + countGas + countIng + countIde + countCuo +
+    countMetas + countHitosPln + countVin + countLogs;
+
+  // Si ya existen registros en la base local (incluso aunque el usuario haya vaciado proyectos/tareas),
+  // jamás volver a inyectar semillas en tablas vacías.
+  if (totalRegistrosActuales > 0) {
+    marcarCuentaSincronizadaSinSemilla();
+    await sanearDuplicadosDexie();
+    if (typeof performance !== 'undefined' && performance.mark) {
+      performance.mark('t2_dexie_resolved');
+    }
+    return;
+  }
+
+  // Primera ejecución completamente vacía en entorno offline/demo
   const tareasDeSiembra: Promise<unknown>[] = [];
 
-  if (countAct === 0 && initialSeed.actividades_personales?.length) {
+  if (initialSeed.actividades_personales?.length) {
     tareasDeSiembra.push(db.actividades_personales.bulkPut(initialSeed.actividades_personales as ActividadPersonal[]));
   }
-  if (countSub === 0 && initialSeed.subtareas_pasos?.length) {
+  if (initialSeed.subtareas_pasos?.length) {
     tareasDeSiembra.push(db.subtareas_pasos.bulkPut(initialSeed.subtareas_pasos as SubtareaPaso[]));
   }
-  if (countHit === 0 && initialSeed.hitos_wbs?.length) {
+  if (initialSeed.hitos_wbs?.length) {
     tareasDeSiembra.push(db.hitos_wbs.bulkPut(initialSeed.hitos_wbs as HitoWbsRecord[]));
   }
-  if (countNot === 0 && initialSeed.notas?.length) {
+  if (initialSeed.notas?.length) {
     tareasDeSiembra.push(db.notas.bulkPut(initialSeed.notas as unknown as NotaRecord[]));
   }
-  if (countProy === 0 && initialSeed.proyectos?.length) {
+  if (initialSeed.proyectos?.length) {
     tareasDeSiembra.push(db.proyectos.bulkPut(initialSeed.proyectos as ProyectoRecord[]));
   }
-  if (countTar === 0 && initialSeed.tareas?.length) {
+  if (initialSeed.tareas?.length) {
     tareasDeSiembra.push(db.tareas.bulkPut(initialSeed.tareas as TareaRecord[]));
   }
-  if (countGas === 0 && initialSeed.gastos?.length) {
+  if (initialSeed.gastos?.length) {
     tareasDeSiembra.push(db.gastos.bulkPut(initialSeed.gastos as GastoRecord[]));
   }
-  if (countIng === 0 && initialSeed.ingresos?.length) {
+  if (initialSeed.ingresos?.length) {
     tareasDeSiembra.push(db.ingresos.bulkPut(initialSeed.ingresos as IngresoRecord[]));
   }
-  if (countIde === 0 && initialSeed.ideas?.length) {
+  if (initialSeed.ideas?.length) {
     tareasDeSiembra.push(db.ideas.bulkPut(initialSeed.ideas as IdeaRecord[]));
   }
-  if (countCuo === 0 && initialSeed.cuotas?.length) {
+  if (initialSeed.cuotas?.length) {
     tareasDeSiembra.push(db.cuotas.bulkPut(initialSeed.cuotas as CuotaRecord[]));
   }
-  if (countMetas === 0 && initialSeed.metas_planes?.length) {
+  if (initialSeed.metas_planes?.length) {
     tareasDeSiembra.push(db.metas_planes.bulkPut(initialSeed.metas_planes as MetaPlanRecord[]));
   }
-  if (countHitosPln === 0 && initialSeed.planes_accion_hitos?.length) {
+  if (initialSeed.planes_accion_hitos?.length) {
     tareasDeSiembra.push(db.planes_accion_hitos.bulkPut(initialSeed.planes_accion_hitos as HitoPlanRecord[]));
   }
-  if (countVin === 0 && initialSeed.habitos_metas_vinculos?.length) {
+  if (initialSeed.habitos_metas_vinculos?.length) {
     tareasDeSiembra.push(db.habitos_metas_vinculos.bulkPut(initialSeed.habitos_metas_vinculos as HabitoMetaVinculo[]));
   }
-  if (countLogs === 0 && initialSeed.habito_cumplimiento_logs?.length) {
+  if (initialSeed.habito_cumplimiento_logs?.length) {
     tareasDeSiembra.push(db.habito_cumplimiento_logs.bulkPut(initialSeed.habito_cumplimiento_logs as HabitoLogRecord[]));
   }
 
   if (tareasDeSiembra.length > 0) {
     await Promise.all(tareasDeSiembra);
+    marcarCuentaSincronizadaSinSemilla();
   }
 
   // Saneamiento automático de duplicados físicos por codigo_legado y enriquecimiento relacional

@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { db } from '../../db/db';
+import {
+  db,
+  LS_SEED_DISABLED_KEY,
+  inicializarDatosSemillaSiVacio,
+  purgarRegistrosSemillaSinteticos
+} from '../../db/db';
 import { syncManager, esEntornoEscritorioLocal, esUuidValido, esIdSemillaSintetico } from '../syncManager';
 import {
   sanitizarProyectoPayload,
@@ -2204,6 +2209,95 @@ describe('REQ-SYNC-02: SyncManager (Replicación y Despacho Topológico)', () =>
       const payloadEnviado = upsertSpy.mock.calls[0][0] as Record<string, unknown>;
       expect(payloadEnviado.proyecto_id).toBeNull();
       expect(payloadEnviado.hito_id).toBeNull();
+    });
+  });
+
+  describe('REQ-FIX-SEED-FLASH-01: Bloqueo de Re-Siembra y Purga de Semillas Sintéticas', () => {
+    afterEach(() => {
+      try {
+        window?.localStorage?.removeItem(LS_SEED_DISABLED_KEY);
+      } catch {
+        // entorno sin localStorage
+      }
+      vi.restoreAllMocks();
+    });
+
+    it('purgarRegistrosSemillaSinteticos elimina p0000/h0000/t0000 preservando registros con UUID real', async () => {
+      const uuidProyReal = '550e8400-e29b-41d4-a716-446655440001';
+      const uuidHitoReal = '550e8400-e29b-41d4-a716-446655440002';
+      const uuidTarReal = '550e8400-e29b-41d4-a716-446655440003';
+
+      vi.spyOn(db.proyectos, 'toArray').mockResolvedValue([
+        { id: 'p0000000-0000-0000-0000-000000000001' } as ProyectoRecord,
+        { id: uuidProyReal } as ProyectoRecord
+      ]);
+      vi.spyOn(db.hitos_wbs, 'toArray').mockResolvedValue([
+        { id: 'h0000000-0000-0000-0000-000000000001' } as HitoWbsRecord,
+        { id: uuidHitoReal } as HitoWbsRecord
+      ]);
+      vi.spyOn(db.tareas, 'toArray').mockResolvedValue([
+        { id: 't0000000-0000-0000-0000-000000000001' } as TareaRecord,
+        { id: uuidTarReal } as TareaRecord
+      ]);
+
+      const delProySpy = vi.spyOn(db.proyectos, 'bulkDelete').mockResolvedValue(undefined);
+      const delHitoSpy = vi.spyOn(db.hitos_wbs, 'bulkDelete').mockResolvedValue(undefined);
+      const delTarSpy = vi.spyOn(db.tareas, 'bulkDelete').mockResolvedValue(undefined);
+
+      const total = await purgarRegistrosSemillaSinteticos();
+
+      expect(total).toBe(3);
+      expect(delProySpy).toHaveBeenCalledWith(['p0000000-0000-0000-0000-000000000001']);
+      expect(delHitoSpy).toHaveBeenCalledWith(['h0000000-0000-0000-0000-000000000001']);
+      expect(delTarSpy).toHaveBeenCalledWith(['t0000000-0000-0000-0000-000000000001']);
+    });
+
+    it('inicializarDatosSemillaSiVacio omite siembra demo si la cuenta ya fue sincronizada y purga semillas remanentes', async () => {
+      const storageMock = new Map<string, string>([[LS_SEED_DISABLED_KEY, 'true']]);
+      const originalWindow = globalThis.window;
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: {
+          ...(originalWindow || {}),
+          localStorage: {
+            getItem: (k: string) => storageMock.get(k) ?? null,
+            setItem: (k: string, v: string) => {
+              storageMock.set(k, v);
+            },
+            removeItem: (k: string) => {
+              storageMock.delete(k);
+            }
+          }
+        }
+      });
+
+      try {
+        const bulkPutProySpy = vi.spyOn(db.proyectos, 'bulkPut').mockResolvedValue('' as never);
+        const bulkPutTarSpy = vi.spyOn(db.tareas, 'bulkPut').mockResolvedValue('' as never);
+        vi.spyOn(db.proyectos, 'toArray').mockResolvedValue([
+          { id: 'p0000000-0000-0000-0000-000000000001' } as ProyectoRecord
+        ]);
+        vi.spyOn(db.hitos_wbs, 'toArray').mockResolvedValue([]);
+        vi.spyOn(db.tareas, 'toArray').mockResolvedValue([
+          { id: 't0000000-0000-0000-0000-000000000001' } as TareaRecord
+        ]);
+        const bulkDelProySpy = vi.spyOn(db.proyectos, 'bulkDelete').mockResolvedValue(undefined);
+        const bulkDelTarSpy = vi.spyOn(db.tareas, 'bulkDelete').mockResolvedValue(undefined);
+
+        await inicializarDatosSemillaSiVacio();
+
+        expect(bulkPutProySpy).not.toHaveBeenCalled();
+        expect(bulkPutTarSpy).not.toHaveBeenCalled();
+        expect(bulkDelProySpy).toHaveBeenCalledWith(['p0000000-0000-0000-0000-000000000001']);
+        expect(bulkDelTarSpy).toHaveBeenCalledWith(['t0000000-0000-0000-0000-000000000001']);
+      } finally {
+        Object.defineProperty(globalThis, 'window', {
+          configurable: true,
+          writable: true,
+          value: originalWindow
+        });
+      }
     });
   });
 });

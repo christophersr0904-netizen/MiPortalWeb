@@ -1,25 +1,75 @@
 import { useState, useRef, useCallback } from 'react';
 
-export type GeminiAction = 'clarificar_idea' | 'desglosar_wbs' | 'desglosar_tareas_paquete';
+export type GeminiAction =
+  | 'clarificar_idea'
+  | 'desglosar_wbs'
+  | 'desglosar_tareas_paquete'
+  | 'arquitecto_proyecto_completo';
 export type StreamStatus = 'idle' | 'streaming' | 'completed' | 'error';
 
 export interface UseGeminiStreamReturn {
   streamedText: string;
   status: StreamStatus;
   error: string | null;
-  startStream: (action: GeminiAction, payload: Record<string, any>) => Promise<void>;
+  isFallback: boolean;
+  startStream: (action: GeminiAction, payload: Record<string, unknown>) => Promise<void>;
   abortStream: () => void;
   reset: () => void;
+}
+
+function leerTextoPayload(payload: Record<string, unknown>, ...claves: string[]): string {
+  for (const clave of claves) {
+    const val = payload[clave];
+    if (typeof val === 'string' && val.trim().length > 0) return val.trim();
+    if (typeof val === 'number' && Number.isFinite(val)) return String(val);
+  }
+  return '';
+}
+
+function leerNumeroPayload(payload: Record<string, unknown>, clave: string, fallback = 0): number {
+  const val = payload[clave];
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const n = Number(val.replace(/[^0-9.-]/g, ''));
+    if (Number.isFinite(n)) return n;
+  }
+  return fallback;
+}
+
+function sumarDiasIsoLocal(fechaIso: string, dias: number): string {
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(fechaIso)
+    ? new Date(`${fechaIso}T00:00:00`)
+    : new Date();
+  base.setDate(base.getDate() + Math.round(dias));
+  const y = base.getFullYear();
+  const m = String(base.getMonth() + 1).padStart(2, '0');
+  const d = String(base.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function interpolarFechaIsoLocal(inicio: string, fin: string, ratio: number): string {
+  const t0 = new Date(`${inicio}T00:00:00`).getTime();
+  const t1 = new Date(`${fin}T00:00:00`).getTime();
+  if (Number.isNaN(t0) || Number.isNaN(t1) || t1 <= t0) return inicio;
+  const r = Math.min(1, Math.max(0, ratio));
+  const dt = new Date(t0 + Math.round((t1 - t0) * r));
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 export function useGeminiStream(): UseGeminiStreamReturn {
   const [streamedText, setStreamedText] = useState<string>('');
   const [status, setStatus] = useState<StreamStatus>('idle');
   const [error, setError] = useState<string | null>(null);
+  const [isFallback, setIsFallback] = useState<boolean>(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const runIdRef = useRef<number>(0);
 
   const abortStream = useCallback(() => {
+    runIdRef.current += 1;
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -32,12 +82,15 @@ export function useGeminiStream(): UseGeminiStreamReturn {
     setStreamedText('');
     setStatus('idle');
     setError(null);
+    setIsFallback(false);
   }, [abortStream]);
 
   const startStream = useCallback(
-    async (action: GeminiAction, payload: Record<string, any>) => {
+    async (action: GeminiAction, payload: Record<string, unknown>) => {
       reset();
+      const currentRunId = ++runIdRef.current;
       setStatus('streaming');
+      setIsFallback(false);
 
       const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
       const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -49,7 +102,14 @@ export function useGeminiStream(): UseGeminiStreamReturn {
         supabaseUrl.includes('tu-proyecto');
 
       if (isMockOrOffline) {
-        await simularStreamingLocal(action, payload, setStreamedText, setStatus);
+        setIsFallback(true);
+        await simularStreamingLocal(
+          action,
+          payload,
+          setStreamedText,
+          setStatus,
+          () => runIdRef.current !== currentRunId
+        );
         return;
       }
 
@@ -61,6 +121,7 @@ export function useGeminiStream(): UseGeminiStreamReturn {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            apikey: supabaseAnonKey || '',
             Authorization: `Bearer ${supabaseAnonKey || ''}`
           },
           body: JSON.stringify({ action, payload }),
@@ -71,7 +132,15 @@ export function useGeminiStream(): UseGeminiStreamReturn {
           console.warn(
             `[useGeminiStream] Edge Function remota respondió HTTP ${response.status}. Conmutando a simulador IA local...`
           );
-          await simularStreamingLocal(action, payload, setStreamedText, setStatus);
+          if (runIdRef.current !== currentRunId) return;
+          setIsFallback(true);
+          await simularStreamingLocal(
+            action,
+            payload,
+            setStreamedText,
+            setStatus,
+            () => runIdRef.current !== currentRunId
+          );
           return;
         }
 
@@ -85,6 +154,10 @@ export function useGeminiStream(): UseGeminiStreamReturn {
         let buffer = '';
 
         while (true) {
+          if (runIdRef.current !== currentRunId) {
+            await reader.cancel().catch(() => {});
+            return;
+          }
           const { done, value } = await reader.read();
           if (done) break;
 
@@ -96,7 +169,10 @@ export function useGeminiStream(): UseGeminiStreamReturn {
             const trimmed = line.trim();
             if (trimmed.startsWith('data: ')) {
               try {
-                const parsed = JSON.parse(trimmed.slice(6));
+                const parsed = JSON.parse(trimmed.slice(6)) as {
+                  text?: string;
+                  done?: boolean;
+                };
                 if (parsed.text) {
                   acumulado += parsed.text;
                   setStreamedText(acumulado);
@@ -112,16 +188,31 @@ export function useGeminiStream(): UseGeminiStreamReturn {
           }
         }
 
-        setStatus('completed');
-      } catch (err: any) {
-        if (err.name === 'AbortError') {
+        if (runIdRef.current === currentRunId) {
           setStatus('completed');
+        }
+      } catch (err: unknown) {
+        const esAbort =
+          err instanceof DOMException
+            ? err.name === 'AbortError'
+            : err instanceof Error && err.name === 'AbortError';
+        if (esAbort || runIdRef.current !== currentRunId) {
+          if (runIdRef.current === currentRunId) {
+            setStatus('completed');
+          }
         } else {
           console.warn(
             '[useGeminiStream] Error de red o CORS al conectar con Edge Function. Conmutando a simulador IA local...',
             err
           );
-          await simularStreamingLocal(action, payload, setStreamedText, setStatus);
+          setIsFallback(true);
+          await simularStreamingLocal(
+            action,
+            payload,
+            setStreamedText,
+            setStatus,
+            () => runIdRef.current !== currentRunId
+          );
         }
       } finally {
         abortControllerRef.current = null;
@@ -134,10 +225,247 @@ export function useGeminiStream(): UseGeminiStreamReturn {
     streamedText,
     status,
     error,
+    isFallback,
     startStream,
     abortStream,
     reset
   };
+}
+
+function construirJsonArquitectoOffline(payload: Record<string, unknown>): string {
+  const nombre = leerTextoPayload(payload, 'nombre', 'nombreProyecto') || 'Proyecto Estratégico';
+  const objetivo =
+    leerTextoPayload(payload, 'objetivo', 'descripcion', 'entregable') ||
+    `Completar y validar ${nombre} cumpliendo el alcance, plazo y presupuesto definidos`;
+  const tipoIniciativa = leerTextoPayload(payload, 'tipo_iniciativa') || 'Personal / General';
+  const refinamiento = leerTextoPayload(payload, 'instruccion_refinamiento');
+  const hoyIso = new Date().toISOString().slice(0, 10);
+  const fechaInicio =
+    /^\d{4}-\d{2}-\d{2}$/.test(leerTextoPayload(payload, 'fecha_inicio'))
+      ? leerTextoPayload(payload, 'fecha_inicio')
+      : hoyIso;
+  const fechaFinRaw = leerTextoPayload(payload, 'fecha_fin');
+  const fechaFin =
+    /^\d{4}-\d{2}-\d{2}$/.test(fechaFinRaw) && fechaFinRaw >= fechaInicio
+      ? fechaFinRaw
+      : sumarDiasIsoLocal(fechaInicio, 45);
+  const presupuestoTope = Math.max(0, leerNumeroPayload(payload, 'presupuesto_tope', 0));
+  const monedaBase = leerTextoPayload(payload, 'moneda_base') || 'PEN';
+
+  const tipoLower = tipoIniciativa.toLowerCase();
+  const esTech =
+    tipoLower.includes('tech') ||
+    tipoLower.includes('software') ||
+    tipoLower.includes('app') ||
+    tipoLower.includes('digital');
+  const esHogar =
+    tipoLower.includes('hogar') ||
+    tipoLower.includes('construc') ||
+    tipoLower.includes('inmobili');
+  const esFinanzas =
+    tipoLower.includes('finanz') ||
+    tipoLower.includes('negocio') ||
+    tipoLower.includes('comercial') ||
+    tipoLower.includes('emprend');
+
+  const p1 = Math.round(presupuestoTope * 0.2 * 100) / 100;
+  const p2 = Math.round(presupuestoTope * 0.4 * 100) / 100;
+  const p3 = Math.round(presupuestoTope * 0.25 * 100) / 100;
+  const p4 = Math.max(0, Math.round((presupuestoTope - p1 - p2 - p3) * 100) / 100);
+
+  const wp1Nombre = esTech
+    ? `Arquitectura técnica y alcance MVP de ${nombre}`
+    : esHogar
+      ? `Levantamiento técnico, planos y cotizaciones de ${nombre}`
+      : esFinanzas
+        ? `Modelo de negocio, estructura financiera y validación de ${nombre}`
+        : `Diagnóstico, alcance y planificación base de ${nombre}`;
+
+  const wp2Nombre = esTech
+    ? `Construcción del núcleo funcional e integraciones`
+    : esHogar
+      ? `Adquisición de materiales y ejecución de obra principal`
+      : esFinanzas
+        ? `Implementación operativa y adquisición de primeros clientes`
+        : `Ejecución del entregable principal y hitos operativos`;
+
+  const wp3Nombre = esTech
+    ? `Pruebas QA, seguridad y optimización de rendimiento`
+    : esHogar
+      ? `Acabados, control de calidad e inspección técnica`
+      : esFinanzas
+        ? `Ajuste de embudo, control de márgenes y métricas KPI`
+        : `Validación de calidad, ajustes y pruebas de aceptación`;
+
+  const wp4Nombre = esTech
+    ? `Despliegue a producción, documentación y puesta en marcha`
+    : esHogar
+      ? `Entrega final, liquidación de partidas y cierre documental`
+      : esFinanzas
+        ? `Cierre de ciclo piloto, balance financiero y escalamiento`
+        : `Cierre operativo, conciliación de presupuesto y entrega final`;
+
+  const sufijoRefinamiento = refinamiento
+    ? ` (Ajustado a: ${refinamiento.slice(0, 70)})`
+    : '';
+
+  const hitos = [
+    {
+      id_temp: 'WP-1',
+      fase_asociada: 'Fase 1: Planificación',
+      tipo_elemento_wbs: 'PAQUETE_TRABAJO',
+      nombre_elemento: wp1Nombre,
+      peso_pct: 20,
+      presupuesto_asignado: p1,
+      duracion_dias: 7,
+      fecha_limite: interpolarFechaIsoLocal(fechaInicio, fechaFin, 0.22)
+    },
+    {
+      id_temp: 'HIT-1',
+      fase_asociada: 'Fase 1: Planificación',
+      tipo_elemento_wbs: 'HITO_MARCADOR',
+      nombre_elemento: 'Aprobación de línea base y presupuesto',
+      peso_pct: 0,
+      presupuesto_asignado: 0,
+      duracion_dias: 0,
+      fecha_limite: interpolarFechaIsoLocal(fechaInicio, fechaFin, 0.25)
+    },
+    {
+      id_temp: 'WP-2',
+      fase_asociada: 'Fase 2: Ejecución Principal',
+      tipo_elemento_wbs: 'PAQUETE_TRABAJO',
+      nombre_elemento: wp2Nombre,
+      peso_pct: 40,
+      presupuesto_asignado: p2,
+      duracion_dias: 16,
+      fecha_limite: interpolarFechaIsoLocal(fechaInicio, fechaFin, 0.65)
+    },
+    {
+      id_temp: 'WP-3',
+      fase_asociada: 'Fase 3: Verificación y Control',
+      tipo_elemento_wbs: 'PAQUETE_TRABAJO',
+      nombre_elemento: wp3Nombre,
+      peso_pct: 25,
+      presupuesto_asignado: p3,
+      duracion_dias: 8,
+      fecha_limite: interpolarFechaIsoLocal(fechaInicio, fechaFin, 0.85)
+    },
+    {
+      id_temp: 'WP-4',
+      fase_asociada: 'Fase 4: Cierre',
+      tipo_elemento_wbs: 'PAQUETE_TRABAJO',
+      nombre_elemento: wp4Nombre,
+      peso_pct: 15,
+      presupuesto_asignado: p4,
+      duracion_dias: 5,
+      fecha_limite: fechaFin
+    },
+    {
+      id_temp: 'HIT-2',
+      fase_asociada: 'Fase 4: Cierre',
+      tipo_elemento_wbs: 'HITO_MARCADOR',
+      nombre_elemento: `Entrega oficial y cierre de ${nombre}`,
+      peso_pct: 0,
+      presupuesto_asignado: 0,
+      duracion_dias: 0,
+      fecha_limite: fechaFin
+    }
+  ];
+
+  const tareas = [
+    {
+      id_temp: 'TAR-1',
+      hito_temp_id: 'WP-1',
+      nombre_tarea: `Definir requisitos críticos y alcance detallado de ${nombre}`,
+      prioridad_eisenhower: 'P1_Hacer_Ya',
+      horas_estimadas: 3,
+      fecha_programada: interpolarFechaIsoLocal(fechaInicio, fechaFin, 0.08)
+    },
+    {
+      id_temp: 'TAR-2',
+      hito_temp_id: 'WP-1',
+      nombre_tarea: `Validar recursos, proveedores y cronograma maestro (${monedaBase})`,
+      prioridad_eisenhower: 'P1_Hacer_Ya',
+      horas_estimadas: 2.5,
+      fecha_programada: interpolarFechaIsoLocal(fechaInicio, fechaFin, 0.18)
+    },
+    {
+      id_temp: 'TAR-3',
+      hito_temp_id: 'WP-2',
+      nombre_tarea: `Ejecutar bloque operativo central de ${wp2Nombre.toLowerCase()}`,
+      prioridad_eisenhower: 'P1_Hacer_Ya',
+      horas_estimadas: 8,
+      fecha_programada: interpolarFechaIsoLocal(fechaInicio, fechaFin, 0.42)
+    },
+    {
+      id_temp: 'TAR-4',
+      hito_temp_id: 'WP-2',
+      nombre_tarea: `Revisar avance intermedio y destrabar dependencias críticas`,
+      prioridad_eisenhower: 'P2_Planificar',
+      horas_estimadas: 4,
+      fecha_programada: interpolarFechaIsoLocal(fechaInicio, fechaFin, 0.58)
+    },
+    {
+      id_temp: 'TAR-5',
+      hito_temp_id: 'WP-3',
+      nombre_tarea: `Ejecutar checklist de calidad y pruebas contra criterios DoD`,
+      prioridad_eisenhower: 'P1_Hacer_Ya',
+      horas_estimadas: 4,
+      fecha_programada: interpolarFechaIsoLocal(fechaInicio, fechaFin, 0.78)
+    },
+    {
+      id_temp: 'TAR-6',
+      hito_temp_id: 'WP-4',
+      nombre_tarea: `Conciliar gastos reales, documentar lecciones y formalizar cierre`,
+      prioridad_eisenhower: 'P2_Planificar',
+      horas_estimadas: 2.5,
+      fecha_programada: interpolarFechaIsoLocal(fechaInicio, fechaFin, 0.94)
+    }
+  ];
+
+  const gastosEstimados =
+    presupuestoTope > 0
+      ? [
+          {
+            id_temp: 'GAS-1',
+            concepto: esTech
+              ? 'Infraestructura, dominios y licencias base'
+              : esHogar
+                ? 'Materiales e insumos principales'
+                : 'Recursos y herramientas operativas iniciales',
+            categoria: 'Materiales / Recursos',
+            monto: Math.round(presupuestoTope * 0.55 * 100) / 100
+          },
+          {
+            id_temp: 'GAS-2',
+            concepto: esTech
+              ? 'Servicios externos, QA o soporte especializado'
+              : esHogar
+                ? 'Mano de obra y servicios técnicos'
+                : 'Servicios profesionales y terceros',
+            categoria: 'Servicios / Terceros',
+            monto: Math.round(presupuestoTope * 0.35 * 100) / 100
+          },
+          {
+            id_temp: 'GAS-3',
+            concepto: 'Reserva de contingencia (10%)',
+            categoria: 'Contingencia',
+            monto: Math.round(presupuestoTope * 0.1 * 100) / 100
+          }
+        ]
+      : [];
+
+  return JSON.stringify(
+    {
+      north_star_okr: `${objetivo.slice(0, 140)}${sufijoRefinamiento}`,
+      criterios_aceptacion_dod: `100% de paquetes de trabajo verificados, entregable principal operativo antes del ${fechaFin} y desviación presupuestaria menor al 10%.`,
+      hitos,
+      tareas,
+      gastos_estimados: gastosEstimados
+    },
+    null,
+    2
+  );
 }
 
 /**
@@ -145,16 +473,20 @@ export function useGeminiStream(): UseGeminiStreamReturn {
  */
 async function simularStreamingLocal(
   action: GeminiAction,
-  payload: Record<string, any>,
+  payload: Record<string, unknown>,
   setText: React.Dispatch<React.SetStateAction<string>>,
-  setStatus: React.Dispatch<React.SetStateAction<StreamStatus>>
+  setStatus: React.Dispatch<React.SetStateAction<StreamStatus>>,
+  isCancelled: () => boolean
 ): Promise<void> {
   let contenidoMock = '';
 
-  if (action === 'clarificar_idea') {
+  if (action === 'arquitecto_proyecto_completo') {
+    contenidoMock = construirJsonArquitectoOffline(payload);
+  } else if (action === 'clarificar_idea') {
+    const enunciado = leerTextoPayload(payload, 'enunciado', 'titulo') || 'Iniciativa Sin Título';
     contenidoMock = `### Diagnóstico Estratégico de la Idea
 
-**Enunciado Analizado:** "${payload.enunciado || 'Iniciativa Sin Título'}"
+**Enunciado Analizado:** "${enunciado}"
 
 ---
 
@@ -175,9 +507,11 @@ La iniciativa aborda la optimización de procesos mediante arquitectura modular.
 2. **Paso 2:** Crear el paquete de trabajo preliminar \`WP-001\` en el módulo WBS.
 3. **Paso 3:** Agendar un bloque de trabajo profundo de 90 minutos para la prueba de concepto.`;
   } else if (action === 'desglosar_wbs') {
+    const nombreProyecto =
+      leerTextoPayload(payload, 'nombreProyecto', 'nombre') || 'Proyecto de Infraestructura';
     contenidoMock = `### Estructura de Desglose de Trabajo (WBS) Sugerida
 
-**Iniciativa:** "${payload.nombreProyecto || 'Proyecto de Infraestructura'}"
+**Iniciativa:** "${nombreProyecto}"
 
 ---
 
@@ -201,9 +535,9 @@ La iniciativa aborda la optimización de procesos mediante arquitectura modular.
 - [ ] Ejecutar auditoría de regresión sobre archivos legacy (P1 - Alta, 2h).`;
   } else {
     // action === 'desglosar_tareas_paquete'
-    const nom = payload.nombrePaquete || 'Paquete de Trabajo';
-    const dod = payload.criterioDoD || 'Entregable verificado al 100%';
-    const proy = payload.nombreProyecto || 'Proyecto';
+    const nom = leerTextoPayload(payload, 'nombrePaquete') || 'Paquete de Trabajo';
+    const dod = leerTextoPayload(payload, 'criterioDoD') || 'Entregable verificado al 100%';
+    const proy = leerTextoPayload(payload, 'nombreProyecto') || 'Proyecto';
 
     contenidoMock = `### Desglose de Tareas Operativas WBS
 **Entregable:** "${nom}" (${proy})
@@ -239,14 +573,23 @@ La iniciativa aborda la optimización de procesos mediante arquitectura modular.
 \`\`\``;
   }
 
-  const chunks = contenidoMock.split('\n\n');
+  const chunks =
+    action === 'arquitecto_proyecto_completo'
+      ? contenidoMock.match(/[\s\S]{1,180}/g) || [contenidoMock]
+      : contenidoMock.split('\n\n');
   let acumulado = '';
 
   for (const chunk of chunks) {
-    acumulado += (acumulado ? '\n\n' : '') + chunk;
+    if (isCancelled()) return;
+    acumulado +=
+      action === 'arquitecto_proyecto_completo'
+        ? chunk
+        : (acumulado ? '\n\n' : '') + chunk;
     setText(acumulado);
-    await new Promise((r) => setTimeout(r, 90));
+    await new Promise((r) => setTimeout(r, action === 'arquitecto_proyecto_completo' ? 45 : 90));
   }
 
-  setStatus('completed');
+  if (!isCancelled()) {
+    setStatus('completed');
+  }
 }

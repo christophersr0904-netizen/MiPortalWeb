@@ -9,8 +9,19 @@
  * ============================================================================
  */
 
+import type { Table } from 'dexie';
 import { db, registrarTombstone } from '../db/db';
-import type { ProyectoRecord, HitoWbsRecord, TareaRecord, SubtareaPaso, GastoRecord } from '../types';
+import type {
+  ProyectoRecord,
+  HitoWbsRecord,
+  TareaRecord,
+  SubtareaPaso,
+  GastoRecord,
+  DecisionTradeOffRecord,
+  RiesgoProyectoRecord,
+  ProyectoRelacionRecord,
+  TareaProyectoVinculoRecord
+} from '../types';
 import { syncManager } from './syncManager';
 import { generarCodigoCorrelativoSeguro } from '../utils/entityNormalizer';
 import { generateSafeUUID } from '../utils/uuidGenerator';
@@ -23,6 +34,10 @@ export interface ResultadoEliminacionCascadaProyecto {
     tareas: number;
     subtareas: number;
     gastos: number;
+    decisionesTradeOff?: number;
+    riesgos?: number;
+    relaciones?: number;
+    vinculosTareas?: number;
   };
 }
 
@@ -157,16 +172,64 @@ export async function eliminarProyecto(
   }
   const gastosAEliminar = Array.from(mapaGastos.values());
 
+  // 4.1 Obtener decisiones Trade-Off y riesgos del proyecto (REQ-PORTAFOLIO-06)
+  let decisionesAEliminar: DecisionTradeOffRecord[] = [];
+  try {
+    if (db.decisiones_tradeoff && typeof db.decisiones_tradeoff.where === 'function') {
+      decisionesAEliminar = await db.decisiones_tradeoff.where('proyecto_id').anyOf(proyRefs).toArray();
+    }
+  } catch {
+    decisionesAEliminar = [];
+  }
+
+  let riesgosAEliminar: RiesgoProyectoRecord[] = [];
+  try {
+    if (db.riesgos_proyecto && typeof db.riesgos_proyecto.where === 'function') {
+      riesgosAEliminar = await db.riesgos_proyecto.where('proyecto_id').anyOf(proyRefs).toArray();
+    }
+  } catch {
+    riesgosAEliminar = [];
+  }
+
+  // 4.2 Obtener relaciones Proyecto <-> Proyecto y vínculos multi-proyecto de tareas (REQ-PORTAFOLIO-07)
+  let relacionesAEliminar: ProyectoRelacionRecord[] = [];
+  try {
+    if (db.proyectos_relaciones && typeof db.proyectos_relaciones.toArray === 'function') {
+      const todasRel = await db.proyectos_relaciones.toArray();
+      relacionesAEliminar = todasRel.filter(
+        (r) => proyRefs.includes(r.proyecto_origen_id) || proyRefs.includes(r.proyecto_destino_id)
+      );
+    }
+  } catch {
+    relacionesAEliminar = [];
+  }
+
+  let vinculosTareasAEliminar: TareaProyectoVinculoRecord[] = [];
+  try {
+    if (db.tareas_proyectos_vinculos && typeof db.tareas_proyectos_vinculos.toArray === 'function') {
+      const todosVinculos = await db.tareas_proyectos_vinculos.toArray();
+      vinculosTareasAEliminar = todosVinculos.filter(
+        (v) => proyRefs.includes(v.proyecto_id) || proyRefs.includes(v.proyecto_codigo) || tareaRefs.includes(v.tarea_id)
+      );
+    }
+  } catch {
+    vinculosTareasAEliminar = [];
+  }
+
   // 5. Ejecutar eliminación atómica en Dexie con registro exhaustivo de lápidas
-  const tablasTransaccion = [
-    db.proyectos,
-    db.hitos_wbs,
-    db.tareas,
-    db.subtareas_pasos,
-    db.gastos,
-    db.tombstones
+  const tablasTransaccion: Array<Table<unknown, string>> = [
+    db.proyectos as unknown as Table<unknown, string>,
+    db.hitos_wbs as unknown as Table<unknown, string>,
+    db.tareas as unknown as Table<unknown, string>,
+    db.subtareas_pasos as unknown as Table<unknown, string>,
+    db.gastos as unknown as Table<unknown, string>,
+    db.tombstones as unknown as Table<unknown, string>
   ];
-  if (db.sync_deletions) tablasTransaccion.push(db.sync_deletions);
+  if (db.sync_deletions) tablasTransaccion.push(db.sync_deletions as unknown as Table<unknown, string>);
+  if (db.decisiones_tradeoff) tablasTransaccion.push(db.decisiones_tradeoff as unknown as Table<unknown, string>);
+  if (db.riesgos_proyecto) tablasTransaccion.push(db.riesgos_proyecto as unknown as Table<unknown, string>);
+  if (db.proyectos_relaciones) tablasTransaccion.push(db.proyectos_relaciones as unknown as Table<unknown, string>);
+  if (db.tareas_proyectos_vinculos) tablasTransaccion.push(db.tareas_proyectos_vinculos as unknown as Table<unknown, string>);
 
   await db.transaction('rw', tablasTransaccion, async () => {
     // 5.1. Subtareas
@@ -193,6 +256,30 @@ export async function eliminarProyecto(
       await db.gastos.delete(gasto.id).catch(() => {});
     }
 
+    // 5.4b. Decisiones Trade-Off vinculadas
+    for (const dec of decisionesAEliminar) {
+      await registrarTombstone('decisiones_tradeoff', dec.id);
+      await db.decisiones_tradeoff.delete(dec.id).catch(() => {});
+    }
+
+    // 5.4c. Riesgos vinculados
+    for (const riesgo of riesgosAEliminar) {
+      await registrarTombstone('riesgos_proyecto', riesgo.id);
+      await db.riesgos_proyecto.delete(riesgo.id).catch(() => {});
+    }
+
+    // 5.4d. Relaciones entre proyectos vinculadas
+    for (const rel of relacionesAEliminar) {
+      await registrarTombstone('proyectos_relaciones', rel.id);
+      await db.proyectos_relaciones.delete(rel.id).catch(() => {});
+    }
+
+    // 5.4e. Vínculos multi-proyecto de tareas
+    for (const vinc of vinculosTareasAEliminar) {
+      await registrarTombstone('tareas_proyectos_vinculos', vinc.id);
+      await db.tareas_proyectos_vinculos.delete(vinc.id).catch(() => {});
+    }
+
     // 5.5. Proyecto raíz
     await registrarTombstone('proyectos', proyectoId);
     await db.proyectos.delete(proyectoId);
@@ -200,7 +287,7 @@ export async function eliminarProyecto(
 
   console.info(
     `[proyectosService] Proyecto ${proyectoId} eliminado en cascada: ` +
-    `${hitos.length} hitos, ${tareas.length} tareas, ${subtareas.length} subtareas, ${gastosAEliminar.length} gastos. Lápidas registradas.`
+    `${hitos.length} hitos, ${tareas.length} tareas, ${subtareas.length} subtareas, ${gastosAEliminar.length} gastos, ${decisionesAEliminar.length} decisiones Trade-Off, ${riesgosAEliminar.length} riesgos, ${relacionesAEliminar.length} relaciones, ${vinculosTareasAEliminar.length} vínculos multi-proyecto. Lápidas registradas.`
   );
 
   // 6. Propagar inmediatamente hacia Supabase
@@ -215,7 +302,11 @@ export async function eliminarProyecto(
       hitos: hitos.length,
       tareas: tareas.length,
       subtareas: subtareas.length,
-      gastos: gastosAEliminar.length
+      gastos: gastosAEliminar.length,
+      decisionesTradeOff: decisionesAEliminar.length,
+      riesgos: riesgosAEliminar.length,
+      relaciones: relacionesAEliminar.length,
+      vinculosTareas: vinculosTareasAEliminar.length
     }
   };
 }
@@ -243,9 +334,9 @@ export async function eliminarHitoWBS(hitoId: string): Promise<ResultadoEliminac
   let tareasAsociadas: TareaRecord[] = [];
   try {
     const allTareas = await db.tareas.toArray();
-    tareasAsociadas = allTareas.filter((t: any) => {
+    tareasAsociadas = allTareas.filter((t: TareaRecord) => {
       const hRef = t.hito_codigo || t.hito_id || t.ID_Hito || t.id_hito;
-      return hRef && hitoRefs.includes(hRef);
+      return Boolean(hRef) && hitoRefs.includes(String(hRef));
     });
   } catch {
     tareasAsociadas = [];

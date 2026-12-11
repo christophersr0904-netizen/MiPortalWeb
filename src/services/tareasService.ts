@@ -10,7 +10,7 @@
  */
 
 import { db, registrarTombstone } from '../db/db';
-import type { TareaRecord, SubtareaPaso } from '../types';
+import type { ActividadPersonal, IdeaRecord, SubtareaPaso, TareaRecord } from '../types';
 import { syncManager } from './syncManager';
 import {
   sincronizarTareaCalendar,
@@ -233,9 +233,10 @@ export async function eliminarTarea(
         .catch(() => []);
 
       for (const gasto of gastosVinculados) {
-        if (gasto.tipo_origen === 'TAREA') {
+        if (gasto.tipo_origen === 'TAREA' || gasto.tipo_origen === 'TAREA_PROYECTO') {
           await db.gastos.update(gasto.id, {
             id_origen_vinculado: undefined,
+            id_tarea: undefined,
             tipo_origen: undefined,
             updated_at: new Date().toISOString(),
             sync_status: 'pending'
@@ -244,6 +245,25 @@ export async function eliminarTarea(
       }
     } catch (err) {
       console.warn('[tareasService] Error al desvincular gastos de tarea eliminada:', err);
+    }
+  }
+
+  // Limpiar vínculos multi-proyecto asociados a esta tarea (REQ-PORTAFOLIO-07)
+  if (padresRef.length > 0 && db.tareas_proyectos_vinculos && typeof db.tareas_proyectos_vinculos.where === 'function') {
+    try {
+      const whereClauseVinc = db.tareas_proyectos_vinculos.where('tarea_id') as unknown as WhereClauseConAnyOf<{ id: string }>;
+      const vinculos = await (typeof whereClauseVinc.anyOf === 'function'
+        ? whereClauseVinc.anyOf(padresRef)
+        : whereClauseVinc.equals(tareaId)
+      )
+        .toArray()
+        .catch(() => []);
+      for (const vinc of vinculos) {
+        await registrarTombstone('tareas_proyectos_vinculos', vinc.id);
+        await db.tareas_proyectos_vinculos.delete(vinc.id).catch(() => {});
+      }
+    } catch (err) {
+      console.warn('[tareasService] Error al limpiar vínculos multi-proyecto de tarea eliminada:', err);
     }
   }
 
@@ -270,4 +290,142 @@ export async function eliminarTarea(
   });
 
   return { success: true, calendarResult };
+}
+
+/**
+ * Generador offline sin colisión en paridad con WidgetIdeasBubble (IDE-YYMMDD-XXXX).
+ */
+function generarCodigoIdeaOffline(): string {
+  const now = new Date();
+  const yy = String(now.getFullYear()).slice(-2);
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const rand = Math.random().toString(36).substring(2, 6).toUpperCase().padEnd(4, 'X');
+  return `IDE-${yy}${mm}${dd}-${rand}`;
+}
+
+/**
+ * Archiva la tarea origen tras convertirla a otra entidad (sin tombstone para
+ * conservar recuperabilidad en Bóveda) y limpia su evento de Google Calendar si existía.
+ */
+async function archivarTareaOrigenTrasConversion(
+  tarea: TareaRecord,
+  nowIso: string
+): Promise<void> {
+  const versionActual = Math.max(
+    1,
+    Number((tarea as TareaRecord & { version?: number }).version) || 1
+  );
+
+  await db.tareas.update(tarea.id, {
+    estado_tarea: '05_Archivado',
+    archivado: true,
+    agendado_calendar: 'No',
+    id_evento_calendar: '',
+    version: versionActual + 1,
+    updated_at: nowIso,
+    sync_status: 'pending'
+  } as Partial<TareaRecord>);
+
+  if (tarea.id_evento_calendar) {
+    try {
+      await sincronizarTareaCalendar(tarea, 'DELETE');
+    } catch (err) {
+      console.warn('[tareasService] Error no bloqueante al limpiar evento GCal tras conversión:', err);
+    }
+  }
+}
+
+/**
+ * 4. CONVERTIR TAREA → HÁBITO / ACTIVIDAD PERSONAL (REQ-KANBAN-09)
+ * Crea una actividad en `db.actividades_personales` con `sync_status: 'pending'`
+ * y archiva la tarea origen en `db.tareas` (sin tombstone).
+ */
+export async function convertirTareaAHabito(
+  tareaId: string
+): Promise<{ actividadId: string; codigoLegado: string }> {
+  const tarea = await db.tareas.get(tareaId);
+  if (!tarea) {
+    throw new Error(`No se encontró la tarea ${tareaId} para convertir a hábito.`);
+  }
+
+  const nowIso = new Date().toISOString();
+  const actividadId = generateSafeUUID();
+  const codigoLegado = await generarCodigoCorrelativoSeguro(db.actividades_personales, 'ACT', 3);
+
+  const nuevaActividad: ActividadPersonal = {
+    id: actividadId,
+    user_id: tarea.user_id || '00000000-0000-0000-0000-000000000001',
+    codigo_legado: codigoLegado,
+    nombre_actividad: (tarea.nombre_tarea_actividad || 'Actividad convertida').trim(),
+    tipo_compromiso: 'HABITUAL',
+    categoria_vida: '',
+    frecuencia_ciclo: 'DIARIA',
+    estado: '01_Backlog',
+    racha_actual: 0,
+    fecha_programada: tarea.fecha_programada || formatFechaIsoLocal(new Date()),
+    hora_inicio: tarea.hora_inicio || '',
+    duracion_horas: Math.max(0.25, Number(tarea.horas_estimadas) || 0.5),
+    agendado_calendar: 'No',
+    notas_checklist: tarea.notas_impedimentos?.trim() || '',
+    created_at: nowIso,
+    updated_at: nowIso,
+    version: 1,
+    sync_status: 'pending'
+  };
+
+  await db.actividades_personales.add(nuevaActividad);
+  await archivarTareaOrigenTrasConversion(tarea, nowIso);
+
+  syncManager.syncPendingRecords().catch((err) => {
+    console.warn('[tareasService] Error en syncPendingRecords tras convertir tarea a hábito:', err);
+  });
+
+  return { actividadId, codigoLegado };
+}
+
+/**
+ * 5. CONVERTIR TAREA → IDEA EN INBOX (REQ-KANBAN-09)
+ * Crea una idea en `db.ideas` con formato offline `IDE-YYMMDD-XXXX` y `sync_status: 'pending'`,
+ * archivando la tarea origen en `db.tareas` (sin tombstone).
+ */
+export async function convertirTareaAIdea(
+  tareaId: string
+): Promise<{ ideaId: string; codigoLegado: string }> {
+  const tarea = await db.tareas.get(tareaId);
+  if (!tarea) {
+    throw new Error(`No se encontró la tarea ${tareaId} para devolver a idea.`);
+  }
+
+  const nowIso = new Date().toISOString();
+  const ideaId = generateSafeUUID();
+  const codigoLegado = generarCodigoIdeaOffline();
+  const notasPrevias = tarea.notas_impedimentos?.trim() || '';
+  const referenciaOrigen = `[Devuelta desde ${tarea.codigo_legado || tarea.id}]`;
+  const detalleContexto = notasPrevias
+    ? `${notasPrevias}\n\n${referenciaOrigen}`
+    : referenciaOrigen;
+
+  const nuevaIdea: IdeaRecord = {
+    id: ideaId,
+    user_id: tarea.user_id || '00000000-0000-0000-0000-000000000001',
+    codigo_legado: codigoLegado,
+    enunciado_idea: (tarea.nombre_tarea_actividad || 'Idea devuelta').trim(),
+    detalle_contexto: detalleContexto,
+    tipo_captura: 'TEXTO',
+    url_adjunto_drive: '',
+    estado: 'CAPTURA',
+    fecha_captura: nowIso,
+    updated_at: nowIso,
+    sync_status: 'pending'
+  };
+
+  await db.ideas.add(nuevaIdea);
+  await archivarTareaOrigenTrasConversion(tarea, nowIso);
+
+  syncManager.syncPendingRecords().catch((err) => {
+    console.warn('[tareasService] Error en syncPendingRecords tras convertir tarea a idea:', err);
+  });
+
+  return { ideaId, codigoLegado };
 }

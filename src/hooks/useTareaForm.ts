@@ -11,13 +11,14 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../db/db';
-import type { TareaRecord, SubtareaPaso } from '../types';
-import { getProp } from '../utils/entityNormalizer';
+import { db, registrarTombstone } from '../db/db';
+import type { TareaRecord, SubtareaPaso, TareaProyectoVinculoRecord } from '../types';
+import { getProp, validarDoDSubtareas } from '../utils/entityNormalizer';
 import { generateSafeUUID } from '../utils/uuidGenerator';
 import { useUndoDelete } from './useUndoDelete';
 import { crearTarea, actualizarTarea, eliminarTarea } from '../services/tareasService';
 import { crearGasto, actualizarGasto } from '../services/gastosService';
+import { syncManager } from '../services/syncManager';
 import {
   obtenerEstadoConexionGoogleCalendar,
   suscribirEstadoGoogleCalendar
@@ -47,6 +48,7 @@ export interface UseTareaFormProps {
   initialColumna?: string;
   estadoInicial?: string;
   initialProyectoCodigo?: string | null;
+  initialHitoCodigo?: string | null;
   initialTitulo?: string;
   initialNotas?: string;
   initialFechaProgramada?: string;
@@ -74,6 +76,7 @@ export function useTareaForm({
   initialColumna = '01_Backlog',
   estadoInicial,
   initialProyectoCodigo = null,
+  initialHitoCodigo = null,
   initialTitulo = '',
   initialNotas = '',
   initialFechaProgramada,
@@ -96,8 +99,14 @@ export function useTareaForm({
 
   // Proyectos e Hitos disponibles en Dexie
   const proyectos = useLiveQuery(() => db.proyectos.toArray(), []) ?? [];
+  const proyectosRef = useRef(proyectos);
+  proyectosRef.current = proyectos;
   const hitos = useLiveQuery(() => db.hitos_wbs.toArray(), []) ?? [];
   const todasLasTareas = useLiveQuery(() => db.tareas.toArray(), []) ?? [];
+  const [dodAdvertenciaModal, setDodAdvertenciaModal] = useState<{
+    pendientes: number;
+    total: number;
+  } | null>(null);
 
   // Tarea existente a editar (si aplica) con búsqueda dual resiliente UUID o código legado
   const tareaExistente = useLiveQuery<TareaRecord | null>(async () => {
@@ -131,6 +140,7 @@ export function useTareaForm({
   const [nombre, setNombre] = useState('');
   const [estado, setEstado] = useState(estadoBase);
   const [proyectoCodigo, setProyectoCodigo] = useState('');
+  const [proyectosSecundariosCodigos, setProyectosSecundariosCodigos] = useState<string[]>([]);
   const [hitoCodigo, setHitoCodigo] = useState('');
   const [idDependencia, setIdDependencia] = useState('');
   const [prioridad, setPrioridad] = useState('02_P2_Media');
@@ -240,7 +250,11 @@ export function useTareaForm({
 
   // Sincronizar datos al abrir o cambiar tareaId
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setDodAdvertenciaModal(null);
+      return;
+    }
+    setDodAdvertenciaModal(null);
 
     if (tareaId !== null && tareaExistente === undefined) {
       return;
@@ -330,6 +344,30 @@ export function useTareaForm({
         setModoGasto('NUEVO');
         setMostrarGasto(false);
       }
+
+      // Hidratar proyectos secundarios vinculados (REQ-PORTAFOLIO-07)
+      if (db.tareas_proyectos_vinculos && tareaExistente.id) {
+        const codPrincipalActual = String(tareaExistente.proyecto_codigo || '').trim();
+        db.tareas_proyectos_vinculos
+          .where('tarea_id')
+          .equals(tareaExistente.id)
+          .toArray()
+          .then((vinculos) => {
+            const codigos = Array.from(
+              new Set(
+                vinculos
+                  .map((v) => String(v.proyecto_codigo || '').trim())
+                  .filter((c) => Boolean(c) && c !== codPrincipalActual)
+              )
+            );
+            setProyectosSecundariosCodigos(codigos);
+          })
+          .catch(() => {
+            setProyectosSecundariosCodigos([]);
+          });
+      } else {
+        setProyectosSecundariosCodigos([]);
+      }
     } else if (tareaId === null) {
       // Modo Creación explícito
       const now = new Date();
@@ -342,9 +380,10 @@ export function useTareaForm({
           ? initialProyectoCodigo
           : esCreacionDesdeCalendario
           ? ''
-          : (proyectos[0]?.codigo_legado ?? '');
+          : (proyectosRef.current[0]?.codigo_legado ?? '');
       setProyectoCodigo(proyInicialEfectivo);
-      setHitoCodigo('');
+      setProyectosSecundariosCodigos([]);
+      setHitoCodigo(initialHitoCodigo || '');
       setIdDependencia('');
       setPrioridad('02_P2_Media');
       setNivelEnergia('Media_Operativa');
@@ -375,7 +414,7 @@ export function useTareaForm({
       setModoGasto('NUEVO');
       setMostrarGasto(false);
     }
-  }, [isOpen, tareaId, tareaExistente, estadoBase, initialColumna, initialProyectoCodigo, initialTitulo, initialNotas, initialFechaProgramada, initialHoraInicio, initialDuracionHoras, initialDuracionMinutos, proyectos]);
+  }, [isOpen, tareaId, tareaExistente, estadoBase, initialColumna, initialProyectoCodigo, initialHitoCodigo, initialTitulo, initialNotas, initialFechaProgramada, initialHoraInicio, initialDuracionHoras, initialDuracionMinutos]);
 
   // Lista de subtareas activa
   const listaSubtareasActiva = tareaId ? subtareasExistentes : subtareasLocal;
@@ -406,8 +445,9 @@ export function useTareaForm({
         completado: false,
         version: 1,
         updated_at: nowIso,
-        sync_status: 'synced'
+        sync_status: 'pending'
       });
+      void syncManager.syncPendingRecords().catch(() => {});
     } else {
       setSubtareasLocal((prev) => [
         ...prev,
@@ -448,8 +488,10 @@ export function useTareaForm({
       await db.subtareas_pasos.update(sub.id, {
         completado: !sub.completado,
         fecha_completado: !sub.completado ? new Date().toISOString() : undefined,
-        updated_at: new Date().toISOString()
+        updated_at: new Date().toISOString(),
+        sync_status: 'pending'
       });
+      void syncManager.syncPendingRecords().catch(() => {});
     } else {
       setSubtareasLocal((prev) =>
         prev.map((item) => (item.id === sub.id ? { ...item, completado: !item.completado } : item))
@@ -459,15 +501,36 @@ export function useTareaForm({
 
   const eliminarSubtarea = async (subId: string) => {
     if (tareaId) {
+      await registrarTombstone('subtareas_pasos', subId);
       await db.subtareas_pasos.delete(subId);
+      void syncManager.syncPendingRecords().catch(() => {});
     } else {
       setSubtareasLocal((prev) => prev.filter((item) => item.id !== subId));
     }
   };
 
-  // Guardar Cambios
-  const handleGuardar = async () => {
+  // Guardar Cambios (con validación Definition of Done al marcar 04_Completado)
+  const handleGuardar = async (forzarOverrideDoD: boolean = false) => {
     if (!nombre.trim() || guardandoRef.current) return;
+
+    if (!forzarOverrideDoD && estado === '04_Completado') {
+      const dod =
+        tareaId && tareaExistente?.codigo_legado
+          ? validarDoDSubtareas(tareaExistente.codigo_legado, subtareasExistentes)
+          : (() => {
+              const total = listaSubtareasActiva.length;
+              const pendientes = listaSubtareasActiva.filter((s) => !s.completado).length;
+              return { valido: pendientes === 0, pendientes, total };
+            })();
+      if (!dod.valido) {
+        setDodAdvertenciaModal({
+          pendientes: dod.pendientes,
+          total: dod.total
+        });
+        return;
+      }
+    }
+
     guardandoRef.current = true;
     setIsSaving(true);
 
@@ -483,10 +546,12 @@ export function useTareaForm({
       const costoPenCalculado = montoGastoFinal > 0 ? Number((montoGastoFinal * tc).toFixed(2)) : (Number(costoRealPen) || 0);
 
       let codTarFinal = '';
+      let tareaIdFinal = '';
       let calRes: Awaited<ReturnType<typeof crearTarea>>['calendarResult'] = undefined;
 
       if (tareaId && tareaExistente) {
         codTarFinal = tareaExistente.codigo_legado || tareaId;
+        tareaIdFinal = tareaExistente.id;
         const res = await actualizarTarea(tareaId, {
           nombre_tarea_actividad: nombre.trim(),
           estado_tarea: estado,
@@ -531,7 +596,67 @@ export function useTareaForm({
           }))
         });
         codTarFinal = res.tarea.codigo_legado;
+        tareaIdFinal = res.tarea.id;
         calRes = res.calendarResult;
+      }
+
+      // Sincronizar vínculos multi-proyecto (REQ-PORTAFOLIO-07)
+      if (tareaIdFinal && db.tareas_proyectos_vinculos) {
+        try {
+          const existentes = await db.tareas_proyectos_vinculos
+            .where('tarea_id')
+            .equals(tareaIdFinal)
+            .toArray();
+          const deseadosSet = new Set(
+            proyectosSecundariosCodigos
+              .map((c) => c.trim())
+              .filter((c) => Boolean(c) && c !== proyectoCodigo)
+          );
+          const existentesPorCod = new Map<string, TareaProyectoVinculoRecord>(
+            existentes.map((v) => [String(v.proyecto_codigo || '').trim(), v])
+          );
+
+          let huboCambioVinculos = false;
+
+          // Bajas con tombstone
+          for (const v of existentes) {
+            const cod = String(v.proyecto_codigo || '').trim();
+            if (!deseadosSet.has(cod)) {
+              await registrarTombstone('tareas_proyectos_vinculos', v.id);
+              await db.tareas_proyectos_vinculos.delete(v.id);
+              huboCambioVinculos = true;
+            }
+          }
+
+          // Altas nuevas con sync_status: 'pending'
+          for (const codDeseado of deseadosSet) {
+            if (!existentesPorCod.has(codDeseado)) {
+              const proyMatch = proyectosRef.current.find(
+                (p) => p.codigo_legado === codDeseado || p.id === codDeseado
+              );
+              if (proyMatch) {
+                const nuevoVinculo: TareaProyectoVinculoRecord = {
+                  id: generateSafeUUID(),
+                  user_id: '00000000-0000-0000-0000-000000000001',
+                  tarea_id: tareaIdFinal,
+                  proyecto_id: proyMatch.id,
+                  proyecto_codigo: proyMatch.codigo_legado,
+                  created_at: nowIso,
+                  updated_at: nowIso,
+                  sync_status: 'pending'
+                };
+                await db.tareas_proyectos_vinculos.add(nuevoVinculo);
+                huboCambioVinculos = true;
+              }
+            }
+          }
+
+          if (huboCambioVinculos) {
+            syncManager.syncPendingRecords().catch(() => {});
+          }
+        } catch (errVinc) {
+          console.warn('[useTareaForm] Error al sincronizar vínculos multi-proyecto:', errVinc);
+        }
       }
 
       if (calRes) {
@@ -615,10 +740,20 @@ export function useTareaForm({
   const handleArchivar = async () => {
     if (!tareaId) return;
     await actualizarTarea(tareaId, {
-      estado_tarea: '05_Archivado'
+      estado_tarea: '05_Archivado',
+      archivado: true,
+      sync_status: 'pending',
+      updated_at: new Date().toISOString()
     });
     if (onGuardado) onGuardado();
     onClose();
+  };
+
+  const cerrarDodAdvertenciaModal = () => setDodAdvertenciaModal(null);
+
+  const confirmarGuardarConOverrideDoD = async () => {
+    setDodAdvertenciaModal(null);
+    await handleGuardar(true);
   };
 
   const handleEliminar = () => {
@@ -642,18 +777,19 @@ export function useTareaForm({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (dodAdvertenciaModal) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         onClose();
       } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
-        handleGuardar();
+        void handleGuardar();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose, handleGuardar]);
+  }, [isOpen, onClose, handleGuardar, dodAdvertenciaModal]);
 
   const horaFinCalculada = useMemo(() => {
     const hEstParsed = convertirStringToHorasDecimal(horasEstimadasStr);
@@ -662,6 +798,29 @@ export function useTareaForm({
     const finMin = Math.min(23 * 60 + 59, horaAMinutos(horaInicio) + Math.round(dur * 60));
     return minutosAHoraStr(finMin);
   }, [horaInicio, horasEstimadas, horasEstimadasStr]);
+
+  const agregarProyectoSecundario = (cod: string) => {
+    const limpio = cod.trim();
+    if (!limpio || limpio === proyectoCodigo) return;
+    setProyectosSecundariosCodigos((prev) => (prev.includes(limpio) ? prev : [...prev, limpio]));
+  };
+
+  const quitarProyectoSecundario = (cod: string) => {
+    setProyectosSecundariosCodigos((prev) => prev.filter((item) => item !== cod));
+  };
+
+  // Mantener coherencia si el usuario cambia el proyecto principal a uno que estaba como secundario
+  useEffect(() => {
+    if (!proyectoCodigo) return;
+    setProyectosSecundariosCodigos((prev) =>
+      prev.includes(proyectoCodigo) ? prev.filter((c) => c !== proyectoCodigo) : prev
+    );
+  }, [proyectoCodigo]);
+
+  const opcionesProyectosSecundarios = useMemo(() => {
+    const ocupados = new Set([proyectoCodigo, ...proyectosSecundariosCodigos].filter(Boolean));
+    return proyectos.filter((p) => !ocupados.has(p.codigo_legado));
+  }, [proyectos, proyectoCodigo, proyectosSecundariosCodigos]);
 
   return {
     isSaving,
@@ -675,6 +834,11 @@ export function useTareaForm({
     setEstado,
     proyectoCodigo,
     setProyectoCodigo,
+    proyectosSecundariosCodigos,
+    agregarProyectoSecundario,
+    quitarProyectoSecundario,
+    opcionesProyectosSecundarios,
+    proyectosLista: proyectos,
     hitoCodigo,
     setHitoCodigo,
     idDependencia,
@@ -744,6 +908,9 @@ export function useTareaForm({
     eliminarSubtarea,
     handleGuardar,
     handleArchivar,
-    handleEliminar
+    handleEliminar,
+    dodAdvertenciaModal,
+    cerrarDodAdvertenciaModal,
+    confirmarGuardarConOverrideDoD
   };
 }

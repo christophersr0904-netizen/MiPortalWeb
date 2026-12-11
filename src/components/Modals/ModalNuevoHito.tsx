@@ -22,17 +22,23 @@ import {
   Clock,
   Percent,
   GitBranch,
-  FileCheck
+  FileCheck,
+  CalendarCheck
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
+import { syncManager } from '../../services/syncManager';
+import { sincronizarHitoCalendar } from '../../services/calendarSyncService';
 import { formatFechaIsoLocal } from '../../utils/timeFormatters';
 import { generateSafeUUID } from '../../utils/uuidGenerator';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import type { TipoElementoWBS, HitoWbsRecord } from '../../types';
 import { SelectIconicoCobalt, type OpcionSelectCobalt } from '../UI/SelectIconicoCobalt';
 import { InputFechaCobalt } from '../UI/InputFechaCobalt';
+import { SwitchCobalt } from '../UI/SwitchCobalt';
 import { construirOpcionesFasesWbs } from '../../constants/uiMappers';
+
+type HitoWbsCompat = HitoWbsRecord & { proyecto_codigo?: string; duracion_dias?: number };
 
 export interface ModalNuevoHitoProps {
   isOpen?: boolean;
@@ -43,6 +49,7 @@ export interface ModalNuevoHitoProps {
   proyectoCodigo?: string;
   faseSugerida?: string;
   fasesDisponibles?: string[];
+  hitoAEditar?: HitoWbsRecord | null;
   onHitoCreado?: () => void;
 }
 
@@ -63,10 +70,12 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
   proyectoCodigo,
   faseSugerida,
   fasesDisponibles = [],
+  hitoAEditar = null,
   onHitoCreado
 }) => {
   const visible = abierto ?? isOpen ?? false;
   const cerrar = onCerrar ?? onClose ?? (() => {});
+  const esEdicion = Boolean(hitoAEditar);
 
   useBodyScrollLock(visible);
 
@@ -75,7 +84,10 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
     async () => {
       if (!proyectoId) return [];
       return db.hitos_wbs
-        .filter((h) => h.proyecto_id === proyectoId || (h as any).proyecto_codigo === proyectoCodigo)
+        .filter((h) => {
+          const hProyCod = (h as HitoWbsRecord & { proyecto_codigo?: string }).proyecto_codigo;
+          return h.proyecto_id === proyectoId || (Boolean(proyectoCodigo) && (h.proyecto_id === proyectoCodigo || hProyCod === proyectoCodigo));
+        })
         .toArray();
     },
     [proyectoId, proyectoCodigo]
@@ -92,6 +104,7 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
   const [fechaLimite, setFechaLimite] = useState('');
   const [criterioDod, setCriterioDod] = useState('');
   const [dependenciaHitoId, setDependenciaHitoId] = useState('');
+  const [agendarCalendar, setAgendarCalendar] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [errorValidacion, setErrorValidacion] = useState<string | null>(null);
 
@@ -121,42 +134,69 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
       }
     ];
     hitosExistentes.forEach((h) => {
+      if (hitoAEditar && h.id === hitoAEditar.id) return;
       const cod = h.codigo_legado || h.id;
+      const nombreHito = h.nombre_elemento || h.nombre_hito || 'Hito';
       lista.push({
         valor: cod,
-        etiqueta: `${cod} - ${h.nombre_elemento || (h as any).nombre_hito || 'Hito'}`,
+        etiqueta: `${cod} - ${nombreHito}`,
         badge: cod,
         colorBadge: 'bg-indigo-950/80 text-indigo-300 border-indigo-700/60 font-mono',
         icono: GitBranch
       });
     });
     return lista;
-  }, [hitosExistentes]);
+  }, [hitosExistentes, hitoAEditar]);
 
-  // Sincronizar defaults al abrir
+  // Sincronizar defaults o hidratar hito en edición al abrir
   useEffect(() => {
-    if (visible) {
-      setNombre('');
-      setTipoElemento('PAQUETE_TRABAJO');
-      setFaseAsociada(faseSugerida || fasesDisponibles[0] || FASES_DEFAULT[0]);
-      setPesoPct(10);
-      setDuracionDias(5);
-      setPresupuesto(0);
-      setCriterioDod('');
-      setDependenciaHitoId('');
-      setErrorValidacion(null);
-      setGuardando(false);
+    if (!visible) return;
+    setErrorValidacion(null);
+    setGuardando(false);
 
-      // Fecha límite sugerida: hoy + 14 días
-      const hoy = new Date();
-      hoy.setDate(hoy.getDate() + 14);
-      setFechaLimite(formatFechaIsoLocal(hoy));
-
-      // Sugerir código WBS
-      const totalExistentes = hitosExistentes.length;
-      setWbsCode(`1.${totalExistentes + 1}`);
+    if (hitoAEditar) {
+      const tipoRaw = String(hitoAEditar.tipo_elemento_wbs || hitoAEditar.Tipo_Elemento_WBS || '').toUpperCase();
+      setTipoElemento(tipoRaw === 'HITO_MARCADOR' ? 'HITO_MARCADOR' : 'PAQUETE_TRABAJO');
+      setNombre(hitoAEditar.nombre_elemento || hitoAEditar.nombre_hito || '');
+      setFaseAsociada(
+        hitoAEditar.fase_asociada || hitoAEditar.Fase_Asociada || faseSugerida || fasesDisponibles[0] || FASES_DEFAULT[0]
+      );
+      setWbsCode(hitoAEditar.wbs_code || '');
+      const pesoRaw = Number(hitoAEditar.peso_pct ?? hitoAEditar.peso_ponderado_pct ?? 0) || 0;
+      setPesoPct(pesoRaw > 0 && pesoRaw <= 1 ? Math.round(pesoRaw * 100) : Math.round(pesoRaw));
+      const hitoCompatEdit = hitoAEditar as HitoWbsCompat;
+      setDuracionDias(Number(hitoCompatEdit.duracion_estimada_dias ?? hitoCompatEdit.duracion_dias ?? 5) || 0);
+      setPresupuesto(Number(hitoAEditar.presupuesto_asignado ?? 0) || 0);
+      setFechaLimite(hitoAEditar.fecha_limite || hitoAEditar.fecha_limite_plan || formatFechaIsoLocal(new Date()));
+      setCriterioDod(hitoAEditar.criterio_dod || hitoAEditar.criterio_aceptacion_dod || '');
+      setDependenciaHitoId(hitoAEditar.dependencia_hito_id || '');
+      setAgendarCalendar(
+        hitoAEditar.agendado_calendar === 'Si' ||
+          hitoAEditar.agendado_calendar === 'Sí' ||
+          Boolean(hitoAEditar.id_evento_calendar)
+      );
+      return;
     }
-  }, [visible, faseSugerida, fasesDisponibles, hitosExistentes.length]);
+
+    setNombre('');
+    setTipoElemento('PAQUETE_TRABAJO');
+    setFaseAsociada(faseSugerida || fasesDisponibles[0] || FASES_DEFAULT[0]);
+    setPesoPct(10);
+    setDuracionDias(5);
+    setPresupuesto(0);
+    setCriterioDod('');
+    setDependenciaHitoId('');
+    setAgendarCalendar(false);
+
+    // Fecha límite sugerida: hoy + 14 días
+    const hoy = new Date();
+    hoy.setDate(hoy.getDate() + 14);
+    setFechaLimite(formatFechaIsoLocal(hoy));
+
+    // Sugerir código WBS
+    const totalExistentes = hitosExistentes.length;
+    setWbsCode(`1.${totalExistentes + 1}`);
+  }, [visible, hitoAEditar, faseSugerida, fasesDisponibles, hitosExistentes.length]);
 
   // Manejo de ESC
   useEffect(() => {
@@ -185,6 +225,56 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
     setErrorValidacion(null);
 
     try {
+      const nowIso = new Date().toISOString();
+      const pesoNormalizado = Number((pesoPct / 100).toFixed(4));
+      const duracionReal = tipoElemento === 'HITO_MARCADOR' ? 0 : Math.max(0, duracionDias);
+      const presupuestoReal = tipoElemento === 'HITO_MARCADOR' ? 0 : Math.max(0, presupuesto);
+      const fechaFinal = fechaLimite || formatFechaIsoLocal(new Date());
+
+      if (hitoAEditar) {
+        const versionActual = Math.max(1, Number(hitoAEditar.version) || 1);
+        const cambiosHito: Partial<HitoWbsCompat> = {
+          tipo_elemento_wbs: tipoElemento,
+          wbs_code: wbsCode.trim() || hitoAEditar.wbs_code || '1.1',
+          fase_asociada: faseAsociada || 'Fase General',
+          nombre_elemento: nombre.trim(),
+          nombre_hito: nombre.trim(),
+          peso_pct: pesoNormalizado,
+          peso_ponderado_pct: pesoNormalizado,
+          fecha_limite: fechaFinal,
+          fecha_limite_plan: fechaFinal,
+          presupuesto_asignado: presupuestoReal,
+          duracion_estimada_dias: duracionReal,
+          duracion_dias: duracionReal,
+          criterio_dod: criterioDod.trim() || undefined,
+          dependencia_hito_id: dependenciaHitoId || undefined,
+          agendado_calendar: agendarCalendar && Boolean(fechaFinal) ? 'Si' : 'No',
+          version: versionActual + 1,
+          updated_at: nowIso,
+          sync_status: 'pending'
+        };
+
+        await db.hitos_wbs.update(hitoAEditar.id, cambiosHito);
+        if (agendarCalendar && fechaFinal) {
+          sincronizarHitoCalendar({ ...hitoAEditar, ...cambiosHito } as HitoWbsRecord, 'UPSERT').catch(() => {});
+        } else if (!agendarCalendar && hitoAEditar.id_evento_calendar) {
+          sincronizarHitoCalendar({ ...hitoAEditar, ...cambiosHito } as HitoWbsRecord, 'DELETE').catch(() => {});
+        }
+        syncManager.syncPendingRecords().catch((errSync) => {
+          console.warn('[ModalNuevoHito] Error en syncPendingRecords tras editar hito:', errSync);
+        });
+
+        mostrarToastCobalt(
+          `Hito ${hitoAEditar.codigo_legado} (${nombre.trim()}) actualizado con éxito`,
+          'success',
+          2500
+        );
+
+        onHitoCreado?.();
+        cerrar();
+        return;
+      }
+
       // Calcular correlativo según tipo
       const prefijo = tipoElemento === 'HITO_MARCADOR' ? 'HIT' : 'WP';
       const elementosMismoTipo = hitosExistentes.filter((h) =>
@@ -194,43 +284,41 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
       const correlativoNum = elementosMismoTipo.length + 1;
       const nuevoCodigo = `${prefijo}-${String(correlativoNum).padStart(3, '0')}`;
 
-      const pesoNormalizado = Number((pesoPct / 100).toFixed(4));
-      const duracionReal = tipoElemento === 'HITO_MARCADOR' ? 0 : Math.max(0, duracionDias);
-      const presupuestoReal = tipoElemento === 'HITO_MARCADOR' ? 0 : Math.max(0, presupuesto);
-
-      const nuevoHito: HitoWbsRecord = {
+      const nuevoHito: HitoWbsCompat = {
         id: generateSafeUUID(),
         user_id: '00000000-0000-0000-0000-000000000001',
         codigo_legado: nuevoCodigo,
         proyecto_id: proyectoId,
+        proyecto_codigo: proyectoCodigo,
         tipo_elemento_wbs: tipoElemento,
         wbs_code: wbsCode.trim() || `1.${correlativoNum}`,
         fase_asociada: faseAsociada || 'Fase General',
         nombre_elemento: nombre.trim(),
+        nombre_hito: nombre.trim(),
         estado: '01_Pendiente',
         peso_pct: pesoNormalizado,
-        fecha_limite: fechaLimite || formatFechaIsoLocal(new Date()),
+        peso_ponderado_pct: pesoNormalizado,
+        fecha_limite: fechaFinal,
+        fecha_limite_plan: fechaFinal,
         presupuesto_asignado: presupuestoReal,
         duracion_estimada_dias: duracionReal,
+        duracion_dias: duracionReal,
         criterio_dod: criterioDod.trim() || undefined,
         dependencia_hito_id: dependenciaHitoId || undefined,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        agendado_calendar: agendarCalendar && Boolean(fechaFinal) ? 'Si' : 'No',
+        created_at: nowIso,
+        updated_at: nowIso,
         version: 1,
         sync_status: 'pending'
       };
 
-      // Compatibilidad bivalente con campos de render legacy de ViewDetalle360
-      const hitoCompat = {
-        ...nuevoHito,
-        proyecto_codigo: proyectoCodigo,
-        nombre_hito: nuevoHito.nombre_elemento,
-        peso_ponderado_pct: nuevoHito.peso_pct,
-        fecha_limite_plan: nuevoHito.fecha_limite,
-        duracion_dias: nuevoHito.duracion_estimada_dias
-      };
-
-      await db.hitos_wbs.add(hitoCompat as any);
+      await db.hitos_wbs.add(nuevoHito);
+      if (agendarCalendar && fechaFinal) {
+        sincronizarHitoCalendar(nuevoHito, 'UPSERT').catch(() => {});
+      }
+      syncManager.syncPendingRecords().catch((errSync) => {
+        console.warn('[ModalNuevoHito] Error en syncPendingRecords tras crear hito:', errSync);
+      });
 
       mostrarToastCobalt(
         `Hito ${nuevoCodigo} (${nuevoHito.nombre_elemento}) registrado con éxito`,
@@ -240,9 +328,10 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
 
       onHitoCreado?.();
       cerrar();
-    } catch (err: any) {
-      console.error('[ModalNuevoHito] Error al registrar hito:', err);
-      setErrorValidacion('Error al guardar el entregable en Dexie: ' + (err?.message || 'Error desconocido'));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Error desconocido';
+      console.error('[ModalNuevoHito] Error al guardar hito:', err);
+      setErrorValidacion('Error al guardar el entregable en Dexie: ' + msg);
     } finally {
       setGuardando(false);
     }
@@ -256,7 +345,7 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
       className="fixed inset-0 z-[10000] flex items-center justify-center p-3 md:p-6 bg-slate-950/80 backdrop-blur-sm transition-opacity duration-200"
     >
       <div
-        className="relative w-full max-w-2xl max-h-[92vh] flex flex-col rounded-3xl bg-[#0D1526] border border-slate-800/80 shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.12)] overflow-hidden"
+        className="relative w-full max-w-2xl max-h-[92dvh] sm:max-h-[88dvh] flex flex-col rounded-3xl bg-[#0D1526] border border-slate-800/80 shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.12)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecera Bento */}
@@ -270,7 +359,7 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
                 id="modal-nuevo-hito-titulo"
                 className="text-base font-bold text-slate-100 flex items-center gap-2 truncate"
               >
-                <span>Nuevo Hito / Entregable WBS</span>
+                <span>{esEdicion ? 'Editar Hito / Entregable WBS' : 'Nuevo Hito / Entregable WBS'}</span>
                 {proyectoCodigo && (
                   <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-slate-300">
                     {proyectoCodigo}
@@ -510,7 +599,7 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
             </div>
 
             {/* Selector de Predecesor CPM con SelectIconicoCobalt */}
-            <div className="pt-2 border-t border-slate-800/80">
+            <div className="pt-2 border-t border-slate-800/80 space-y-3">
               <SelectIconicoCobalt
                 label="Predecesor Directo (Cálculo de Red de Dependencias CPM)"
                 sublabel="Ruta Crítica CPM"
@@ -519,11 +608,32 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
                 opciones={opcionesPredecesores}
                 placeholder="Seleccionar predecesor..."
               />
+
+              {Boolean(fechaLimite) && (
+                <div className="p-3 rounded-xl bg-[#040711]/70 border border-slate-800/70 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <CalendarCheck className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={1.75} />
+                    <div className="min-w-0">
+                      <span className="text-xs font-bold text-slate-200 block">
+                        Sincronizar con Google Calendar
+                      </span>
+                      <span className="text-[11px] text-slate-400 block truncate">
+                        Agendar como evento de día completo en su fecha límite ({fechaLimite})
+                      </span>
+                    </div>
+                  </div>
+                  <SwitchCobalt
+                    id="switch-gcal-hito-wbs"
+                    checked={agendarCalendar}
+                    onChange={setAgendarCalendar}
+                  />
+                </div>
+              )}
             </div>
           </div>
 
           {/* Footer Bento */}
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
+          <div className="flex items-center justify-end gap-3 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-slate-800">
             <button
               type="button"
               onClick={cerrar}
@@ -544,9 +654,11 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
               <span>
                 {guardando
                   ? 'Guardando...'
-                  : tipoElemento === 'PAQUETE_TRABAJO'
-                    ? 'Crear Paquete WBS'
-                    : 'Crear Hito Marcador'}
+                  : esEdicion
+                    ? 'Guardar Cambios'
+                    : tipoElemento === 'PAQUETE_TRABAJO'
+                      ? 'Crear Paquete WBS'
+                      : 'Crear Hito Marcador'}
               </span>
             </button>
           </div>

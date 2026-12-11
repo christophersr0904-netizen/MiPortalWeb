@@ -9,7 +9,7 @@
  * ============================================================================
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Layers,
   Milestone,
@@ -30,9 +30,15 @@ import {
   Gem,
   Circle,
   FolderOpen,
-  Plus
+  Plus,
+  Pencil,
+  Link2,
+  Play,
+  Timer,
+  CalendarCheck
 } from 'lucide-react';
 import { db } from '../../../db/db';
+import { syncManager } from '../../../services/syncManager';
 import type {
   ProyectoRecord,
   HitoWbsRecord,
@@ -41,7 +47,11 @@ import type {
   SubtareaPaso
 } from '../../../types';
 import { GrafoWBS } from '../../WBS/GrafoWBS';
+import { ModalDoDAdvertencia } from '../../Modals/ModalDoDAdvertencia';
 import { calcularDesfaseDias, clasificarDesfase } from '../../../utils/metricasEjecucionHelpers';
+import { validarDoDSubtareas } from '../../../utils/entityNormalizer';
+import { formatFechaIsoLocal } from '../../../utils/timeFormatters';
+import { obtenerSimboloMoneda } from '../../../utils/monedaHelpers';
 import { mostrarToastCobalt } from '../../../utils/toastCobalt';
 import { useUndoDelete } from '../../../hooks/useUndoDelete';
 import { eliminarHitoWBS } from '../../../services/proyectosService';
@@ -69,11 +79,19 @@ export interface PanelWBSProyectoProps {
   gastosPorTareaMap: Map<string, GastoRecord[]>;
   tareasGenerales: TareaRecord[];
   gastosGenerales: GastoRecord[];
+  tareasCompartidasMap?: Map<string, string>;
+  onIniciarPomodoro?: (tarea: TareaRecord) => void;
+  pomodoroTareaActivaId?: string | null;
+  pomodoroEnEjecucion?: boolean;
   onAbrirModalCrearHitoFase: (nombreFase?: string) => void;
-  onCrearTareaHito: () => void;
+  onCrearTareaHito: (hitoCodigo?: string) => void;
   onEditarTarea: (tareaId: string) => void;
+  onEditarHito?: (hito: HitoWbsRecord) => void;
+  onEditarGasto?: (gasto: GastoRecord) => void;
   onDesglosarConIA: (paquete: HitoWbsRecord) => void;
   onRegistrarGastoHito: (hitoIdKey: string) => void;
+  hitoCodigoInicial?: string | null;
+  onHitoInicialConsumido?: () => void;
 }
 
 function getPropStr(obj: unknown, key: string): string {
@@ -93,16 +111,71 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
   gastosPorTareaMap,
   tareasGenerales,
   gastosGenerales,
+  tareasCompartidasMap,
+  onIniciarPomodoro,
+  pomodoroTareaActivaId,
+  pomodoroEnEjecucion,
   onAbrirModalCrearHitoFase,
   onCrearTareaHito,
   onEditarTarea,
+  onEditarHito,
+  onEditarGasto,
   onDesglosarConIA,
-  onRegistrarGastoHito
+  onRegistrarGastoHito,
+  hitoCodigoInicial,
+  onHitoInicialConsumido
 }) => {
   const { programarEliminacion } = useUndoDelete();
   const [hitosExpandidos, setHitosExpandidos] = useState<Record<string, boolean>>({});
   const [pasosExpandidosMap, setPasosExpandidosMap] = useState<Record<string, boolean>>({});
+  const [gastosPopoverTareaId, setGastosPopoverTareaId] = useState<string | null>(null);
   const [elementoResaltadoId, setElementoResaltadoId] = useState<string | null>(null);
+  const [dodPendienteWbs, setDodPendienteWbs] = useState<{
+    tarea: TareaRecord;
+    pendientes: number;
+    total: number;
+  } | null>(null);
+
+  const simboloMoneda = obtenerSimboloMoneda(proyectoActivo.moneda_base);
+
+  // Enfoque automático de nodo WBS desde deep-link Kanban -> Detalle 360° (REQ-KANBAN-07)
+  useEffect(() => {
+    if (!hitoCodigoInicial || hitosProyecto.length === 0) return;
+    const targetNorm = hitoCodigoInicial.trim().toUpperCase();
+    const hitoMatch = hitosProyecto.find((h) => {
+      const cod = String(h.codigo_legado || '').trim().toUpperCase();
+      const wbs = String(h.wbs_code || '').trim().toUpperCase();
+      return cod === targetNorm || wbs === targetNorm;
+    });
+
+    if (!hitoMatch) {
+      onHitoInicialConsumido?.();
+      return;
+    }
+
+    const hitoKey = hitoMatch.codigo_legado || hitoMatch.id;
+    setHitosExpandidos((prev) => ({ ...prev, [hitoMatch.id]: true }));
+    setElementoResaltadoId(hitoKey);
+
+    const scrollTimer = window.setTimeout(() => {
+      const elem =
+        document.getElementById(`wbs-nodo-${hitoKey}`) ||
+        document.getElementById(`wbs-nodo-${hitoMatch.id}`);
+      if (elem) {
+        elem.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      onHitoInicialConsumido?.();
+    }, 90);
+
+    const clearTimer = window.setTimeout(() => {
+      setElementoResaltadoId((curr) => (curr === hitoKey ? null : curr));
+    }, 2400);
+
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [hitoCodigoInicial, hitosProyecto, onHitoInicialConsumido]);
 
   const toggleHito = (id: string) => {
     setHitosExpandidos((prev) => ({
@@ -129,16 +202,73 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
   const toggleCompletarMarcador = async (hito: HitoWbsRecord) => {
     const esCompletado = hito.estado === '03_Completado' || getPropStr(hito, 'Estado') === '03_Completado';
     const nuevoEstado = esCompletado ? '01_Pendiente' : '03_Completado';
+    const nowIso = new Date().toISOString();
+    const hoyLocal = formatFechaIsoLocal(new Date());
     await db.hitos_wbs.update(hito.id, {
       estado: nuevoEstado,
-      fecha_real_fin: nuevoEstado === '03_Completado' ? new Date().toISOString().split('T')[0] : undefined
+      fecha_real_fin: nuevoEstado === '03_Completado' ? hoyLocal : undefined,
+      updated_at: nowIso,
+      sync_status: 'pending'
     });
+    syncManager.syncPendingRecords().catch(() => {});
     mostrarToastCobalt(
       esCompletado ? 'Marcador reabierto' : 'Checkpoint DoD validado',
       'success',
       2000
     );
   };
+
+  const ejecutarToggleTareaWbs = async (t: TareaRecord, nuevoEstado: '02_Por_Hacer' | '04_Completado') => {
+    const nowIso = new Date().toISOString();
+    const esCompletar = nuevoEstado === '04_Completado';
+    await db.tareas.update(t.id, {
+      estado_tarea: nuevoEstado,
+      fecha_completado: esCompletar ? formatFechaIsoLocal(new Date()) : '',
+      updated_at: nowIso,
+      sync_status: 'pending'
+    });
+    syncManager.syncPendingRecords().catch(() => {});
+  };
+
+  const handleToggleTareaWbs = async (t: TareaRecord, esCompletadaActual: boolean) => {
+    if (esCompletadaActual) {
+      await ejecutarToggleTareaWbs(t, '02_Por_Hacer');
+      return;
+    }
+
+    const codUpper = String(t.codigo_legado || '').trim().toUpperCase();
+    const idUpper = String(t.id || '').trim().toUpperCase();
+    const pasosPorCod = codUpper ? subtareasPorTareaMap.get(codUpper) || [] : [];
+    const pasosPorId = idUpper && idUpper !== codUpper ? subtareasPorTareaMap.get(idUpper) || [] : [];
+    const pasosCombinados = pasosPorCod.length > 0 ? pasosPorCod : pasosPorId;
+    const idPadreRef = pasosPorCod.length > 0 ? codUpper : idUpper;
+    const dod = validarDoDSubtareas(idPadreRef, pasosCombinados);
+
+    if (!dod.valido) {
+      setDodPendienteWbs({ tarea: t, pendientes: dod.pendientes, total: dod.total });
+      return;
+    }
+
+    await ejecutarToggleTareaWbs(t, '04_Completado');
+  };
+
+  const hoyLocalBanner = formatFechaIsoLocal(new Date());
+  const criticosSet = new Set(cpmCalculo.rutaCritica.map((c) => String(c).trim().toUpperCase()));
+  let hitosVencidosCount = 0;
+  let hitosCriticosVencidosCount = 0;
+  hitosProyecto.forEach((h) => {
+    const estH = String(h.estado || getPropStr(h, 'Estado') || '').toUpperCase();
+    const compH = estH.includes('03_') || estH.includes('COMPLETAD');
+    if (compH) return;
+    const fLim = String(h.fecha_limite || h.fecha_limite_plan || '').split('T')[0].trim();
+    if (fLim && fLim < hoyLocalBanner) {
+      hitosVencidosCount++;
+      const codH = String(h.codigo_legado || h.id || '').trim().toUpperCase();
+      if (criticosSet.has(codH)) {
+        hitosCriticosVencidosCount++;
+      }
+    }
+  });
 
   const handleNodoGrafoClick = (tipo: string, id: string, hitoPadreId?: string) => {
     if (hitoPadreId) {
@@ -176,13 +306,25 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
             </span>
           </div>
         </div>
-        <div className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-emerald-950/60 text-emerald-400 border border-emerald-800/60">
-          Cronograma Sin Desfase
+        <div
+          className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold font-mono tabular-nums border ${
+            hitosCriticosVencidosCount > 0
+              ? 'bg-rose-950/60 text-rose-300 border-rose-500/40'
+              : hitosVencidosCount > 0
+                ? 'bg-amber-950/60 text-amber-300 border-amber-500/40'
+                : 'bg-emerald-950/60 text-emerald-400 border-emerald-800/60'
+          }`}
+        >
+          {hitosCriticosVencidosCount > 0
+            ? `${hitosCriticosVencidosCount} ${hitosCriticosVencidosCount === 1 ? 'crítico vencido' : 'críticos vencidos'}`
+            : hitosVencidosCount > 0
+              ? `${hitosVencidosCount} ${hitosVencidosCount === 1 ? 'hito con desfase' : 'hitos con desfase'}`
+              : 'Cronograma en Fecha'}
         </div>
       </div>
 
       {/* LIENZO INTERACTIVO: GRAFO DE RED WBS AISLADO POR PROYECTO */}
-      <div className="w-full h-[520px] rounded-2xl overflow-hidden border border-slate-800 shadow-inner">
+      <div className="w-full h-[500px] md:h-[680px] rounded-2xl overflow-hidden border border-slate-800 shadow-inner">
         <GrafoWBS
           proyectoId={proyectoActivo.codigo_legado || proyectoActivo.id}
           hitosExternos={hitosProyecto}
@@ -349,7 +491,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                             key={h.id}
                             id={`wbs-nodo-${hitoIdKey}`}
                             className={`portal-surface bg-[#0D1526]/90 rounded-xl border border-slate-800/80 transition-colors ${esElementoResaltado
-                                ? 'ring-2 ring-sky-400 shadow-[0_0_25px_rgba(56,189,248,0.5)] transition-[box-shadow,border-color] duration-300'
+                                ? 'ring-1 ring-sky-400/60 shadow-[0_0_20px_rgba(56,189,248,0.28)] transition-[box-shadow,border-color] duration-300'
                                 : ''
                               }`}
                           >
@@ -466,9 +608,18 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
 
                                 {/* Botones de Acción */}
                                 <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#040711]/60 border border-slate-800/80">
+                                  {(h.agendado_calendar === 'Si' || h.agendado_calendar === 'Sí' || Boolean(h.id_evento_calendar)) && (
+                                    <span
+                                      className="h-8 px-2 rounded-lg bg-sky-500/10 text-sky-300 border border-sky-500/30 text-[10px] font-bold inline-flex items-center gap-1"
+                                      title="Sincronizado con Google Calendar"
+                                    >
+                                      <CalendarCheck className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                                      <span className="hidden xl:inline">GCal</span>
+                                    </span>
+                                  )}
                                   <button
                                     type="button"
-                                    onClick={onCrearTareaHito}
+                                    onClick={() => onCrearTareaHito(hitoIdKey)}
                                     className="h-8 px-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-[11px] font-bold flex items-center gap-1 transition-[transform,colors] duration-150 active:scale-95 cursor-pointer"
                                     title="Crear tarea en este paquete"
                                   >
@@ -496,6 +647,18 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                     <DollarSign className="w-3 h-3" strokeWidth={1.75} />
                                     <span>Gasto</span>
                                   </button>
+
+                                  {onEditarHito && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onEditarHito(h)}
+                                      className="h-8 w-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-sky-300 hover:bg-sky-500/10 transition cursor-pointer"
+                                      title="Editar paquete de trabajo"
+                                      aria-label="Editar paquete de trabajo"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                    </button>
+                                  )}
 
                                   <button
                                     type="button"
@@ -637,26 +800,29 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                             {/* Cuerpo Principal de la Tarea */}
                                             <div className="flex items-start justify-between gap-2.5">
                                               <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                                                {/* Checkbox táctil */}
+                                                {/* Checkbox táctil con área expandida móvil (40x40px) y check visual nítido 16px */}
                                                 <button
                                                   type="button"
                                                   onClick={async (e) => {
                                                     e.stopPropagation();
-                                                    const nvo = esDone ? '02_Por_Hacer' : '04_Completado';
-                                                    await db.tareas.update(t.id, {
-                                                      estado_tarea: nvo,
-                                                      updated_at: new Date().toISOString()
-                                                    });
+                                                    await handleToggleTareaWbs(t, esDone);
                                                   }}
-                                                  className={`w-4 h-4 mt-0.5 rounded border flex items-center justify-center shrink-0 cursor-pointer transition ${esDone
-                                                      ? 'bg-emerald-600 border-emerald-500 text-white shadow-xs'
-                                                      : 'border-slate-700 hover:border-slate-500 bg-slate-900'
-                                                    }`}
+                                                  className="min-h-[40px] min-w-[40px] md:min-h-[24px] md:min-w-[24px] -ml-2 -my-2 md:-ml-1 md:-my-0.5 flex items-center justify-center shrink-0 cursor-pointer active:scale-90 transition"
                                                   title={
                                                     esDone ? 'Marcar como pendiente' : 'Marcar como completada'
                                                   }
+                                                  aria-label={
+                                                    esDone ? 'Marcar tarea como pendiente' : 'Marcar tarea como completada'
+                                                  }
                                                 >
-                                                  {esDone && <Check className="w-3 h-3" strokeWidth={2.5} />}
+                                                  <span
+                                                    className={`w-4 h-4 rounded border flex items-center justify-center transition ${esDone
+                                                        ? 'bg-emerald-600 border-emerald-500 text-white shadow-xs'
+                                                        : 'border-slate-700 hover:border-slate-500 bg-slate-900'
+                                                      }`}
+                                                  >
+                                                    {esDone && <Check className="w-3 h-3" strokeWidth={2.5} />}
+                                                  </span>
                                                 </button>
 
                                                 <div className="min-w-0 flex-1 space-y-1.5">
@@ -717,6 +883,32 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                       <span>{t.horas_estimadas || t.Horas_Estimadas || 1}h</span>
                                                     </span>
 
+                                                    {!esDone && onIniciarPomodoro && (() => {
+                                                      const esActivaPomo = pomodoroTareaActivaId === t.id && Boolean(pomodoroEnEjecucion);
+                                                      return (
+                                                        <button
+                                                          type="button"
+                                                          onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            onIniciarPomodoro(t);
+                                                          }}
+                                                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold transition-colors cursor-pointer ${
+                                                            esActivaPomo
+                                                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/45'
+                                                              : 'bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border-sky-500/30'
+                                                          }`}
+                                                          title={esActivaPomo ? 'En foco Pomodoro' : 'Iniciar Pomodoro en esta tarea'}
+                                                        >
+                                                          {esActivaPomo ? (
+                                                            <Timer className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                                                          ) : (
+                                                            <Play className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                                                          )}
+                                                          <span>{esActivaPomo ? 'En foco' : 'Play'}</span>
+                                                        </button>
+                                                      );
+                                                    })()}
+
                                                     {/* Micro-badge Desfase Temporal en Tarea Completada */}
                                                     {(() => {
                                                       const fProg = t.fecha_programada || t.Fecha_Programada;
@@ -744,44 +936,60 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                       );
                                                     })()}
 
-                                                    {/* Badge y Mini-cápsula de Gastos Asociados */}
+                                                    {/* Badge y Mini-cápsula de Gastos Asociados (activable por clic/tap) */}
                                                     {totalGastosTarea > 0 && (
-                                                      <div className="relative group/gastos inline-block">
-                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 text-[10.5px] font-mono tabular-nums font-semibold cursor-help">
+                                                      <div className="relative inline-block">
+                                                        <button
+                                                          type="button"
+                                                          onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            setGastosPopoverTareaId((prev) =>
+                                                              prev === t.id ? null : t.id
+                                                            );
+                                                          }}
+                                                          aria-expanded={gastosPopoverTareaId === t.id}
+                                                          className="inline-flex items-center gap-1 px-2 py-0.5 min-h-[28px] rounded-md bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10.5px] font-mono tabular-nums font-semibold cursor-pointer active:scale-95 transition"
+                                                          title="Toca para ver el desglose de gastos"
+                                                        >
                                                           <DollarSign className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
-                                                          <span>S/ {totalGastosTarea.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                                                        </span>
+                                                          <span>{simboloMoneda} {totalGastosTarea.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                                        </button>
 
-                                                        {/* Popover con conceptos y montos */}
-                                                        <div className="pointer-events-none group-hover/gastos:pointer-events-auto opacity-0 group-hover/gastos:opacity-100 transition-[opacity,transform] duration-200 absolute left-0 bottom-full mb-1.5 z-40 w-56 p-2.5 rounded-xl bg-[#0D1526] border border-slate-700/80 shadow-2xl space-y-1 text-left">
-                                                          <div className="text-[9.5px] font-bold text-slate-400 uppercase tracking-wider pb-1 border-b border-slate-800 flex items-center justify-between">
-                                                            <span>Gastos ({gastosDeEstaTarea.length})</span>
-                                                            <span className="font-mono text-emerald-400">
-                                                              S/ {totalGastosTarea.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                                            </span>
+                                                        {/* Popover desplegable por clic/tap con conceptos y montos */}
+                                                        {gastosPopoverTareaId === t.id && (
+                                                          <div
+                                                            onClick={(e) => e.stopPropagation()}
+                                                            className="motion-ios-popover absolute left-0 bottom-full mb-1.5 z-40 w-56 max-w-[calc(100vw-48px)] p-2.5 rounded-xl bg-[#0D1526] border border-slate-700/80 shadow-2xl space-y-1 text-left"
+                                                          >
+                                                            <div className="text-[9.5px] font-bold text-slate-400 uppercase tracking-wider pb-1 border-b border-slate-800 flex items-center justify-between">
+                                                              <span>Gastos ({gastosDeEstaTarea.length})</span>
+                                                              <span className="font-mono text-emerald-400">
+                                                                {simboloMoneda} {totalGastosTarea.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                              </span>
+                                                            </div>
+                                                            <div className="max-h-28 overflow-y-auto space-y-1 text-[10px]">
+                                                              {gastosDeEstaTarea.map((gt: GastoRecord) => (
+                                                                <div
+                                                                  key={gt.id}
+                                                                  className="flex items-center justify-between gap-1 text-slate-300"
+                                                                >
+                                                                  <span className="truncate flex-1">
+                                                                    {gt.Descripcion_Gasto ||
+                                                                      gt.descripcion_gasto ||
+                                                                      gt.concepto ||
+                                                                      'Gasto'}
+                                                                  </span>
+                                                                  <span className="font-mono tabular-nums font-bold text-emerald-400 shrink-0">
+                                                                    {simboloMoneda}{' '}
+                                                                    {(
+                                                                      Number(gt.monto_pen ?? gt.Monto_PEN ?? gt.monto ?? 0) || 0
+                                                                    ).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                                  </span>
+                                                                </div>
+                                                              ))}
+                                                            </div>
                                                           </div>
-                                                          <div className="max-h-28 overflow-y-auto space-y-1 text-[10px]">
-                                                            {gastosDeEstaTarea.map((gt: GastoRecord) => (
-                                                              <div
-                                                                key={gt.id}
-                                                                className="flex items-center justify-between gap-1 text-slate-300"
-                                                              >
-                                                                <span className="truncate flex-1">
-                                                                  {gt.Descripcion_Gasto ||
-                                                                    gt.descripcion_gasto ||
-                                                                    gt.concepto ||
-                                                                    'Gasto'}
-                                                                </span>
-                                                                <span className="font-mono tabular-nums font-bold text-emerald-400 shrink-0">
-                                                                  S/{' '}
-                                                                  {(
-                                                                    Number(gt.monto_pen ?? gt.Monto_PEN ?? gt.monto ?? 0) || 0
-                                                                  ).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                                                </span>
-                                                              </div>
-                                                            ))}
-                                                          </div>
-                                                        </div>
+                                                        )}
                                                       </div>
                                                     )}
                                                   </div>
@@ -836,17 +1044,24 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                               e.stopPropagation();
                                                               await db.subtareas_pasos.update(paso.id, {
                                                                 completado: !paso.completado,
-                                                                updated_at: new Date().toISOString()
+                                                                updated_at: new Date().toISOString(),
+                                                                sync_status: 'pending'
                                                               });
+                                                              syncManager.syncPendingRecords().catch(() => {});
                                                             }}
-                                                            className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 cursor-pointer transition ${paso.completado
-                                                                ? 'bg-emerald-600 border-emerald-500 text-white'
-                                                                : 'border-slate-700 hover:border-slate-500 bg-slate-800'
-                                                              }`}
+                                                            aria-label={paso.completado ? 'Marcar paso como pendiente' : 'Marcar paso como completado'}
+                                                            className="min-h-[40px] min-w-[40px] md:min-h-[24px] md:min-w-[24px] -ml-2 -my-1.5 md:-ml-1 md:-my-0.5 flex items-center justify-center shrink-0 cursor-pointer active:scale-90 transition"
                                                           >
-                                                            {paso.completado && (
-                                                              <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
-                                                            )}
+                                                            <span
+                                                              className={`w-3.5 h-3.5 rounded border flex items-center justify-center transition ${paso.completado
+                                                                  ? 'bg-emerald-600 border-emerald-500 text-white'
+                                                                  : 'border-slate-700 hover:border-slate-500 bg-slate-800'
+                                                                }`}
+                                                            >
+                                                              {paso.completado && (
+                                                                <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
+                                                              )}
+                                                            </span>
                                                           </button>
                                                           <span
                                                             className={`truncate ${paso.completado
@@ -880,7 +1095,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                       <span>Gastos Imputados ({gastosHito.length})</span>
                                     </span>
                                     <span className="text-xs font-mono tabular-nums font-bold text-emerald-400">
-                                      S/ {totalGastoHito.toLocaleString('es-PE')}
+                                      {simboloMoneda} {totalGastoHito.toLocaleString('es-PE')}
                                     </span>
                                   </div>
 
@@ -909,7 +1124,17 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                         return (
                                           <div
                                             key={g.id}
-                                            className="group relative overflow-hidden rounded-xl border border-slate-800/80 bg-[#040711]/55 p-2.5 pl-4 transition-colors hover:border-sky-500/30 hover:bg-[#0D1526]/90"
+                                            onClick={() => onEditarGasto?.(g)}
+                                            role={onEditarGasto ? 'button' : undefined}
+                                            tabIndex={onEditarGasto ? 0 : undefined}
+                                            onKeyDown={(e) => {
+                                              if (onEditarGasto && (e.key === 'Enter' || e.key === ' ')) {
+                                                e.preventDefault();
+                                                onEditarGasto(g);
+                                              }
+                                            }}
+                                            title={onEditarGasto ? 'Clic para editar gasto' : undefined}
+                                            className={`group relative overflow-hidden rounded-xl border border-slate-800/80 bg-[#040711]/55 p-2.5 pl-4 transition-colors hover:border-sky-500/30 hover:bg-[#0D1526]/90 ${onEditarGasto ? 'cursor-pointer' : ''}`}
                                           >
                                             {/* Franja Lateral Semántica */}
                                             <div className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-xl ${franjaGastoClass} pointer-events-none`} />
@@ -945,7 +1170,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                               {/* Monto y Estado */}
                                               <div className="text-right shrink-0">
                                                 <div className="font-mono tabular-nums text-xs md:text-sm font-bold text-slate-100">
-                                                  S/ {mGasto.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                  {simboloMoneda} {mGasto.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                 </div>
                                                 <span
                                                   className={`inline-block text-[9px] px-1.5 py-0.5 rounded font-mono font-bold uppercase tracking-wider ${esDesvio
@@ -969,7 +1194,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                     <div className="pt-2 px-1 flex justify-between items-center text-xs font-mono tabular-nums font-bold text-slate-400 border-t border-slate-800/80">
                                       <span>Total Paquete:</span>
                                       <span className="text-emerald-400">
-                                        S/ {totalGastoHito.toLocaleString('es-PE')}
+                                        {simboloMoneda} {totalGastoHito.toLocaleString('es-PE')}
                                       </span>
                                     </div>
                                   )}
@@ -1035,7 +1260,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                       if (presupuestoMarcador <= 0) return null;
                                       return (
                                         <span className="text-[10px] font-mono tabular-nums text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-1.5 py-0.5 rounded">
-                                          S/ {presupuestoMarcador.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                          {simboloMoneda} {presupuestoMarcador.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                         </span>
                                       );
                                     })()}
@@ -1047,10 +1272,30 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                               </div>
 
                               <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
+                                {(h.agendado_calendar === 'Si' || h.agendado_calendar === 'Sí' || Boolean(h.id_evento_calendar)) && (
+                                  <span
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/30 text-[10px] font-bold text-sky-300"
+                                    title="Sincronizado con Google Calendar"
+                                  >
+                                    <CalendarCheck className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                                    <span>GCal</span>
+                                  </span>
+                                )}
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/60 border border-slate-800/60 text-[10.5px] font-mono tabular-nums text-slate-300">
                                   <Calendar className="w-3 h-3 text-slate-400" strokeWidth={1.75} />
                                   <span>{h.fecha_limite || h.Fecha_Limite_Plan || h.fecha_limite_plan || '-'}</span>
                                 </span>
+                                {onEditarHito && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onEditarHito(h)}
+                                    className="h-8 w-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-sky-300 hover:bg-sky-500/10 border border-slate-800/80 transition cursor-pointer"
+                                    title="Editar hito marcador"
+                                    aria-label="Editar hito marcador"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => toggleCompletarMarcador(h)}
@@ -1116,12 +1361,50 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                   return (
                     <div
                       key={t.id}
-                      className="group relative overflow-hidden rounded-xl border border-slate-800/80 bg-[#0B1120]/90 p-2.5 transition-colors hover:border-sky-500/30 hover:bg-[#0D1526] flex items-center justify-between gap-2 text-xs"
+                      onClick={() => onEditarTarea(t.id)}
+                      className="group relative overflow-hidden rounded-xl border border-slate-800/80 bg-[#0B1120]/90 p-2.5 transition-colors hover:border-sky-500/30 hover:bg-[#0D1526] flex items-center justify-between gap-2 text-xs cursor-pointer"
                     >
                       <div className={`absolute left-0 top-0 bottom-0 w-[3.5px] rounded-l-xl ${franjaTarea}`} />
-                      <span className="pl-2 font-medium text-slate-200 group-hover:text-sky-300 transition-colors break-words">
-                        {t.nombre_tarea_actividad || t.Nombre_Tarea_Actividad}
-                      </span>
+                      <div className="pl-2 flex items-center gap-2 min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            await handleToggleTareaWbs(t, esComp);
+                          }}
+                          className="min-h-[40px] min-w-[40px] md:min-h-[24px] md:min-w-[24px] -ml-2 -my-1.5 md:-ml-1 md:-my-0.5 flex items-center justify-center shrink-0 cursor-pointer active:scale-90 transition"
+                          title={esComp ? 'Marcar como pendiente' : 'Marcar como completada'}
+                          aria-label={esComp ? 'Marcar tarea general como pendiente' : 'Marcar tarea general como completada'}
+                        >
+                          <span
+                            className={`w-4 h-4 rounded border flex items-center justify-center transition ${
+                              esComp
+                                ? 'bg-emerald-600 border-emerald-500 text-white shadow-xs'
+                                : 'border-slate-700 hover:border-slate-500 bg-slate-900'
+                            }`}
+                          >
+                            {esComp && <Check className="w-3 h-3" strokeWidth={2.5} />}
+                          </span>
+                        </button>
+                        <div className="min-w-0 flex-1 flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`font-medium group-hover:text-sky-300 transition-colors break-words ${
+                              esComp ? 'line-through text-slate-500' : 'text-slate-200'
+                            }`}
+                          >
+                            {t.nombre_tarea_actividad || t.Nombre_Tarea_Actividad}
+                          </span>
+                          {tareasCompartidasMap?.has(t.id) && (
+                            <span
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/40 text-sky-300 text-[10px] font-mono tabular-nums font-bold shrink-0"
+                              title={`Tarea compartida desde ${tareasCompartidasMap.get(t.id)}`}
+                            >
+                              <Link2 className="w-2.5 h-2.5 shrink-0" strokeWidth={1.75} />
+                              <span>Compartida · {tareasCompartidasMap.get(t.id)}</span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
                       <div className="font-mono tabular-nums text-slate-400 text-[11px] shrink-0 flex items-center gap-1.5">
                         {(() => {
                           const fProg = t.fecha_programada || t.Fecha_Programada;
@@ -1141,6 +1424,31 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                             }
                           }
                           return null;
+                        })()}
+                        {!esComp && onIniciarPomodoro && (() => {
+                          const esActivaPomo = pomodoroTareaActivaId === t.id && Boolean(pomodoroEnEjecucion);
+                          return (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onIniciarPomodoro(t);
+                              }}
+                              className={`min-h-[28px] px-2 rounded-md border text-[10px] font-sans font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                                esActivaPomo
+                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/45'
+                                  : 'bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border-sky-500/30'
+                              }`}
+                              title={esActivaPomo ? 'En foco Pomodoro' : 'Iniciar Pomodoro en esta tarea'}
+                            >
+                              {esActivaPomo ? (
+                                <Timer className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                              ) : (
+                                <Play className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                              )}
+                              <span>{esActivaPomo ? 'En foco' : 'Play'}</span>
+                            </button>
+                          );
                         })()}
                         <span>{t.horas_estimadas || 1}h</span>
                       </div>
@@ -1165,7 +1473,17 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                   return (
                     <div
                       key={g.id}
-                      className="group relative overflow-hidden rounded-xl border border-slate-800/80 bg-[#0B1120]/90 p-2.5 transition-colors hover:border-sky-500/30 hover:bg-[#0D1526] flex items-center justify-between gap-2 text-xs"
+                      onClick={() => onEditarGasto?.(g)}
+                      role={onEditarGasto ? 'button' : undefined}
+                      tabIndex={onEditarGasto ? 0 : undefined}
+                      onKeyDown={(e) => {
+                        if (onEditarGasto && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault();
+                          onEditarGasto(g);
+                        }
+                      }}
+                      title={onEditarGasto ? 'Clic para editar gasto' : undefined}
+                      className={`group relative overflow-hidden rounded-xl border border-slate-800/80 bg-[#0B1120]/90 p-2.5 transition-colors hover:border-sky-500/30 hover:bg-[#0D1526] flex items-center justify-between gap-2 text-xs ${onEditarGasto ? 'cursor-pointer' : ''}`}
                     >
                       <div className={`absolute left-0 top-0 bottom-0 w-[3.5px] rounded-l-xl ${franjaGastoClass}`} />
                       <div className="pl-2 min-w-0 flex-1">
@@ -1177,7 +1495,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                         </span>
                       </div>
                       <span className="font-mono tabular-nums text-slate-100 font-bold shrink-0 text-xs md:text-sm">
-                        PEN {mGasto.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        {simboloMoneda} {mGasto.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </span>
                     </div>
                   );
@@ -1187,6 +1505,23 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
           </div>
         )}
       </div>
+
+      {/* Modal Advertencia Definition of Done (DoD) al completar tareas desde WBS (REQ-PORTAFOLIO-02) */}
+      <ModalDoDAdvertencia
+        isOpen={dodPendienteWbs !== null}
+        onClose={() => setDodPendienteWbs(null)}
+        onConfirmar={() => {
+          const pendiente = dodPendienteWbs;
+          setDodPendienteWbs(null);
+          if (pendiente) {
+            void ejecutarToggleTareaWbs(pendiente.tarea, '04_Completado');
+          }
+        }}
+        tareaCodigo={dodPendienteWbs?.tarea.codigo_legado || 'TAREA'}
+        tareaNombre={dodPendienteWbs?.tarea.nombre_tarea_actividad || 'Tarea'}
+        pendientes={dodPendienteWbs?.pendientes || 0}
+        total={dodPendienteWbs?.total || 0}
+      />
     </div>
   );
 };

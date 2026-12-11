@@ -23,18 +23,31 @@ const corsHeaders = {
 };
 
 interface RequestPayload {
-  action: 'clarificar_idea' | 'desglosar_wbs' | 'desglosar_tareas_paquete';
-  payload: Record<string, any>;
+  action:
+    | 'clarificar_idea'
+    | 'desglosar_wbs'
+    | 'desglosar_tareas_paquete'
+    | 'arquitecto_proyecto_completo';
+  payload: Record<string, unknown>;
+}
+
+function leerCampoTexto(p: Record<string, unknown>, ...claves: string[]): string {
+  for (const clave of claves) {
+    const val = p[clave];
+    if (typeof val === 'string' && val.trim().length > 0) return val.trim();
+    if (typeof val === 'number' && Number.isFinite(val)) return String(val);
+  }
+  return '';
 }
 
 // Configuración de Prompts y System Instructions según GeminiParserService
-const PROMPTS = {
-  clarificar_idea: (p: Record<string, any>) => `
+const PROMPTS: Record<RequestPayload['action'], (p: Record<string, unknown>) => string> = {
+  clarificar_idea: (p: Record<string, unknown>) => `
 Actúa como Asesor Estratégico Senior de Productividad, Arquitectura y PMO Personal.
 Analiza con rigor crítico la siguiente idea capturada:
-- Enunciado / Título: "${p.enunciado || p.titulo || ''}"
-- Detalle / Contexto: "${p.detalle || p.contexto || ''}"
-- Duda o Pregunta del Usuario: "${p.preguntaUsuario || p.duda || '¿Cómo estructurar y priorizar esto de forma óptima?'}"
+- Enunciado / Título: "${leerCampoTexto(p, 'enunciado', 'titulo')}"
+- Detalle / Contexto: "${leerCampoTexto(p, 'detalle', 'contexto')}"
+- Duda o Pregunta del Usuario: "${leerCampoTexto(p, 'preguntaUsuario', 'duda') || '¿Cómo estructurar y priorizar esto de forma óptima?'}"
 
 Tu respuesta debe estructurarse con claridad profesional en Markdown conteniendo:
 1. **Desglose Esencial:** Núcleo de valor y propósito real de la idea.
@@ -46,13 +59,13 @@ Tu respuesta debe estructurarse con claridad profesional en Markdown conteniendo
 3. **Recomendación de Entidad:** Recomienda enfáticamente si debe convertirse en **PROYECTO**, **TAREA**, **HABITO** o **NOTA**, justificando la decisión.
 4. **Primeros 3 Pasos Accionables (Next Physical Actions):**
 `,
-  desglosar_wbs: (p: Record<string, any>) => `
+  desglosar_wbs: (p: Record<string, unknown>) => `
 Actúa como Master PMO y Arquitecto de Software Senior para Solopreneurs / Ejecutores Solitarios.
 Genera la descomposición jerárquica WBS (Work Breakdown Structure) de nivel 1 a 3 para la siguiente iniciativa:
-- Nombre del Proyecto: "${p.nombreProyecto || p.nombre || ''}"
-- Descripción y Alcance: "${p.descripcion || p.alcance || ''}"
-- Presupuesto Tope: "${p.presupuesto || 'Flexible'}"
-- Días / Tiempo Estimado: "${p.diasEstimados || '60 días'}"
+- Nombre del Proyecto: "${leerCampoTexto(p, 'nombreProyecto', 'nombre')}"
+- Descripción y Alcance: "${leerCampoTexto(p, 'descripcion', 'alcance')}"
+- Presupuesto Tope: "${leerCampoTexto(p, 'presupuesto') || 'Flexible'}"
+- Días / Tiempo Estimado: "${leerCampoTexto(p, 'diasEstimados') || '60 días'}"
 
 Tu respuesta debe estructurarse en Markdown limpio y tabular con:
 1. **Resumen Ejecutivo & North Star OKR:** Objetivo central medible.
@@ -62,13 +75,13 @@ Tu respuesta debe estructurarse en Markdown limpio y tabular con:
 3. **Tareas Operativas (WBS Nivel 3):**
    - Desglose de 2 a 3 tareas clave por cada paquete de trabajo, con horas estimadas y prioridad (P1-Alta, P2-Media, P3-Baja).
 `,
-  desglosar_tareas_paquete: (p: Record<string, any>) => `
+  desglosar_tareas_paquete: (p: Record<string, unknown>) => `
 Actúa como Master PMO y Arquitecto Senior de Ejecución.
 Desglosa el siguiente Paquete de Trabajo (Entregable WBS) en 3 a 5 tareas operativas de alta precisión:
-- Proyecto: "${p.nombreProyecto || ''}"
-- Paquete de Trabajo: "${p.nombrePaquete || ''}"
-- Criterio de Aceptación (DoD): "${p.criterioDoD || ''}"
-- Fase Asociada: "${p.fase || ''}"
+- Proyecto: "${leerCampoTexto(p, 'nombreProyecto')}"
+- Paquete de Trabajo: "${leerCampoTexto(p, 'nombrePaquete')}"
+- Criterio de Aceptación (DoD): "${leerCampoTexto(p, 'criterioDoD')}"
+- Fase Asociada: "${leerCampoTexto(p, 'fase')}"
 
 Tu respuesta debe contener OBLIGATORIAMENTE un bloque de código JSON válido con el siguiente formato exacto:
 \`\`\`json
@@ -81,7 +94,83 @@ Tu respuesta debe contener OBLIGATORIAMENTE un bloque de código JSON válido co
   }
 ]
 \`\`\`
-`
+`,
+  arquitecto_proyecto_completo: (p: Record<string, unknown>) => {
+    const nombre = leerCampoTexto(p, 'nombre', 'nombreProyecto') || 'Proyecto sin nombre';
+    const objetivo = leerCampoTexto(p, 'objetivo', 'descripcion', 'entregable') || 'Definir y ejecutar el entregable principal';
+    const tipoIniciativa = leerCampoTexto(p, 'tipo_iniciativa') || 'Personal / General';
+    const fechaInicio = leerCampoTexto(p, 'fecha_inicio') || new Date().toISOString().slice(0, 10);
+    const fechaFin = leerCampoTexto(p, 'fecha_fin') || 'Sin fecha fija (proyectar 45 días desde fecha_inicio)';
+    const presupuestoTope = leerCampoTexto(p, 'presupuesto_tope') || '0';
+    const monedaBase = leerCampoTexto(p, 'moneda_base') || 'PEN';
+    const refinamiento = leerCampoTexto(p, 'instruccion_refinamiento');
+
+    return `
+Actúa como Arquitecto PMO Senior especialista en descomposición WBS, estimación de esfuerzo y control financiero para ejecutores de alto rendimiento.
+Diseña un plan integral realista y accionable para el siguiente proyecto:
+- Nombre del Proyecto: "${nombre}"
+- Objetivo / Contexto: "${objetivo}"
+- Tipo de Iniciativa: "${tipoIniciativa}"
+- Fecha de Inicio: "${fechaInicio}"
+- Fecha Fin Objetivo: "${fechaFin}"
+- Presupuesto Tope: ${presupuestoTope} ${monedaBase}
+${refinamiento ? `- Instrucción Específica de Refinamiento del Usuario: "${refinamiento}"` : ''}
+
+REGLAS ESTRICTAS DE SALIDA:
+1. Devuelve EXCLUSIVAMENTE un objeto JSON válido (sin texto introductorio, sin explicaciones fuera del JSON).
+2. La suma de "peso_pct" de todos los elementos con "tipo_elemento_wbs": "PAQUETE_TRABAJO" debe ser EXACTAMENTE 100.
+3. Incluye al menos 1 o 2 elementos de cierre de fase con "tipo_elemento_wbs": "HITO_MARCADOR", cuyo "peso_pct" DEBE ser 0, "presupuesto_asignado" DEBE ser 0 y "duracion_dias" DEBE ser 0.
+4. Todas las tareas en "tareas" DEBEN tener "hito_temp_id" apuntando EXCLUSIVAMENTE a un elemento de tipo "PAQUETE_TRABAJO" (NUNCA a un "HITO_MARCADOR").
+5. Todas las fechas ("fecha_limite" y "fecha_programada") deben tener formato YYYY-MM-DD dentro del rango [${fechaInicio}, ${fechaFin}].
+6. Incluye "gastos_estimados" solo si el presupuesto tope es mayor a 0, con partidas realistas cuya suma no exceda el presupuesto tope.
+
+ESQUEMA JSON OBLIGATORIO:
+{
+  "north_star_okr": "Objetivo medible y verificable de alto impacto",
+  "criterios_aceptacion_dod": "Lista breve de criterios objetivos de aceptación final",
+  "hitos": [
+    {
+      "id_temp": "WP-1",
+      "fase_asociada": "Fase 1: Planificación",
+      "tipo_elemento_wbs": "PAQUETE_TRABAJO",
+      "nombre_elemento": "Nombre concreto del paquete de trabajo",
+      "peso_pct": 25,
+      "presupuesto_asignado": 0,
+      "duracion_dias": 7,
+      "fecha_limite": "YYYY-MM-DD"
+    },
+    {
+      "id_temp": "HIT-1",
+      "fase_asociada": "Fase 1: Planificación",
+      "tipo_elemento_wbs": "HITO_MARCADOR",
+      "nombre_elemento": "Cierre y aprobación de Fase 1",
+      "peso_pct": 0,
+      "presupuesto_asignado": 0,
+      "duracion_dias": 0,
+      "fecha_limite": "YYYY-MM-DD"
+    }
+  ],
+  "tareas": [
+    {
+      "id_temp": "TAR-1",
+      "hito_temp_id": "WP-1",
+      "nombre_tarea": "Verbo en infinitivo + entregable concreto",
+      "prioridad_eisenhower": "P1_Hacer_Ya" | "P2_Planificar" | "P3_Delegar" | "P4_Eliminar",
+      "horas_estimadas": 3,
+      "fecha_programada": "YYYY-MM-DD"
+    }
+  ],
+  "gastos_estimados": [
+    {
+      "id_temp": "GAS-1",
+      "concepto": "Partida estimada",
+      "categoria": "Materiales / Recursos",
+      "monto": 0
+    }
+  ]
+}
+`;
+  }
 };
 
 Deno.serve(async (req: Request) => {
@@ -125,7 +214,7 @@ Deno.serve(async (req: Request) => {
         ],
         generationConfig: {
           temperature: 0.2,
-          maxOutputTokens: 2048
+          maxOutputTokens: action === 'arquitecto_proyecto_completo' ? 4096 : 2048
         }
       })
     });
@@ -200,9 +289,11 @@ Deno.serve(async (req: Request) => {
         'Connection': 'keep-alive'
       }
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const mensajeError =
+      err instanceof Error ? err.message : 'Error interno en gemini-orchestrator.';
     return new Response(
-      JSON.stringify({ error: err.message || 'Error interno en gemini-orchestrator.' }),
+      JSON.stringify({ error: mensajeError }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

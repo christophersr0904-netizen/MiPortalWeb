@@ -8,13 +8,14 @@ import {
   Crown,
   Gem,
   ExternalLink,
-  AlertOctagon
+  AlertOctagon,
+  Link2
 } from 'lucide-react';
 
 export interface TooltipGridItem {
   label: string;
   valor: string;
-  icono?: string;
+  icono?: React.ReactNode;
 }
 
 export interface TooltipInfo {
@@ -88,7 +89,7 @@ export const TooltipFlotanteWBS: React.FC<TooltipFlotanteWBSProps> = ({
       style={{ left: `${posX}px`, top: `${posY}px` }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
-      className="absolute z-[9999] pointer-events-auto transition-[opacity,transform] duration-150 transform max-w-sm w-80 bg-[#0D1526] dark:bg-slate-900 rounded-2xl border border-slate-700/80 shadow-2xl p-3.5 text-xs text-slate-200 select-none animate-in fade-in zoom-in-95"
+      className="motion-ios-popover absolute z-[9999] pointer-events-auto transition-[opacity,transform] duration-150 transform max-w-sm w-80 bg-[#0D1526] dark:bg-slate-900 rounded-2xl border border-slate-700/80 shadow-2xl p-3.5 text-xs text-slate-200 select-none"
     >
       <div className="space-y-2.5">
         {/* Encabezado: Badge ID + Badges Semánticos + Estado de Salud */}
@@ -181,8 +182,9 @@ export const TooltipFlotanteWBS: React.FC<TooltipFlotanteWBSProps> = ({
           <div className="grid grid-cols-2 gap-2 text-[10.5px] bg-[#070C18]/90 p-2.5 rounded-xl border border-slate-800/80 shadow-inner">
             {gridItems.map((item, i) => (
               <div key={i} className="flex flex-col min-w-0">
-                <span className="text-[9px] uppercase tracking-wider text-slate-400 font-semibold truncate mb-0.5">
-                  {item.icono ? `${item.icono} ` : ''}{item.label}
+                <span className="text-[9px] uppercase tracking-wider text-slate-400 font-semibold truncate mb-0.5 inline-flex items-center gap-1">
+                  {item.icono ? <span className="inline-flex items-center shrink-0">{item.icono}</span> : null}
+                  <span className="truncate">{item.label}</span>
                 </span>
                 <span className="font-mono text-slate-200 font-bold tabular-nums text-xs truncate">
                   {item.valor}
@@ -195,7 +197,10 @@ export const TooltipFlotanteWBS: React.FC<TooltipFlotanteWBSProps> = ({
         {/* Píldora inferior de predecesoras */}
         {predecesora && (
           <div className="text-[9.5px] text-indigo-300 font-mono font-bold bg-indigo-950/60 px-2.5 py-1 rounded-lg border border-indigo-800/60 flex items-center gap-1.5 truncate">
-            <span className="shrink-0">⛓️ Predecesora:</span>
+            <span className="shrink-0 inline-flex items-center gap-1">
+              <Link2 className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>Predecesora:</span>
+            </span>
             <span className="text-indigo-200 truncate">{predecesora}</span>
           </div>
         )}

@@ -1,7 +1,14 @@
 import type { SupabaseClient, RealtimeChannel } from '@supabase/supabase-js';
 import type { Table } from 'dexie';
 import { getSupabase } from './supabaseClient';
-import { db, sanearDuplicadosDexie } from '../db/db';
+import {
+  db,
+  sanearDuplicadosDexie,
+  esIdSemillaSintetico,
+  purgarRegistrosSemillaSinteticos,
+  marcarCuentaSincronizadaSinSemilla
+} from '../db/db';
+export { esIdSemillaSintetico };
 import { extraerCodigoCanonico, fusionarRegistrosDuplicados } from '../utils/entityNormalizer';
 import {
   DEFAULT_USER_ID,
@@ -39,7 +46,11 @@ import type {
   HitoPlanRecord,
   HabitoMetaVinculo,
   NotaRecord,
-  ConfiguracionUsuarioRecord
+  ConfiguracionUsuarioRecord,
+  DecisionTradeOffRecord,
+  RiesgoProyectoRecord,
+  ProyectoRelacionRecord,
+  TareaProyectoVinculoRecord
 } from '../types';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -69,7 +80,9 @@ export const TABLAS_CON_CODIGO_LEGADO: ReadonlySet<string> = new Set([
   'cuotas',
   'metas_planes',
   'planes_accion_hitos',
-  'ideas'
+  'ideas',
+  'decisiones_tradeoff',
+  'riesgos_proyecto'
 ]);
 
 export type SyncState = 'synced' | 'syncing' | 'offline' | 'error' | 'reconnecting';
@@ -164,18 +177,6 @@ export function esEntornoEscritorioLocal(): boolean {
   } catch {
     return false;
   }
-}
-
-const SEED_SYNTHETIC_ID_REGEX = /^[phtngiacm]0{7}-0{4}-0{4}-0{4}-[0-9a-f]{12}$/i;
-
-/**
- * REQ-FIX-SYNC-TAREAS-CUARENTENA-01: Detecta IDs sintéticos no-UUID provenientes de semillas
- * legadas (ej. `t0000000-0000-0000-0000-000000000001`, `p0000000-...`, `h0000000-...`).
- */
-export function esIdSemillaSintetico(id?: unknown): boolean {
-  if (typeof id !== 'string') return false;
-  const limpio = id.trim();
-  return !isUuid(limpio) && SEED_SYNTHETIC_ID_REGEX.test(limpio);
 }
 
 class SyncManager {
@@ -481,6 +482,10 @@ class SyncManager {
       'subtareas_pasos',
       'planes_accion_hitos',
       'habitos_metas_vinculos',
+      'decisiones_tradeoff',
+      'riesgos_proyecto',
+      'proyectos_relaciones',
+      'tareas_proyectos_vinculos',
       'configuracion_usuario'
     ];
     for (const t of tablas) {
@@ -1906,6 +1911,395 @@ class SyncManager {
   }
 
   /**
+   * 11b. Sincroniza decisiones Trade-Off vinculadas a proyectos (REQ-PORTAFOLIO-06)
+   */
+  public async sincronizarDecisionesTradeOff(proyectoMap: Map<string, string>): Promise<SyncResult> {
+    const result: SyncResult = { success: 0, failed: 0 };
+    const tabla = 'decisiones_tradeoff';
+    if (!db.decisiones_tradeoff || this.debeOmitirTablaRemota(tabla)) {
+      return result;
+    }
+
+    const pending = await this.obtenerRegistrosPendientes<DecisionTradeOffRecord>(db.decisiones_tradeoff);
+    if (pending.length === 0) return result;
+
+    if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
+      await Promise.all(pending.map((d) => db.decisiones_tradeoff.update(d.id, { sync_status: 'synced' })));
+      result.success = pending.length;
+      return result;
+    }
+
+    for (const dec of pending) {
+      if (this.registrosFkCuarentena.has(dec.id)) continue;
+      try {
+        const proyectoUuid =
+          proyectoMap.get(dec.proyecto_id) ||
+          proyectoMap.get(dec.proyecto_id.toUpperCase()) ||
+          (isUuid(dec.proyecto_id) ? dec.proyecto_id : null);
+
+        if (!proyectoUuid) {
+          continue;
+        }
+
+        const matrizBase =
+          dec.matriz_evaluacion_json && typeof dec.matriz_evaluacion_json === 'object'
+            ? { ...dec.matriz_evaluacion_json }
+            : {};
+        if (dec.justificacion) {
+          matrizBase.justificacion = dec.justificacion;
+        }
+
+        const rawPayload: Record<string, unknown> = {
+          id: isUuid(dec.id) ? dec.id : undefined,
+          user_id: isUuid(this.currentUserId) ? this.currentUserId : DEFAULT_USER_ID,
+          codigo_legado: dec.codigo_legado,
+          proyecto_id: proyectoUuid,
+          titulo_decision: dec.titulo_decision,
+          arquetipo_activo: dec.arquetipo_activo || null,
+          criterios_json: dec.criterios_json || [],
+          alternativas_json: dec.alternativas_json || dec.opciones_json || [],
+          matriz_evaluacion_json: matrizBase,
+          alternativa_recomendada: dec.alternativa_recomendada || dec.opcion_ganadora || null,
+          score_ganador:
+            typeof dec.score_ganador === 'number'
+              ? dec.score_ganador
+              : typeof dec.puntaje_ganador === 'number'
+                ? dec.puntaje_ganador
+                : null,
+          estado_decision: dec.estado_decision || 'Aprobada',
+          fecha_registro: dec.fecha_registro || dec.created_at || new Date().toISOString(),
+          updated_at: dec.updated_at || new Date().toISOString()
+        };
+
+        const payload = await this.reconciliarPayloadIdRemoto(tabla, rawPayload);
+        this.registrarPushedId(dec.id);
+        if (payload?.id) this.registrarPushedId(String(payload.id));
+
+        const { error } = await this.supabase
+          .from(tabla)
+          .upsert(payload, { onConflict: 'codigo_legado' });
+
+        if (error) {
+          if (this.esErrorTablaInexistente(error)) {
+            this.registrarTablaInexistente(tabla);
+            break;
+          }
+          if (this.esErrorFkNoRecuperable(error)) {
+            await this.gestionarFkError(tabla, dec.id, dec.codigo_legado, error);
+          } else {
+            console.error('[SyncManager] Error al sincronizar decisión Trade-Off:', dec.codigo_legado, error);
+            await db.decisiones_tradeoff.update(dec.id, { sync_status: 'error' });
+          }
+          this.registrarFalloRegistro(dec.id, tabla, error);
+          result.failed++;
+        } else {
+          this.registrarExitoRegistro(dec.id);
+          await db.decisiones_tradeoff.update(dec.id, {
+            sync_status: 'synced',
+            updated_at: new Date().toISOString()
+          });
+          result.success++;
+        }
+      } catch (err: unknown) {
+        if (this.esErrorTablaInexistente(err)) {
+          this.registrarTablaInexistente(tabla);
+          break;
+        }
+        if (this.esErrorFkNoRecuperable(err)) {
+          await this.gestionarFkError(tabla, dec.id, dec.codigo_legado, err);
+        } else {
+          console.error('[SyncManager] Excepción al sincronizar decisión Trade-Off:', dec.codigo_legado, err);
+          await db.decisiones_tradeoff.update(dec.id, { sync_status: 'error' });
+        }
+        this.registrarFalloRegistro(dec.id, tabla, err);
+        result.failed++;
+      }
+    }
+
+    return result;
+  }
+
+  /**
+   * 11c. Sincroniza riesgos e impedimentos del proyecto (REQ-PORTAFOLIO-06)
+   * Protegido con `debeOmitirTablaRemota` / `esErrorTablaInexistente` para tolerar
+   * entornos donde la migración SQL de `riesgos_proyecto` aún no se ha aplicado.
+   */
+  public async sincronizarRiesgosProyecto(proyectoMap: Map<string, string>): Promise<SyncResult> {
+    const result: SyncResult = { success: 0, failed: 0 };
+    const tabla = 'riesgos_proyecto';
+    if (!db.riesgos_proyecto || this.debeOmitirTablaRemota(tabla)) {
+      return result;
+    }
+
+    const pending = await this.obtenerRegistrosPendientes<RiesgoProyectoRecord>(db.riesgos_proyecto);
+    if (pending.length === 0) return result;
+
+    if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
+      await Promise.all(pending.map((r) => db.riesgos_proyecto.update(r.id, { sync_status: 'synced' })));
+      result.success = pending.length;
+      return result;
+    }
+
+    for (const riesgo of pending) {
+      if (this.registrosFkCuarentena.has(riesgo.id)) continue;
+      try {
+        const proyectoUuid =
+          proyectoMap.get(riesgo.proyecto_id) ||
+          proyectoMap.get(riesgo.proyecto_id.toUpperCase()) ||
+          (isUuid(riesgo.proyecto_id) ? riesgo.proyecto_id : null);
+
+        if (!proyectoUuid) {
+          continue;
+        }
+
+        const rawPayload: Record<string, unknown> = {
+          id: isUuid(riesgo.id) ? riesgo.id : undefined,
+          user_id: isUuid(this.currentUserId) ? this.currentUserId : DEFAULT_USER_ID,
+          codigo_legado: riesgo.codigo_legado,
+          proyecto_id: proyectoUuid,
+          titulo: riesgo.titulo,
+          descripcion: riesgo.descripcion || null,
+          categoria: riesgo.categoria || 'TECNICO',
+          probabilidad: riesgo.probabilidad,
+          impacto: riesgo.impacto,
+          plan_mitigacion: riesgo.plan_mitigacion || null,
+          estado: riesgo.estado,
+          created_at: riesgo.created_at || new Date().toISOString(),
+          updated_at: riesgo.updated_at || new Date().toISOString()
+        };
+
+        const payload = await this.reconciliarPayloadIdRemoto(tabla, rawPayload);
+        this.registrarPushedId(riesgo.id);
+        if (payload?.id) this.registrarPushedId(String(payload.id));
+
+        const { error } = await this.supabase
+          .from(tabla)
+          .upsert(payload, { onConflict: 'codigo_legado' });
+
+        if (error) {
+          if (this.esErrorTablaInexistente(error)) {
+            this.registrarTablaInexistente(tabla);
+            break;
+          }
+          if (this.esErrorFkNoRecuperable(error)) {
+            await this.gestionarFkError(tabla, riesgo.id, riesgo.codigo_legado, error);
+          } else {
+            console.error('[SyncManager] Error al sincronizar riesgo_proyecto:', riesgo.codigo_legado, error);
+            await db.riesgos_proyecto.update(riesgo.id, { sync_status: 'error' });
+          }
+          this.registrarFalloRegistro(riesgo.id, tabla, error);
+          result.failed++;
+        } else {
+          this.registrarExitoRegistro(riesgo.id);
+          await db.riesgos_proyecto.update(riesgo.id, {
+            sync_status: 'synced',
+            updated_at: new Date().toISOString()
+          });
+          result.success++;
+        }
+      } catch (err: unknown) {
+        if (this.esErrorTablaInexistente(err)) {
+          this.registrarTablaInexistente(tabla);
+          break;
+        }
+        if (this.esErrorFkNoRecuperable(err)) {
+          await this.gestionarFkError(tabla, riesgo.id, riesgo.codigo_legado, err);
+        } else {
+          console.error('[SyncManager] Excepción al sincronizar riesgo_proyecto:', riesgo.codigo_legado, err);
+          await db.riesgos_proyecto.update(riesgo.id, { sync_status: 'error' });
+        }
+        this.registrarFalloRegistro(riesgo.id, tabla, err);
+        result.failed++;
+      }
+    }
+
+    return result;
+  }
+
+  /**
+   * 11d. Sincroniza relaciones Proyecto <-> Proyecto (REQ-PORTAFOLIO-07)
+   * Protegida con debeOmitirTablaRemota / esErrorTablaInexistente para cero bloqueos.
+   */
+  public async sincronizarProyectosRelaciones(proyectoMap: Map<string, string>): Promise<SyncResult> {
+    const result: SyncResult = { success: 0, failed: 0 };
+    const tabla = 'proyectos_relaciones';
+    if (!db.proyectos_relaciones || this.debeOmitirTablaRemota(tabla)) {
+      return result;
+    }
+
+    const pending = await this.obtenerRegistrosPendientes<ProyectoRelacionRecord>(db.proyectos_relaciones);
+    if (pending.length === 0) return result;
+
+    if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
+      await Promise.all(pending.map((r) => db.proyectos_relaciones.update(r.id, { sync_status: 'synced' })));
+      result.success = pending.length;
+      return result;
+    }
+
+    for (const rel of pending) {
+      if (this.registrosFkCuarentena.has(rel.id)) continue;
+      try {
+        const origenUuid =
+          proyectoMap.get(rel.proyecto_origen_id) ||
+          proyectoMap.get(rel.proyecto_origen_id.toUpperCase()) ||
+          (isUuid(rel.proyecto_origen_id) ? rel.proyecto_origen_id : null);
+        const destinoUuid =
+          proyectoMap.get(rel.proyecto_destino_id) ||
+          proyectoMap.get(rel.proyecto_destino_id.toUpperCase()) ||
+          (isUuid(rel.proyecto_destino_id) ? rel.proyecto_destino_id : null);
+
+        if (!origenUuid || !destinoUuid || origenUuid === destinoUuid) {
+          continue;
+        }
+
+        const payload: Record<string, unknown> = {
+          id: isUuid(rel.id) ? rel.id : undefined,
+          user_id: isUuid(this.currentUserId) ? this.currentUserId : DEFAULT_USER_ID,
+          proyecto_origen_id: origenUuid,
+          proyecto_destino_id: destinoUuid,
+          tipo_relacion: rel.tipo_relacion,
+          nota: rel.nota || null,
+          created_at: rel.created_at || new Date().toISOString(),
+          updated_at: rel.updated_at || new Date().toISOString()
+        };
+
+        this.registrarPushedId(rel.id);
+        const { error } = await this.supabase
+          .from(tabla)
+          .upsert(payload, { onConflict: 'id' });
+
+        if (error) {
+          if (this.esErrorTablaInexistente(error)) {
+            this.registrarTablaInexistente(tabla);
+            break;
+          }
+          if (this.esErrorFkNoRecuperable(error)) {
+            await this.gestionarFkError(tabla, rel.id, rel.id, error);
+          } else {
+            console.error('[SyncManager] Error al sincronizar proyectos_relaciones:', rel.id, error);
+            await db.proyectos_relaciones.update(rel.id, { sync_status: 'error' });
+          }
+          this.registrarFalloRegistro(rel.id, tabla, error);
+          result.failed++;
+        } else {
+          this.registrarExitoRegistro(rel.id);
+          await db.proyectos_relaciones.update(rel.id, {
+            sync_status: 'synced',
+            updated_at: new Date().toISOString()
+          });
+          result.success++;
+        }
+      } catch (err: unknown) {
+        if (this.esErrorTablaInexistente(err)) {
+          this.registrarTablaInexistente(tabla);
+          break;
+        }
+        console.error('[SyncManager] Excepción al sincronizar proyectos_relaciones:', rel.id, err);
+        await db.proyectos_relaciones.update(rel.id, { sync_status: 'error' });
+        this.registrarFalloRegistro(rel.id, tabla, err);
+        result.failed++;
+      }
+    }
+
+    return result;
+  }
+
+  /**
+   * 11e. Sincroniza vínculos multi-proyecto de tareas (REQ-PORTAFOLIO-07)
+   * Protegida con debeOmitirTablaRemota / esErrorTablaInexistente para cero bloqueos.
+   */
+  public async sincronizarTareasProyectosVinculos(
+    proyectoMap: Map<string, string>,
+    tareaMap: Map<string, string>
+  ): Promise<SyncResult> {
+    const result: SyncResult = { success: 0, failed: 0 };
+    const tabla = 'tareas_proyectos_vinculos';
+    if (!db.tareas_proyectos_vinculos || this.debeOmitirTablaRemota(tabla)) {
+      return result;
+    }
+
+    const pending = await this.obtenerRegistrosPendientes<TareaProyectoVinculoRecord>(
+      db.tareas_proyectos_vinculos
+    );
+    if (pending.length === 0) return result;
+
+    if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
+      await Promise.all(
+        pending.map((v) => db.tareas_proyectos_vinculos.update(v.id, { sync_status: 'synced' }))
+      );
+      result.success = pending.length;
+      return result;
+    }
+
+    for (const vinc of pending) {
+      if (this.registrosFkCuarentena.has(vinc.id)) continue;
+      try {
+        const tareaUuid =
+          tareaMap.get(vinc.tarea_id) ||
+          tareaMap.get(vinc.tarea_id.toUpperCase()) ||
+          (isUuid(vinc.tarea_id) ? vinc.tarea_id : null);
+        const proyectoUuid =
+          proyectoMap.get(vinc.proyecto_id) ||
+          proyectoMap.get(vinc.proyecto_codigo) ||
+          proyectoMap.get(vinc.proyecto_codigo.toUpperCase()) ||
+          (isUuid(vinc.proyecto_id) ? vinc.proyecto_id : null);
+
+        if (!tareaUuid || !proyectoUuid) {
+          continue;
+        }
+
+        const payload: Record<string, unknown> = {
+          id: isUuid(vinc.id) ? vinc.id : undefined,
+          user_id: isUuid(this.currentUserId) ? this.currentUserId : DEFAULT_USER_ID,
+          tarea_id: tareaUuid,
+          proyecto_id: proyectoUuid,
+          proyecto_codigo: vinc.proyecto_codigo,
+          created_at: vinc.created_at || new Date().toISOString(),
+          updated_at: vinc.updated_at || new Date().toISOString()
+        };
+
+        this.registrarPushedId(vinc.id);
+        const { error } = await this.supabase
+          .from(tabla)
+          .upsert(payload, { onConflict: 'id' });
+
+        if (error) {
+          if (this.esErrorTablaInexistente(error)) {
+            this.registrarTablaInexistente(tabla);
+            break;
+          }
+          if (this.esErrorFkNoRecuperable(error)) {
+            await this.gestionarFkError(tabla, vinc.id, vinc.id, error);
+          } else {
+            console.error('[SyncManager] Error al sincronizar tareas_proyectos_vinculos:', vinc.id, error);
+            await db.tareas_proyectos_vinculos.update(vinc.id, { sync_status: 'error' });
+          }
+          this.registrarFalloRegistro(vinc.id, tabla, error);
+          result.failed++;
+        } else {
+          this.registrarExitoRegistro(vinc.id);
+          await db.tareas_proyectos_vinculos.update(vinc.id, {
+            sync_status: 'synced',
+            updated_at: new Date().toISOString()
+          });
+          result.success++;
+        }
+      } catch (err: unknown) {
+        if (this.esErrorTablaInexistente(err)) {
+          this.registrarTablaInexistente(tabla);
+          break;
+        }
+        console.error('[SyncManager] Excepción al sincronizar tareas_proyectos_vinculos:', vinc.id, err);
+        await db.tareas_proyectos_vinculos.update(vinc.id, { sync_status: 'error' });
+        this.registrarFalloRegistro(vinc.id, tabla, err);
+        result.failed++;
+      }
+    }
+
+    return result;
+  }
+
+  /**
    * 12. Sincroniza notas pendientes asegurando arrays/objetos JSONB sin campos virtuales y LWW
    */
   public async sincronizarNotas(): Promise<SyncResult> {
@@ -2432,6 +2826,18 @@ class SyncManager {
         this.debeOmitirTablaRemota('cuotas') ? Promise.resolve(0) : this.contarPendientes(db.cuotas),
         this.contarPendientes(db.notas),
         db.ideas ? this.contarPendientes(db.ideas) : Promise.resolve(0),
+        db.decisiones_tradeoff && !this.debeOmitirTablaRemota('decisiones_tradeoff')
+          ? this.contarPendientes(db.decisiones_tradeoff)
+          : Promise.resolve(0),
+        db.riesgos_proyecto && !this.debeOmitirTablaRemota('riesgos_proyecto')
+          ? this.contarPendientes(db.riesgos_proyecto)
+          : Promise.resolve(0),
+        db.proyectos_relaciones && !this.debeOmitirTablaRemota('proyectos_relaciones')
+          ? this.contarPendientes(db.proyectos_relaciones)
+          : Promise.resolve(0),
+        db.tareas_proyectos_vinculos && !this.debeOmitirTablaRemota('tareas_proyectos_vinculos')
+          ? this.contarPendientes(db.tareas_proyectos_vinculos)
+          : Promise.resolve(0),
         db.configuracion_usuario && !this.debeOmitirTablaRemota('configuracion_usuario')
           ? this.contarPendientes(db.configuracion_usuario)
           : Promise.resolve(0)
@@ -2466,6 +2872,11 @@ class SyncManager {
         updatedPMap.forEach((v, k) => proyectoMap.set(k, v));
       }
 
+      // PASO 1b: Decisiones Trade-Off, Riesgos y Relaciones dependientes de Proyectos (REQ-PORTAFOLIO-06 / 07)
+      const resTradeOff = await this.sincronizarDecisionesTradeOff(proyectoMap);
+      const resRiesgos = await this.sincronizarRiesgosProyecto(proyectoMap);
+      const resRelProy = await this.sincronizarProyectosRelaciones(proyectoMap);
+
       // PASO 2: Subir/Sincronizar Hitos y Metas (Hijos directos) - REQ-ARCH-75-EXEC / REQ-SYNC-PROD-05-FIX
       const resHit = await this.sincronizarHitos(proyectoMap);
       if (resHit.failed > 0) {
@@ -2489,6 +2900,7 @@ class SyncManager {
       // PASO 3: Subir/Sincronizar Tareas, Gastos, Ingresos, Notas (Dependientes) - REQ-ARCH-75-EXEC
       const resTar = await this.sincronizarTareas(proyectoMap, hitoMap);
       const tareaMap = await this.construirMapaTareas();
+      const resTarProyVin = await this.sincronizarTareasProyectosVinculos(proyectoMap, tareaMap);
       const actividadMap = await this.construirMapaActividades();
 
       const resSub = await this.sincronizarSubtareas(tareaMap, actividadMap);
@@ -2518,6 +2930,10 @@ class SyncManager {
         resCuo.failed +
         resNot.failed +
         resIde.failed +
+        resTradeOff.failed +
+        resRiesgos.failed +
+        resRelProy.failed +
+        resTarProyVin.failed +
         resCfg.failed;
 
       if (totalFallidos > 0) {
@@ -2679,6 +3095,18 @@ class SyncManager {
       { tabla: 'cuotas', refDexie: db.cuotas },
       { tabla: 'notas', refDexie: db.notas },
       { tabla: 'ideas', refDexie: db.ideas },
+      ...(db.decisiones_tradeoff
+        ? [{ tabla: 'decisiones_tradeoff', refDexie: db.decisiones_tradeoff }]
+        : []),
+      ...(db.riesgos_proyecto
+        ? [{ tabla: 'riesgos_proyecto', refDexie: db.riesgos_proyecto }]
+        : []),
+      ...(db.proyectos_relaciones
+        ? [{ tabla: 'proyectos_relaciones', refDexie: db.proyectos_relaciones }]
+        : []),
+      ...(db.tareas_proyectos_vinculos
+        ? [{ tabla: 'tareas_proyectos_vinculos', refDexie: db.tareas_proyectos_vinculos }]
+        : []),
       ...(db.configuracion_usuario
         ? [{ tabla: 'configuracion_usuario', refDexie: db.configuracion_usuario }]
         : [])
@@ -2923,6 +3351,23 @@ class SyncManager {
             registroFinal = sanitizarHitoInbound(item, localPrevio, proyUuidToCod, proyCodToUuid);
           } else if (tabla === 'tareas') {
             registroFinal = sanitizarTareaInbound(item, localPrevio, proyUuidToCod, hitoUuidToCod, tareaUuidToCod, proyCodToUuid, hitoCodToUuid);
+          } else if (tabla === 'decisiones_tradeoff') {
+            const matrizObj =
+              item.matriz_evaluacion_json && typeof item.matriz_evaluacion_json === 'object'
+                ? (item.matriz_evaluacion_json as Record<string, unknown>)
+                : {};
+            const fechaReg = String(item.fecha_registro || item.created_at || new Date().toISOString());
+            const alts = Array.isArray(item.alternativas_json) ? item.alternativas_json : [];
+            registroFinal = {
+              ...item,
+              alternativas_json: alts,
+              opciones_json: alts,
+              opcion_ganadora: typeof item.alternativa_recomendada === 'string' ? item.alternativa_recomendada : '',
+              puntaje_ganador: typeof item.score_ganador === 'number' ? item.score_ganador : Number(item.score_ganador) || 0,
+              justificacion: typeof matrizObj.justificacion === 'string' ? matrizObj.justificacion : undefined,
+              fecha_decision: fechaReg.slice(0, 10),
+              sync_status: 'synced' as const
+            };
           } else if (tabla === 'notas') {
             registroFinal = sanitizarNotaInbound(item, localPrevio);
           } else if (tabla === 'ideas') {
@@ -2991,6 +3436,11 @@ class SyncManager {
       this.setSyncState('synced');
     }
 
+    // REQ-FIX-SEED-FLASH-01: Tras pull real contra Supabase, marcar cuenta sincronizada
+    // para inhibir futura auto-siembra y purgar cualquier remanente semilla sintético en Dexie.
+    marcarCuentaSincronizadaSinSemilla();
+    await purgarRegistrosSemillaSinteticos().catch(() => 0);
+
     // REQ-BUGFIX-72-EXEC: Resolver en lote tareas e hitos en cuarentena tras el pull usando los mapas en memoria
     await this.resolverHitosEnCuarentena(proyCodToUuid);
     await this.resolverTareasEnCuarentena(proyCodToUuid, hitoCodToUuid);
@@ -3055,13 +3505,13 @@ class SyncManager {
         version: 1,
         timestamp: Date.now(),
         data: {
-          tareas,
+          tareas: tareas.filter((t) => !esIdSemillaSintetico(t?.id)),
           actividades,
           gastos,
           ingresos,
           cuotas,
-          proyectos,
-          hitos,
+          proyectos: proyectos.filter((p) => !esIdSemillaSintetico(p?.id)),
+          hitos: hitos.filter((h) => !esIdSemillaSintetico(h?.id)),
           metas,
           hitosPlan,
           vinculosMeta,
@@ -3139,7 +3589,9 @@ class SyncManager {
       ], async () => {
         if (Array.isArray(tareas) && tareas.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.tareas);
-          const toPut = tareas.filter((t) => t.id && !pendingIds.has(String(t.id)));
+          const toPut = tareas.filter(
+            (t) => t.id && !esIdSemillaSintetico(t.id) && !pendingIds.has(String(t.id))
+          );
           if (toPut.length > 0) await db.tareas.bulkPut(toPut);
         }
         if (Array.isArray(actividades) && actividades.length > 0) {
@@ -3164,12 +3616,16 @@ class SyncManager {
         }
         if (Array.isArray(proyectos) && proyectos.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.proyectos);
-          const toPut = proyectos.filter((p) => p.id && !pendingIds.has(String(p.id)));
+          const toPut = proyectos.filter(
+            (p) => p.id && !esIdSemillaSintetico(p.id) && !pendingIds.has(String(p.id))
+          );
           if (toPut.length > 0) await db.proyectos.bulkPut(toPut);
         }
         if (Array.isArray(hitos) && hitos.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.hitos_wbs);
-          const toPut = hitos.filter((h) => h.id && !pendingIds.has(String(h.id)));
+          const toPut = hitos.filter(
+            (h) => h.id && !esIdSemillaSintetico(h.id) && !pendingIds.has(String(h.id))
+          );
           if (toPut.length > 0) await db.hitos_wbs.bulkPut(toPut);
         }
         if (Array.isArray(metas) && metas.length > 0) {

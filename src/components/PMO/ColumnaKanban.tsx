@@ -2,8 +2,10 @@ import React, { memo, useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import type { CanonicalProyecto, CanonicalTarea } from '../../utils/entityNormalizer';
 import type { HitoWbsRecord, SubtareaPaso } from '../../types';
+import type { BloqueoDependenciaInfo } from '../../hooks/useKanbanBoard';
 import { TarjetaTareaKanban } from './TarjetaTareaKanban';
-import { Layers, CheckCircle2, Zap, Plus, X, ExternalLink } from 'lucide-react';
+import { triggerHaptic } from '../../utils/haptics';
+import { Layers, CheckCircle2, Zap, Plus, Minus, X, ExternalLink } from 'lucide-react';
 
 export interface ColumnaConfig {
   id: string;
@@ -45,6 +47,18 @@ export interface ColumnaKanbanProps {
   onEliminarTarea: (id: string, nombre: string) => void;
   onAbrirModalNuevaTarea: (colId: string) => void;
   onCrearTareaRapida?: (titulo: string, estadoColumna: string) => Promise<boolean>;
+  onReprogramarFecha?: (tareaId: string, nuevaFechaISO: string) => void;
+  wipLimit?: number;
+  onActualizarWipLimit?: (nuevoLimite: number) => void;
+  bloqueosPorTarea?: Map<string, BloqueoDependenciaInfo>;
+  onEnfocarTareaBloqueante?: (tareaId: string) => void;
+  onIrACalendario?: (fecha: string, tareaId?: string) => void;
+  onIrAHitoWBS?: (proyectoCodigo: string, hitoCodigo: string) => void;
+  onIniciarPomodoro?: (tar: CanonicalTarea) => void;
+  pomodoroTareaActivaId?: string | null;
+  pomodoroEnEjecucion?: boolean;
+  onConvertirAHabito?: (tar: CanonicalTarea) => void;
+  onConvertirAIdea?: (tar: CanonicalTarea) => void;
 }
 
 const ColumnaKanbanComponent: React.FC<ColumnaKanbanProps> = ({
@@ -76,13 +90,49 @@ const ColumnaKanbanComponent: React.FC<ColumnaKanbanProps> = ({
   onArchivarTarea,
   onEliminarTarea,
   onAbrirModalNuevaTarea,
-  onCrearTareaRapida
+  onCrearTareaRapida,
+  onReprogramarFecha,
+  wipLimit,
+  onActualizarWipLimit,
+  bloqueosPorTarea,
+  onEnfocarTareaBloqueante,
+  onIrACalendario,
+  onIrAHitoWBS,
+  onIniciarPomodoro,
+  pomodoroTareaActivaId,
+  pomodoroEnEjecucion,
+  onConvertirAHabito,
+  onConvertirAIdea
 }) => {
   // Estado de captura rápida inline en la parte superior de la columna (REQ-UX-KANBAN-03)
   const [creacionInlineAbierta, setCreacionInlineAbierta] = useState(false);
   const [tituloRapido, setTituloRapido] = useState('');
   const [guardandoRapido, setGuardandoRapido] = useState(false);
+  const [wipPopoverAbierto, setWipPopoverAbierto] = useState(false);
   const inputRapidoRef = useRef<HTMLInputElement>(null);
+  const wipPopoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!wipPopoverAbierto) return;
+    const handleClickFuera = (e: MouseEvent) => {
+      if (wipPopoverRef.current && !wipPopoverRef.current.contains(e.target as Node)) {
+        setWipPopoverAbierto(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setWipPopoverAbierto(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickFuera);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleClickFuera);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [wipPopoverAbierto]);
 
   useEffect(() => {
     if (creacionInlineAbierta) {
@@ -155,24 +205,96 @@ const ColumnaKanbanComponent: React.FC<ColumnaKanbanProps> = ({
               {col.titulo}
             </span>
 
-            <span className="bg-white/[0.08] text-slate-200 border border-white/[0.08] px-2 py-0.5 rounded-md font-mono tabular-nums text-[11px] font-medium leading-none shrink-0">
-              {cargandoDatosIniciales ? (
-                <span className="inline-block w-3 h-2.5 bg-slate-700/60 rounded animate-pulse" />
-              ) : (
-                <AnimatePresence mode="popLayout">
-                  <motion.span
-                    key={tareasColumna.length}
-                    initial={{ opacity: 0, y: -3 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: 3 }}
-                    transition={{ duration: 0.12 }}
-                    className="inline-block font-mono tabular-nums"
+            {col.id === '03_En_Proceso' && wipLimit !== undefined ? (
+              <div ref={wipPopoverRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    setWipPopoverAbierto((prev) => !prev);
+                  }}
+                  aria-expanded={wipPopoverAbierto}
+                  title={
+                    tareasColumna.length > wipLimit
+                      ? `Sobrecarga WIP (${tareasColumna.length}/${wipLimit}) — Clic para ajustar límite`
+                      : `Límite WIP activo (${tareasColumna.length}/${wipLimit}) — Clic para ajustar`
+                  }
+                  className={`px-2 py-0.5 rounded-md font-mono tabular-nums text-[11px] font-medium leading-none border transition-colors cursor-pointer ${
+                    tareasColumna.length > wipLimit
+                      ? 'text-amber-400 bg-amber-500/10 border-amber-500/30'
+                      : 'bg-white/[0.08] text-slate-200 border-white/[0.08] hover:border-sky-500/35'
+                  }`}
+                >
+                  {cargandoDatosIniciales ? (
+                    <span className="inline-block w-5 h-2.5 bg-slate-700/60 rounded animate-pulse" />
+                  ) : (
+                    <span>
+                      {tareasColumna.length}/{wipLimit}
+                    </span>
+                  )}
+                </button>
+
+                {wipPopoverAbierto && onActualizarWipLimit && (
+                  <div
+                    role="dialog"
+                    aria-label="Configurar límite WIP"
+                    className="motion-ios-popover absolute left-0 top-[calc(100%+6px)] z-40 p-2.5 rounded-xl bg-[#0D1526] border border-slate-800/60 shadow-xl min-w-[168px] space-y-2"
                   >
-                    {tareasColumna.length}
-                  </motion.span>
-                </AnimatePresence>
-              )}
-            </span>
+                    <span className="block text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                      Límite WIP (En Proceso)
+                    </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        disabled={wipLimit <= 1}
+                        onClick={() => {
+                          triggerHaptic('selection');
+                          onActualizarWipLimit(Math.max(1, wipLimit - 1));
+                        }}
+                        aria-label="Reducir límite WIP"
+                        className="min-h-[36px] min-w-[36px] rounded-lg bg-[#040711]/70 hover:bg-slate-800/80 border border-slate-800 text-slate-200 disabled:opacity-40 flex items-center justify-center cursor-pointer active:scale-95 transition"
+                      >
+                        <Minus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                      <span className="font-mono tabular-nums text-sm font-bold text-sky-300">
+                        {wipLimit}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={wipLimit >= 12}
+                        onClick={() => {
+                          triggerHaptic('selection');
+                          onActualizarWipLimit(Math.min(12, wipLimit + 1));
+                        }}
+                        aria-label="Aumentar límite WIP"
+                        className="min-h-[36px] min-w-[36px] rounded-lg bg-[#040711]/70 hover:bg-slate-800/80 border border-slate-800 text-slate-200 disabled:opacity-40 flex items-center justify-center cursor-pointer active:scale-95 transition"
+                      >
+                        <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <span className="bg-white/[0.08] text-slate-200 border border-white/[0.08] px-2 py-0.5 rounded-md font-mono tabular-nums text-[11px] font-medium leading-none shrink-0">
+                {cargandoDatosIniciales ? (
+                  <span className="inline-block w-3 h-2.5 bg-slate-700/60 rounded animate-pulse" />
+                ) : (
+                  <AnimatePresence mode="popLayout">
+                    <motion.span
+                      key={tareasColumna.length}
+                      initial={{ opacity: 0, y: -3 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 3 }}
+                      transition={{ duration: 0.12 }}
+                      className="inline-block font-mono tabular-nums"
+                    >
+                      {tareasColumna.length}
+                    </motion.span>
+                  </AnimatePresence>
+                )}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -387,6 +509,18 @@ const ColumnaKanbanComponent: React.FC<ColumnaKanbanProps> = ({
                     onMoverTareaAEstado={onMoverTareaAEstado}
                     onArchivarTarea={onArchivarTarea}
                     onEliminarTarea={onEliminarTarea}
+                    onReprogramarFecha={onReprogramarFecha}
+                    bloqueoInfo={bloqueosPorTarea?.get(tar.id)}
+                    onEnfocarTareaBloqueante={onEnfocarTareaBloqueante}
+                    onIrACalendario={onIrACalendario}
+                    onIrAHitoWBS={onIrAHitoWBS}
+                    onIniciarPomodoro={onIniciarPomodoro}
+                    pomodoroActivoEnEstaTarjeta={Boolean(
+                      pomodoroTareaActivaId && pomodoroTareaActivaId === tar.id
+                    )}
+                    pomodoroEnEjecucion={pomodoroEnEjecucion}
+                    onConvertirAHabito={onConvertirAHabito}
+                    onConvertirAIdea={onConvertirAIdea}
                   />
                 </motion.div>
               );

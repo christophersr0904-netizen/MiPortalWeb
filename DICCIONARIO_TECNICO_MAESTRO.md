@@ -12594,3 +12594,28 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **39/39 suites aprobadas (428/428 tests en verde)**, incluyendo 5 nuevas pruebas unitarias en `src/services/__tests__/syncManager.test.ts`.
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-D_11cKba.js` en **337.97 kB** / `gzip: 83.99 kB` < 500 kB).
+
+---
+
+### [REQ-FIX-SEED-FLASH-01: Erradicar Re-Inyección de `seedPmo.json` y Parpadeo de Proyectos/Tareas Fantasma al Recargar] (Fase 8.88)
+
+#### 1. Causa Raíz del Parpadeo de ~1 Segundo en `F5`
+- En cada arranque, `App.tsx` invocaba `inicializarDatosSemillaSiVacio()` antes de `syncManager.sincronizarTodo()`.
+- `inicializarDatosSemillaSiVacio()` en `src/db/db.ts` comprobaba tabla por tabla `if (count === 0)` sin validar si el entorno usa Supabase real ni si el usuario ya se había sincronizado antes. Cuando el usuario tenía 0 proyectos, 0 hitos o 0 tareas (al haber borrado los datos demo), re-inyectaba los 13 proyectos (`p0000...`), 47 hitos (`h0000...`) y 59 tareas (`t0000...`) de `seedPmo.json` con `sync_status: 'synced'`, provocando su aparición inmediata vía `useLiveQuery`.
+- ~1 segundo después, `syncManager.descargarDatosDescendientes()` aplicaba diffing de hard-deletes contra Supabase y los eliminaba con `bulkDelete`, dejando la tabla en 0 nuevamente y repitiendo el parpadeo en cada recarga. Además, el puente local (`guardarSnapshotEnPuenteLocal` / `cargarSnapshotDesdePuenteLocal`) no filtraba IDs semilla sintéticos.
+
+#### 2. Intervenciones Aplicadas
+- **`src/db/db.ts`:**
+  - Exportados `LS_SEED_DISABLED_KEY` (`pmo_cloud_synced_no_seed_v1`), `esIdSemillaSintetico()`, `tieneSupabaseRealConfigurado()`, `marcarCuentaSincronizadaSinSemilla()`, `debeOmitirSiembraInicial()` y `purgarRegistrosSemillaSinteticos()`.
+  - `inicializarDatosSemillaSiVacio()` omite toda siembra demo si la cuenta tiene Supabase real configurado o si ya sincronizó previamente, ejecutando en su lugar `purgarRegistrosSemillaSinteticos()` sobre `db.proyectos`, `db.hitos_wbs` y `db.tareas` (y en modo offline/mock jamás vuelve a sembrar tablas individuales si el almacén ya tuvo registros).
+- **`src/services/syncManager.ts`:**
+  - Reutiliza y re-exporta `esIdSemillaSintetico` desde `../db/db`.
+  - Tras `descargarDatosDescendientes()`, persiste `marcarCuentaSincronizadaSinSemilla()` y ejecuta `purgarRegistrosSemillaSinteticos()`.
+  - Filtra IDs semilla sintéticos en `guardarSnapshotEnPuenteLocal()` y `cargarSnapshotDesdePuenteLocal()` para evitar re-hidratación desde `local_pmo_store.json`.
+- **Verificación de Vistas (`App.tsx`, `ViewKanban.tsx`, `ViewPortafolio.tsx`, `useKanbanBoard.ts`):** Confirmado 0 estado inicial hardcodeado con datos demo (100% `useLiveQuery`).
+
+#### 3. Certificación QA
+- **Cero Coerciones `any`:** Verificado en `src/db/db.ts` y `src/services/syncManager.ts` (`ZERO_ANY_OK`).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **39/39 suites aprobadas (430/430 tests en verde)**, incluyendo 2 nuevas pruebas unitarias en `src/services/__tests__/syncManager.test.ts`.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-CCYyqEok.js` en **339.33 kB** / `gzip: 84.32 kB` < 500 kB).

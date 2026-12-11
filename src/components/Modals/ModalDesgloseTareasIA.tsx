@@ -326,10 +326,10 @@ export const ModalDesgloseTareasIA: React.FC<ModalDesgloseTareasIAProps> = ({
     );
   };
 
-  const actualizarCampo = (
+  const actualizarCampo = <K extends keyof TareaPropuestaIA>(
     id: string,
-    campo: keyof TareaPropuestaIA,
-    valor: any
+    campo: K,
+    valor: TareaPropuestaIA[K]
   ) => {
     setTareasPropuestas((prev) =>
       prev.map((t) => (t.id === id ? { ...t, [campo]: valor } : t))
@@ -396,7 +396,7 @@ export const ModalDesgloseTareasIA: React.FC<ModalDesgloseTareasIAProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200"
+      className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           abortStream();
@@ -404,7 +404,7 @@ export const ModalDesgloseTareasIA: React.FC<ModalDesgloseTareasIAProps> = ({
         }
       }}
     >
-      <div className="w-full max-w-3xl max-h-[92dvh] rounded-2xl bg-[#0D1526]/95 border border-slate-800/80 shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.12)] flex flex-col overflow-hidden">
+      <div className="w-full max-w-3xl max-h-[92dvh] sm:max-h-[88dvh] rounded-2xl bg-[#0D1526]/95 border border-slate-800/80 shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.12)] flex flex-col overflow-hidden">
         {/* Cabecera Bento con Contexto del Paquete */}
         <div className="px-5 py-3.5 sm:py-4 border-b border-slate-800/80 flex items-center justify-between bg-slate-950/60 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -600,7 +600,7 @@ export const ModalDesgloseTareasIA: React.FC<ModalDesgloseTareasIAProps> = ({
         </div>
 
         {/* Footer Bento de Aprobación */}
-        <div className="px-5 py-3.5 border-t border-slate-800/80 bg-slate-950/60 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-3.5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-slate-800/80 bg-slate-950/60 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3">
             <span className="text-xs font-semibold text-slate-400">
               Lote Validado:

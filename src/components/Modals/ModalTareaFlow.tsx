@@ -8,8 +8,9 @@
  * ============================================================================
  */
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { ModalMotionShell } from '../UI/ModalMotionShell';
+import { ModalDoDAdvertencia } from './ModalDoDAdvertencia';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import {
   X,
@@ -64,7 +65,14 @@ export {
 
 export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
   const { isOpen, onClose, tareaId } = props;
+  const [tabMovil, setTabMovil] = useState<'TAREA' | 'PLANIFICACION'>('TAREA');
   useBodyScrollLock(isOpen);
+
+  useEffect(() => {
+    if (isOpen) {
+      setTabMovil('TAREA');
+    }
+  }, [isOpen, tareaId]);
 
   const {
     isSaving,
@@ -78,6 +86,11 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
     setEstado,
     proyectoCodigo,
     setProyectoCodigo,
+    proyectosSecundariosCodigos,
+    agregarProyectoSecundario,
+    quitarProyectoSecundario,
+    opcionesProyectosSecundarios,
+    proyectosLista,
     hitoCodigo,
     setHitoCodigo,
     idDependencia,
@@ -143,7 +156,10 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
     eliminarSubtarea,
     handleGuardar,
     handleArchivar,
-    handleEliminar
+    handleEliminar,
+    dodAdvertenciaModal,
+    cerrarDodAdvertenciaModal,
+    confirmarGuardarConOverrideDoD
   } = useTareaForm(props);
 
   return (
@@ -152,14 +168,22 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
       onClose={onClose}
       id="modal-tarea-flow"
       cardId="modal-tarea-flow-card"
-      backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      cardClassName="w-full max-w-5xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-2xl border border-slate-800/80 bg-[#0D1526] shadow-2xl relative overflow-hidden"
+      backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
+      cardClassName="w-full max-w-5xl h-[100dvh] md:h-auto md:max-h-[88vh] flex flex-col rounded-none md:rounded-2xl border border-slate-800/80 bg-[#0D1526] shadow-2xl relative overflow-hidden"
+      portalSiblings={
+        <ModalDoDAdvertencia
+          isOpen={Boolean(dodAdvertenciaModal)}
+          onClose={cerrarDodAdvertenciaModal}
+          onConfirmar={() => void confirmarGuardarConOverrideDoD()}
+          tareaCodigo={codigoLegado || tareaExistente?.codigo_legado || 'NUEVA TAREA'}
+          tareaNombre={nombre.trim() || tareaExistente?.nombre_tarea_actividad || 'Tarea'}
+          pendientes={dodAdvertenciaModal?.pendientes || 0}
+          total={dodAdvertenciaModal?.total || 0}
+        />
+      }
     >
-        {/* DRAG HANDLE MÓVIL */}
-        <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto my-2.5 block sm:hidden shrink-0" />
-
         {/* 1. CABECERA SUPERIOR */}
-        <div className="px-5 sm:px-6 py-3 border-b border-slate-800/80 shrink-0 space-y-2.5 bg-[#0A101D]">
+        <div className="px-4 sm:px-6 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] md:pt-3 pb-3 border-b border-slate-800/80 shrink-0 space-y-2.5 bg-[#0A101D]">
           {/* Fila 1: Código Interactivo, Estado Selector y Botón Cerrar */}
           <div className="flex items-center justify-between gap-2.5 w-full">
             <div className="flex items-center gap-2 flex-wrap min-w-0 flex-1">
@@ -267,7 +291,52 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
           </div>
         </div>
 
-        {/* 2. CUERPO SPLIT (2 COLUMNAS LINEAR) */}
+        {/* BARRA DE PESTAÑAS MÓVIL (<768px) — REQ-KANBAN-03 */}
+        <div
+          role="tablist"
+          aria-label="Secciones de la tarea"
+          className="flex md:hidden shrink-0 border-b border-slate-800/40 bg-[#0D1526]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tabMovil === 'TAREA'}
+            onClick={() => setTabMovil('TAREA')}
+            className={`min-h-[44px] flex-1 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 relative transition-colors cursor-pointer ${
+              tabMovil === 'TAREA'
+                ? 'text-sky-300 bg-sky-950/30'
+                : 'text-slate-400 hover:text-sky-300'
+            }`}
+          >
+            <span>Tarea y Pasos</span>
+            {totalSubtareas > 0 && (
+              <span className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-300">
+                {completadasSubtareas}/{totalSubtareas}
+              </span>
+            )}
+            {tabMovil === 'TAREA' && (
+              <span className="absolute bottom-0 inset-x-4 h-[2px] rounded-full bg-sky-400" />
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tabMovil === 'PLANIFICACION'}
+            onClick={() => setTabMovil('PLANIFICACION')}
+            className={`min-h-[44px] flex-1 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 relative transition-colors cursor-pointer ${
+              tabMovil === 'PLANIFICACION'
+                ? 'text-sky-300 bg-sky-950/30'
+                : 'text-slate-400 hover:text-sky-300'
+            }`}
+          >
+            <span>Planificación y Costos</span>
+            {tabMovil === 'PLANIFICACION' && (
+              <span className="absolute bottom-0 inset-x-4 h-[2px] rounded-full bg-sky-400" />
+            )}
+          </button>
+        </div>
+
+        {/* 2. CUERPO SPLIT (2 COLUMNAS LINEAR EN DESKTOP / PESTAÑAS EN MÓVIL) */}
         {tareaId !== null && tareaExistente === undefined ? (
           <div className="flex-1 flex flex-col items-center justify-center p-12 space-y-3 min-h-[300px]">
             <div className="w-8 h-8 border-2 border-sky-500 border-t-transparent rounded-full animate-spin" />
@@ -276,7 +345,7 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
         ) : (
           <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
             {/* A. COLUMNA IZQUIERDA — LIENZO DE TRABAJO */}
-            <div className="flex-1 min-w-0 overflow-y-auto p-5 sm:p-6 space-y-5 custom-scrollbar">
+            <div className={`${tabMovil === 'TAREA' ? 'flex' : 'hidden'} md:flex flex-1 min-w-0 min-h-0 flex-col overflow-y-auto p-5 sm:p-6 space-y-5 custom-scrollbar`}>
               {/* 1. Descripción y Especificaciones Técnicas */}
               <div className="space-y-1.5">
                 <label className="block font-bold text-xs text-slate-400">
@@ -435,7 +504,7 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
             </div>
 
             {/* B. COLUMNA DERECHA — INSPECTOR DE PROPIEDADES */}
-            <div className="w-full md:w-[350px] lg:w-[380px] shrink-0 bg-[#080E1C]/80 border-t md:border-t-0 md:border-l border-slate-800/80 overflow-y-auto p-4 sm:p-5 space-y-4 custom-scrollbar">
+            <div className={`${tabMovil === 'PLANIFICACION' ? 'flex' : 'hidden'} md:flex w-full md:w-[350px] lg:w-[380px] flex-1 md:flex-none md:shrink-0 min-h-0 flex-col bg-[#080E1C]/80 border-t md:border-t-0 md:border-l border-slate-800/80 overflow-y-auto p-4 sm:p-5 space-y-4 custom-scrollbar`}>
               {/* 1. Contexto WBS */}
               <div className="space-y-3 p-3 bg-[#0D1526]/80 rounded-xl border border-slate-800/70">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5 pb-1 border-b border-slate-800/60">
@@ -452,6 +521,60 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                   opciones={opcionesProyectosCobalt}
                   placeholder="Sin proyecto / Tarea suelta"
                 />
+                {/* TAREAS MULTI-PROYECTO: También aplica a otros proyectos (REQ-PORTAFOLIO-07) */}
+                <div className="space-y-1.5 pt-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                    <Link2 className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} />
+                    <span>También aplica a otros proyectos</span>
+                  </span>
+                  {proyectosSecundariosCodigos.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {proyectosSecundariosCodigos.map((cod) => {
+                        const proy = proyectosLista.find((p) => p.codigo_legado === cod);
+                        return (
+                          <span
+                            key={cod}
+                            className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-lg bg-sky-500/15 border border-sky-500/35 text-sky-200 text-[11px] max-w-full"
+                          >
+                            <span className="font-mono tabular-nums text-[10px] font-bold text-sky-300 shrink-0">
+                              {cod}
+                            </span>
+                            {proy?.nombre_proyecto && (
+                              <span className="truncate max-w-[140px] text-slate-200">
+                                {proy.nombre_proyecto}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => quitarProyectoSecundario(cod)}
+                              aria-label={`Quitar vínculo con ${cod}`}
+                              className="min-h-[24px] min-w-[24px] rounded hover:bg-sky-400/20 text-sky-300 inline-flex items-center justify-center cursor-pointer shrink-0"
+                            >
+                              <X className="w-3 h-3" strokeWidth={2} />
+                            </button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {opcionesProyectosSecundarios.length > 0 && (
+                    <select
+                      aria-label="Vincular tarea a otro proyecto"
+                      value=""
+                      onChange={(e) => {
+                        if (e.target.value) agregarProyectoSecundario(e.target.value);
+                      }}
+                      className="w-full min-h-[36px] rounded-lg bg-[#040711] border border-slate-800/80 px-2.5 text-[11px] text-slate-300 focus:outline-none focus:border-sky-500/60"
+                    >
+                      <option value="">+ Vincular otro proyecto...</option>
+                      {opcionesProyectosSecundarios.map((p) => (
+                        <option key={p.id} value={p.codigo_legado}>
+                          {p.codigo_legado} · {p.nombre_proyecto}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
                 <SelectIconicoCobalt
                   label="Paquete de Trabajo / Hito WBS"
                   valor={hitoCodigo}
@@ -911,7 +1034,7 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
             <button
               type="button"
               disabled={isSaving}
-              onClick={handleGuardar}
+              onClick={() => void handleGuardar()}
               className="h-10 px-5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 shadow-[0_0_20px_rgba(56,189,248,0.25)] hover:shadow-[0_0_25px_rgba(56,189,248,0.4)] active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed disabled:active:scale-100 transition-[transform,box-shadow,opacity] duration-150 flex items-center justify-center cursor-pointer"
             >
               {isSaving ? (

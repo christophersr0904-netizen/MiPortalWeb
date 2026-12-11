@@ -43,6 +43,8 @@ export interface ModalIngresoProps {
   onClose: () => void;
   ingresoEditar?: IngresoRecord | null;
   initialSlot?: CalendarSlotPrefill | null;
+  initialProyectoId?: string | null;
+  initialProyectoCodigo?: string | null;
   onGuardadoExitoso?: (ingreso: IngresoRecord) => void;
 }
 
@@ -51,6 +53,8 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
   onClose,
   ingresoEditar,
   initialSlot = null,
+  initialProyectoId = null,
+  initialProyectoCodigo = null,
   onGuardadoExitoso
 }) => {
   useBodyScrollLock(isOpen);
@@ -106,6 +110,22 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
       setMoneda(ingresoEditar.moneda_original || 'PEN');
       setTipoCambio(ingresoEditar.tipo_cambio || 1.0);
       setCategoriaIngreso(ingresoEditar.categoria_ingreso || 'Sueldo_Nomina');
+      const refProy =
+        ingresoEditar.id_origen_vinculado ||
+        ingresoEditar.ID_Origen_Vinculado ||
+        ingresoEditar.id_proyecto ||
+        '';
+      if (refProy) {
+        const refNorm = refProy.trim().toUpperCase();
+        const proyMatch = listaProyectos.find(
+          (p) =>
+            p.codigo_legado.trim().toUpperCase() === refNorm ||
+            p.id.trim().toUpperCase() === refNorm
+        );
+        setProyectoAsociado(proyMatch ? proyMatch.codigo_legado || proyMatch.id : refProy);
+      } else {
+        setProyectoAsociado('PERSONAL');
+      }
       setFecha(ingresoEditar.fecha_ingreso || '');
       setHora(ingresoEditar.hora_inicio || '09:00');
       setCuentaDestino(ingresoEditar.cuenta_destino || 'BCP');
@@ -116,7 +136,18 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
       setMoneda('PEN');
       setTipoCambio(1.0);
       setCategoriaIngreso('Sueldo_Nomina');
-      setProyectoAsociado('PERSONAL');
+      const preseleccion = initialProyectoCodigo || initialProyectoId || '';
+      if (preseleccion) {
+        const preNorm = preseleccion.trim().toUpperCase();
+        const proyMatch = listaProyectos.find(
+          (p) =>
+            p.codigo_legado.trim().toUpperCase() === preNorm ||
+            p.id.trim().toUpperCase() === preNorm
+        );
+        setProyectoAsociado(proyMatch ? proyMatch.codigo_legado || proyMatch.id : preseleccion);
+      } else {
+        setProyectoAsociado('PERSONAL');
+      }
       const hoy = formatFechaIsoLocal(new Date());
       const fechaInicial = initialSlot?.fecha || hoy;
       setFecha(fechaInicial);
@@ -126,7 +157,7 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
       setCuentaDestino('BCP');
       setModoDual(fechaInicial > hoy ? 'PROGRAMADO' : 'REAL');
     }
-  }, [isOpen, ingresoEditar, initialSlot]);
+  }, [isOpen, ingresoEditar, initialSlot, initialProyectoId, initialProyectoCodigo, listaProyectos]);
 
   // Autoconmutar a PROGRAMADO si la fecha es futura
   const handleFechaChange = (nuevaFecha: string) => {
@@ -148,8 +179,24 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
     }
     setErrorMsg(null);
 
+    const esProyecto = proyectoAsociado !== 'PERSONAL' && Boolean(proyectoAsociado.trim());
+    const proySeleccionado = esProyecto
+      ? listaProyectos.find(
+          (p) =>
+            p.codigo_legado === proyectoAsociado ||
+            p.id === proyectoAsociado ||
+            p.codigo_legado.trim().toUpperCase() === proyectoAsociado.trim().toUpperCase()
+        )
+      : undefined;
+
     const payloadDatos: Partial<IngresoRecord> & { hora_inicio?: string } = {
-      tipo_origen: proyectoAsociado === 'PERSONAL' ? 'LIBRE_CORRIENTE' : 'PROYECTO',
+      tipo_origen: esProyecto ? 'PROYECTO' : 'LIBRE_CORRIENTE',
+      id_proyecto: esProyecto
+        ? proySeleccionado?.id || initialProyectoId || proyectoAsociado
+        : undefined,
+      id_origen_vinculado: esProyecto
+        ? proySeleccionado?.codigo_legado || initialProyectoCodigo || proyectoAsociado
+        : undefined,
       categoria_ingreso: categoriaIngreso,
       fecha_ingreso: fecha || formatFechaIsoLocal(new Date()),
       hora_inicio: hora || '09:00',

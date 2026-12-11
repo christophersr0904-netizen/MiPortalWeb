@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
+import { syncManager } from '../services/syncManager';
 import type { NotaRecord, VinculoEntidad } from '../types';
 import { normalizeNota } from '../utils/entityNormalizer';
 import { generateSafeUUID } from '../utils/uuidGenerator';
@@ -85,6 +86,8 @@ export async function vincularNotaAEntidad(
     sync_status: 'pending'
   });
 
+  syncManager.syncPendingRecords().catch(() => {});
+
   return true;
 }
 
@@ -116,6 +119,8 @@ export async function desvincularNotaDeEntidad(
     version: (nota.version || 1) + 1,
     sync_status: 'pending'
   });
+
+  syncManager.syncPendingRecords().catch(() => {});
 
   return true;
 }
@@ -167,5 +172,6 @@ export async function crearNotaConVinculo(
   };
 
   await db.notas.add(nuevaNota);
+  syncManager.syncPendingRecords().catch(() => {});
   return nuevaNota;
 }
