@@ -567,28 +567,11 @@ export const App: React.FC = () => {
       }
     };
 
-    // REQ-ARCH-75-EXEC: Refresco por Ciclo de Vida (Page Visibility / App Resume - Sprint 3)
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        syncManager.sincronizarTodo().catch((err) => {
-          console.warn('[App] Error al sincronizar en visibilitychange:', err);
-        });
-      }
-    };
-    const handleFocus = () => {
-      syncManager.sincronizarTodo().catch((err) => {
-        console.warn('[App] Error al sincronizar en window focus:', err);
-      });
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleFocus);
+    // Los listeners de ciclo de vida (focus / visibilitychange) se gestionan centralizadamente en syncManager.ts con cooldown de 60s
     window.addEventListener('pmo:abrir-entidad', handleAbrirEntidad);
 
     return () => {
       window.removeEventListener('pmo:abrir-entidad', handleAbrirEntidad);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleFocus);
     };
   }, []);
 
@@ -620,30 +603,35 @@ export const App: React.FC = () => {
   if (esModoHud || esWidgetNativo) {
     return (
       <CockpitErrorBoundary>
-        <div className="w-full h-full bg-transparent p-0 overflow-hidden flex flex-col font-sans select-none">
-          <Suspense fallback={null}>
-            <ViewErrorBoundary vistaNombre="Cockpit Diario">
-              <DailyCockpit
-                modoForzadoDesacoplado={true}
-                onCerrarDesacoplado={() => {
-                  if (esWidgetNativo && window.desktopWidget?.close) {
-                    window.desktopWidget.close();
-                  } else {
-                    setEsModoHud(false);
-                  }
-                }}
-              />
-            </ViewErrorBoundary>
-          </Suspense>
-          {asistenteAbierto && (
-            <Suspense fallback={null}>
-              <AsistenteIaModal
-                isOpen={asistenteAbierto}
-                onClose={() => setAsistenteAbierto(false)}
-              />
-            </Suspense>
-          )}
-        </div>
+        <UndoDeleteProvider>
+          <MotionConfig reducedMotion="user" transition={TRANSITION_VIEW}>
+            <div className="w-full h-full bg-transparent p-0 overflow-hidden flex flex-col font-sans select-none">
+              <Suspense fallback={null}>
+                <ViewErrorBoundary vistaNombre="Cockpit Diario">
+                  <DailyCockpit
+                    modoForzadoDesacoplado={true}
+                    onCerrarDesacoplado={() => {
+                      if (esWidgetNativo && window.desktopWidget?.close) {
+                        window.desktopWidget.close();
+                      } else {
+                        setEsModoHud(false);
+                      }
+                    }}
+                  />
+                </ViewErrorBoundary>
+              </Suspense>
+              {asistenteAbierto && (
+                <Suspense fallback={null}>
+                  <AsistenteIaModal
+                    isOpen={asistenteAbierto}
+                    onClose={() => setAsistenteAbierto(false)}
+                  />
+                </Suspense>
+              )}
+              <UndoToastContainer />
+            </div>
+          </MotionConfig>
+        </UndoDeleteProvider>
       </CockpitErrorBoundary>
     );
   }

@@ -11,12 +11,25 @@ contextBridge.exposeInMainWorld('desktopWidget', {
   isNative: true
 });
 
-// Heartbeat de coexistencia exclusiva para notificar al bus que el widget nativo está activo
+// Heartbeat único y liviano de coexistencia exclusiva con cleanup determinista (REQ-PERF-COCKPIT-F2)
 try {
   const channel = new BroadcastChannel('pmo_hud_bus');
-  setInterval(() => {
-    channel.postMessage({ type: 'DESKTOP_WIDGET_ALIVE', timestamp: Date.now() });
-  }, 1000);
-} catch (e) {
+  const heartbeatTimer = setInterval(() => {
+    try {
+      channel.postMessage({ type: 'DESKTOP_WIDGET_ALIVE', timestamp: Date.now() });
+    } catch {
+      // Ignorar si el canal fue cerrado
+    }
+  }, 2000);
+
+  window.addEventListener('beforeunload', () => {
+    clearInterval(heartbeatTimer);
+    try {
+      channel.close();
+    } catch {
+      // Ignorar al cerrar ventana
+    }
+  });
+} catch {
   // Ignorar si BroadcastChannel no está instanciado en este contexto
 }

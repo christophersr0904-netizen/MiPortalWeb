@@ -12502,3 +12502,71 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **39/39 suites aprobadas (419/419 tests al 100% verde)**.
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-DeMAvza6.js` en **336.15 kB** / `gzip: 83.43 kB`, **-125.58 kB** vs baseline pre-Motion `461.73 kB`; `vendor-motion-CZSe4PhS.js` en **136.59 kB** / `gzip: 45.25 kB`; `ViewCalendario-C7I5QdM7.js` en **87.21 kB**).
+
+---
+
+### [REQ-FIX-COCKPIT-CHECK-F1: Corrección Crítica de Check-in en Actividades y Tareas del Cockpit, Montaje de Modales/Toasts en Electron y Eliminación de Focus Storm] (Fase 8.84)
+
+#### 1. Modales Portalizados y Toasts Activos en Electron (`DailyCockpit.tsx` + `App.tsx`)
+- **`DailyCockpit.tsx`:** Extraído el bloque compartido `cockpitModals` (`<ModalTareaFlow>` y `<ModalDecisionMoraHabito>`) e inyectado también dentro del `return` de la rama `modoForzadoDesacoplado` (Electron / `?mode=hud`), desbloqueando el check-in de actividades recurrentes con mora (`fProg < fechaActual`) y el acceso al formulario completo desde Quick-Add.
+- **`App.tsx`:** En la rama HUD/Electron (`esModoHud || esWidgetNativo`), envuelto `<DailyCockpit>` en `<UndoDeleteProvider>` y `<MotionConfig reducedMotion="user" transition={TRANSITION_VIEW}>` y montado `<UndoToastContainer />` para que `mostrarToastCobalt` (confirmaciones, DoD y errores) sea visible dentro del widget nativo.
+
+#### 2. Check-in Canónico, Protección Anti-Focus Storm y Paridad de Horizonte (`useDailySchedule.ts` + `DailyCockpit.tsx` + `App.tsx`)
+- **`useDailySchedule.ts` (`ejecutarToggleItemAgenda`):**
+  - **Tareas:** Valida DoD de subtareas (`validarDoDSubtareas`) y delega en `actualizarTarea()` de `tareasService.ts` (incrementando `version`, propagando `fecha_completado` local y eliminando la escritura legacy `Estado_Tarea`).
+  - **Actividades / Hábitos:** Delega exclusivamente en `completarActividadPersonalLocal(...)`, erradicando el segundo `db.actividades_personales.update` redundante que inyectaba `Estado` legacy y `ultima_fecha_completado: ''`.
+  - **Secuenciación y Errores:** Ejecuta `await syncManager.syncPendingRecords()` seguido de `await syncManager.guardarSnapshotEnPuenteLocal()` dentro de `try/catch` con feedback vía `mostrarToastCobalt`.
+  - **Ventana Anti-Focus (5 s):** Exportados `marcarMutacionLocalCockpit()` y `huboMutacionLocalCockpitReciente(5000)`, consumidos por `handleFocus` en `DailyCockpit.tsx` para evitar que `cargarSnapshotDesdePuenteLocal()` sobrescriba check-ins recién ejecutados.
+  - **Paridad de Horizonte y Defaults:** Extraído `evaluarCompletadoHabitoEnFecha()` (impidiendo que `completadoHoy` marque fechas futuras en `MANANA`/`SEMANA`); soporte nativo para pilar vacío (`'Sin pilar'`) y proyecto vacío (`'Sin proyecto'`) sin forzar `'SALUD_DEPORTE'` ni `'PRO-001'`.
+- **`DailyCockpit.tsx`:** Añadido guard `toggleInFlightRef` anti doble-clic por `item.id` y `try/catch` en `handleToggle` y `handleConfirmarModoMoraCockpit`; Quick-Add de Tareas inicializa `proyectoQuickAdd` en `''` ("Sin proyecto") y usa enums canónicos (`prioridad_eisenhower: '01_P1_Alta'`, `nivel_energia_requerido: 'Media_Operativa'`).
+- **`App.tsx`:** Eliminados los listeners duplicados sin cooldown de `window.focus` y `visibilitychange`, delegando el refresco por ciclo de vida al cooldown de 60 s en `syncManager.ts`.
+- **Nota de Esquema Supabase (`syncPayloadSanitizer.ts`):** Verificado en migraciones SQL que `tareas` en Supabase no posee columna `fecha_completado` y que `sanitizarTareaInbound` ya preserva `localPrevio?.fecha_completado`, manteniendo intacto el contrato remoto (0 errores HTTP 400).
+
+#### 3. Certificación QA y Alcance
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **39/39 suites aprobadas (423/423 tests al 100% verde)** (+4 nuevos tests en `src/hooks/__tests__/useDailySchedule.test.ts` validando delegación de Tareas sin `Estado_Tarea`, delegación única de Actividades, paridad de `evaluarCompletadoHabitoEnFecha` en `MANANA`/`SEMANA` y ventana de protección de 5 s).
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-BOcSku47.js` en **335.81 kB** / `gzip: 83.35 kB` < 500 kB; `DailyCockpit-Ve-Yciuo.js` en **65.93 kB**; `dist/` actualizado para Electron).
+
+---
+
+### [REQ-PERF-COCKPIT-F2: Erradicación de 23 `any` en Stack Cockpit, Eliminación de Heartbeat/rAF Excesivo, Aislamiento `React.memo` del Pomodoro e Indicador de Sync en Header] (Fase 8.85)
+
+#### 1. Tipado Estricto Cero-`any` y Limpieza Estructural
+- **`useDailySchedule.ts` + `useCockpitPomodoro.ts` + `DailyCockpit.tsx`:** Erradicadas todas las coerciones `any` remanentes mediante interfaces estrictas (`WindowConWidgetYPiP`, `WindowConWebkitAudio`, `TareaConHorasLegacy`) y `getProp<string>(...)` (habilitando además la lectura de `notas_impedimentos` en el detalle de tarea del Cockpit).
+- **`DailyCockpit.tsx`:** Eliminado el bloque duplicado `if (!esEntornoEscritorioLocal())` y reemplazadas las claves React basadas en `Math.random()` en Checklist y Riel Horario 24H por claves deterministas `${item.tipo}-${item.id}-${item.fecha}-${item.horaInicio}`.
+
+#### 2. Optimización de Recursos, CPU y Renders en Electron
+- **Heartbeat Único (`desktop/preload.js` + `useCockpitPomodoro.ts`):** Eliminado el intervalo duplicado de 1 s en `useCockpitPomodoro.ts` que escribía en `localStorage` cada segundo (86,400 escrituras/día) sin consumidores; consolidado en `desktop/preload.js` (`BroadcastChannel('pmo_hud_bus')` a 2 s con cleanup en `beforeunload`).
+- **Reloj de Pared Único (`DailyCockpit.tsx`):** Eliminado el segundo `setInterval(..., 60000)` (`relojVivo`), derivando `horaActualH24`, `minutosTotales` y `horaActualAmPm` exclusivamente desde `horaActual` de `useDailySchedule`.
+- **Control de `requestAnimationFrame` (`SpotlightCard.tsx`):** Añadido array de dependencias explícito al `useEffect` de `wakeRef.current?.()` para evitar despertar `rAF` en cada render cuando las propiedades visuales del spotlight no cambian.
+- **Aislamiento `React.memo` (`DailyCockpit.tsx`):** Extraídos `CockpitPomodoroCard`, `CockpitBentoTareasList` y `CockpitBentoHabitosCard` con `React.memo` y handlers estables (`useCallback`), evitando que cada tick de 1 s del temporizador Pomodoro re-renderice las listas de tareas y hábitos.
+
+#### 3. Indicador y Control de Sincronización en Header (`DailyCockpit.tsx`)
+- Suscripción reactiva a `syncManager.subscribe(setEstadoSync)` e incorporación de botón compacto en el header con icono `RefreshCw` (`strokeWidth={1.75}`), punto de estado semántico (`synced` esmeralda, `syncing`/`reconnecting` celeste, `offline` ámbar, `error` rosa) y sincronización manual (`syncManager.sincronizarTodo()`) con feedback vía `mostrarToastCobalt`.
+
+#### 4. Certificación QA y Alcance
+- **Cero Coerciones `any` y Cero `Math.random()` en `key`:** Verificado estáticamente en `DailyCockpit.tsx`, `useDailySchedule.ts`, `useCockpitPomodoro.ts` y `SpotlightCard.tsx` (`ZERO_ANY_OK`, `ZERO_RANDOM_KEY_OK`).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **39/39 suites aprobadas (423/423 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-BDuamuFY.js` en **335.84 kB** / `gzip: 83.38 kB` < 500 kB; `DailyCockpit-BNC2JTe1.js` en **69.37 kB**; `useCockpitPomodoro-C-JWXkGK.js` reducido a **9.17 kB**; `dist/` actualizado para Electron).
+
+---
+
+### [REQ-UX-COCKPIT-IOS-F3: Sistema de Fluidez iOS (60–120 FPS) en Cockpit, Badges "+N más", Captura Rápida Multi-Entidad y Acceso Directo al Portal Web] (Fase 8.86)
+
+#### 1. Adopción de Motion iOS (60–120 FPS) en `DailyCockpit.tsx`
+- **3 *Sliding Pills* GPU exclusivos (`SPRING_IOS_TIGHT`):** Integrados indicadores deslizantes con `layoutId` únicos sin colisión global: `cockpit-modo-pill` (`BENTO | AGENDA`), `cockpit-horizonte-pill` (`Hoy | Mañana | Semana`) y `cockpit-agenda-vista-pill` (`Checklist | Riel Horario`).
+- **Popovers y Panel Desplegado:** Popovers de Duración y Sonido de `CockpitPomodoroCard` envueltos en `<AnimatePresence>` + `motion.div` (`DURATION_MICRO` `0.14s EASE_IOS` / salida `0.11s EASE_IOS_EXIT`, `transformOrigin: 'top right'`); eliminada la clase muerta `animate-in fade-in duration-200` del panel desplegado y sustituida por transición GPU `<AnimatePresence>` (`opacity` + `y`/`scale`).
+- **Feedback Táctil Sobrio:** Aplicado `.motion-ios-tactile` y micro-confirmación GPU (`SPRING_IOS_TIGHT`, `scale 0.85→1`) en checkboxes de tareas y hábitos, preservando intacta la memoización `React.memo` de `CockpitPomodoroCard`, `CockpitBentoTareasList` y `CockpitBentoHabitosCard`.
+
+#### 2. Reducción de Fricción Diaria y Acceso Directo al Portal Web
+- **Badges `+N más`:** Cuando haya >3 tareas o >8 hábitos en `BENTO`, se muestran badges interactivos `+{N} más` que saltan a `AGENDA` con el filtro correspondiente (`TAREAS` o `HABITOS`).
+- **Captura Rápida Multi-Entidad (`Tarea | Actividad | Nota`):** Selector compacto en el Quick-Add del Cockpit que permite crear Tareas (proyecto vacío por defecto, acceso a `ModalTareaFlow`), Actividades para hoy (pilar vacío `''`, `sync_status: 'pending'` + sync secuencial) o Notas rápidas (`db.notas` con etiqueta `cockpit` + `syncPendingRecords()`).
+- **Desacople en Checklist y Foco Seguro:** En la vista Checklist únicamente el botón de checkbox dispara `handleToggle` (evitando toggles accidentales sobre el texto); en el bloque de Foco actual, `setTareaFocoId(null)` solo se ejecuta si `handleToggle` retorna `true` (sin desvincular si se abre `ModalDecisionMoraHabito` o bloqueo DoD).
+- **Acceso Directo al Portal Web (`DailyCockpit.tsx` + `desktop/main.js`):** Botón `.motion-ios-tactile` (`ExternalLink`) en el header del Cockpit + actualización del menú System Tray en `desktop/main.js` hacia `process.env.MIPORTALWEB_URL || 'https://miportalweb-aft.pages.dev/'` junto con `setWindowOpenHandler` para delegar enlaces `http(s)` al navegador predeterminado del sistema.
+
+#### 3. Certificación QA y Balance Final del Plan Cockpit (Fases 1 a 3)
+- **Cero Coerciones `any`, Cero `animate-in` y Unicidad de `layoutId`:** Verificados estáticamente (`ZERO_ANY_OK`, `ZERO_DEAD_ANIMATE_IN_OK`, `DESKTOP_MAIN_SYNTAX_OK`, 0 colisiones de `layoutId` en todo `src/`).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **39/39 suites aprobadas (423/423 tests al 100% verde)**.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-BDhHf9mm.js` en **335.84 kB** / `gzip: 83.38 kB` < 500 kB; `DailyCockpit-B4X5uzMm.js` en **75.76 kB**; `dist/` actualizado para Electron).

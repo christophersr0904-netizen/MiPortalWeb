@@ -14,6 +14,13 @@ import { db } from '../db/db';
 import { syncManager } from '../services/syncManager';
 import { formatFechaIsoLocal } from '../utils/timeFormatters';
 import type { DailyScheduleItem } from './useDailySchedule';
+import type { TareaRecord } from '../types';
+
+interface WindowConWebkitAudio extends Window {
+  webkitAudioContext?: typeof AudioContext;
+}
+
+type TareaConHorasLegacy = TareaRecord & { Horas_Reales?: number };
 
 export type PerfilAlarma = 'zen' | 'digital' | 'cristal' | 'gong' | 'radar' | 'silencio';
 
@@ -33,7 +40,7 @@ export interface UseCockpitPomodoroProps {
 }
 
 export function useCockpitPomodoro({
-  esWidgetNativo = false,
+  esWidgetNativo: _esWidgetNativo = false,
   itemFocoActivo = null,
   pipWindow = null
 }: UseCockpitPomodoroProps = {}) {
@@ -152,25 +159,24 @@ export function useCockpitPomodoro({
     const itemFoco = itemFocoActivoRef.current;
     if (!itemFoco || itemFoco.tipo !== 'TAREA') return;
 
-    const tareaId = String((itemFoco.raw as any)?.id || itemFoco.id || '').trim();
+    const tareaId = String(itemFoco.raw?.id || itemFoco.id || '').trim();
     if (!tareaId) return;
 
     try {
-      const tareaActual = await db.tareas.get(tareaId);
+      const tareaActual = (await db.tareas.get(tareaId)) as TareaConHorasLegacy | undefined;
       if (!tareaActual) return;
 
       const horasPrevias =
-        Number((tareaActual as any).horas_reales ?? (tareaActual as any).Horas_Reales ?? 0) || 0;
+        Number(tareaActual.horas_reales ?? tareaActual.Horas_Reales ?? 0) || 0;
       const incrementoHoras = Math.round((duracionSegundos / 3600) * 100) / 100;
       const nuevasHorasReales = Math.round((horasPrevias + incrementoHoras) * 100) / 100;
       const nowIso = new Date().toISOString();
 
       await db.tareas.update(tareaId, {
         horas_reales: nuevasHorasReales,
-        Horas_Reales: nuevasHorasReales,
         sync_status: 'pending',
         updated_at: nowIso
-      } as any);
+      });
 
       syncManager.syncPendingRecords().catch(() => {});
       syncManager.guardarSnapshotEnPuenteLocal().catch(() => {});
@@ -331,7 +337,7 @@ export function useCockpitPomodoro({
     }
 
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx = window.AudioContext || (window as WindowConWebkitAudio).webkitAudioContext;
       if (!AudioCtx) return;
 
       cerrarAudioActivo();
@@ -585,38 +591,7 @@ export function useCockpitPomodoro({
     };
   }, [customMinutosAbierto, sonidoPopoverAbierto, pipWindow]);
 
-  // Heartbeat de emisión de presencia si esta ventana es el widget nativo de escritorio
-  useEffect(() => {
-    if (esWidgetNativo) {
-      let channel: BroadcastChannel | null = null;
-      try {
-        channel = new BroadcastChannel('pmo_hud_bus');
-      } catch (err) {
-        console.warn('[Cockpit HUD] Error al instanciar BroadcastChannel pmo_hud_bus:', err);
-      }
-
-      const interval = setInterval(() => {
-        if (channel) {
-          try {
-            channel.postMessage({ type: 'DESKTOP_WIDGET_ALIVE', timestamp: Date.now() });
-          } catch (err) {
-            console.debug('[Cockpit HUD] Error al emitir heartbeat por BroadcastChannel:', err);
-          }
-        }
-        try {
-          localStorage.setItem('pmo_desktop_widget_heartbeat', String(Date.now()));
-        } catch (err) {
-          console.debug('[Cockpit HUD] Error al persistir heartbeat en localStorage:', err);
-        }
-      }, 1000);
-
-      return () => {
-        clearInterval(interval);
-        if (channel) channel.close();
-      };
-    }
-  }, [esWidgetNativo]);
-
+  // Heartbeat de presencia delegado exclusivamente a desktop/preload.js (sin escrituras cada 1s a localStorage - REQ-PERF-COCKPIT-F2)
   return {
     pomodoroSegundos,
     pomodoroTotal,

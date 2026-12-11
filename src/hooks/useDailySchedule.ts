@@ -12,10 +12,154 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
 import { completarActividadPersonalLocal, type ModoResolucionMora } from '../services/habitosService';
+import { actualizarTarea } from '../services/tareasService';
 import { syncManager } from '../services/syncManager';
-import { esElementoArchivado, getProp } from '../utils/entityNormalizer';
+import { esElementoArchivado, getProp, validarDoDSubtareas } from '../utils/entityNormalizer';
 import { evaluarOcurrenciaEnFecha } from '../utils/recurrenceEngine';
+import { mostrarToastCobalt } from '../utils/toastCobalt';
 import type { TareaRecord, ActividadPersonal, GastoRecord, IngresoRecord, CuotaRecord } from '../types';
+
+let ultimoTimestampMutacionCockpitMs = 0;
+
+/**
+ * Registra el instante de la última mutación local iniciada desde el Cockpit
+ * para proteger contra sobrescrituras del puente local al recuperar el foco (REQ-FIX-COCKPIT-CHECK-F1).
+ */
+export function marcarMutacionLocalCockpit(nowMs: number = Date.now()): void {
+  ultimoTimestampMutacionCockpitMs = nowMs;
+}
+
+/**
+ * Retorna true si ocurrió una mutación local en el Cockpit dentro de la ventana de protección.
+ */
+export function huboMutacionLocalCockpitReciente(
+  ventanaMs: number = 5000,
+  nowMs: number = Date.now()
+): boolean {
+  return ultimoTimestampMutacionCockpitMs > 0 && nowMs - ultimoTimestampMutacionCockpitMs < ventanaMs;
+}
+
+/**
+ * Evaluación pura de cumplimiento de un hábito en una fecha específica del horizonte
+ * (HOY / MANANA / SEMANA), evitando propagar el check-in de hoy a fechas futuras.
+ */
+export function evaluarCompletadoHabitoEnFecha(params: {
+  esRutinaria: boolean;
+  estadoAct: string;
+  fProg: string;
+  fechaActual: string;
+  fechaItem: string;
+  completadoHoy: boolean;
+  histFechas: string[];
+}): boolean {
+  const { esRutinaria, estadoAct, fProg, fechaActual, fechaItem, completadoHoy, histFechas } = params;
+  if (esRutinaria) {
+    if (fechaItem === fechaActual) {
+      return completadoHoy || histFechas.includes(fechaItem) || (estadoAct === '04_Completado' && fProg === fechaItem);
+    }
+    return histFechas.includes(fechaItem) || (estadoAct === '04_Completado' && fProg === fechaItem);
+  }
+  return estadoAct === '04_Completado' || (fechaItem === fechaActual && completadoHoy) || histFechas.includes(fechaItem);
+}
+
+export interface ResultadoToggleCockpit {
+  ok: boolean;
+  bloqueadoDoD?: { pendientes: number; total: number };
+}
+
+/**
+ * Ejecuta el check-in/desmarcado canónico para cualquier ítem del Cockpit:
+ * - Tareas: valida DoD de subtareas y delega en `actualizarTarea` (sin escribir `Estado_Tarea` legacy).
+ * - Hábitos/Actividades: delega exclusivamente en `completarActividadPersonalLocal` (sin sobrescritura legacy).
+ * - Secuencia `syncPendingRecords()` -> `guardarSnapshotEnPuenteLocal()` con ventana de protección.
+ */
+export async function ejecutarToggleItemAgenda(
+  item: DailyScheduleItem,
+  fechaActual: string,
+  modoMora: ModoResolucionMora = 'AVANZAR_UN_PASO'
+): Promise<ResultadoToggleCockpit> {
+  const nowIso = new Date().toISOString();
+  const marcarCompletado = !item.completado;
+  const realId = item.raw?.id || item.id.split('_')[0];
+
+  marcarMutacionLocalCockpit();
+
+  try {
+    if (item.tipo === 'TAREA') {
+      if (marcarCompletado && db.subtareas_pasos && typeof db.subtareas_pasos.toArray === 'function') {
+        const subtareas = await db.subtareas_pasos.toArray().catch(() => []);
+        const dod = validarDoDSubtareas(item.codigoLegado, subtareas);
+        if (!dod.valido) {
+          mostrarToastCobalt(
+            `No puedes completar ${item.codigoLegado}: faltan ${dod.pendientes}/${dod.total} subtareas (DoD).`,
+            'warning',
+            3500
+          );
+          return {
+            ok: false,
+            bloqueadoDoD: { pendientes: dod.pendientes, total: dod.total }
+          };
+        }
+      }
+
+      const nuevoEstado = marcarCompletado ? '04_Completado' : '02_Por_Hacer';
+      await actualizarTarea(realId, {
+        estado_tarea: nuevoEstado,
+        fecha_completado: marcarCompletado ? fechaActual : ''
+      });
+    } else if (item.tipo === 'HABITO') {
+      const actRaw =
+        (db.actividades_personales && typeof db.actividades_personales.get === 'function'
+          ? await db.actividades_personales.get(realId).catch(() => undefined)
+          : undefined) || (item.raw as ActividadPersonal);
+      await completarActividadPersonalLocal(actRaw, marcarCompletado, modoMora);
+    } else if (item.tipo === 'GASTO') {
+      const nuevoEstado = marcarCompletado ? 'PAGADO' : 'PENDIENTE';
+      await db.gastos.update(realId, {
+        estado_pago: nuevoEstado,
+        fecha_ejecucion_real: marcarCompletado ? fechaActual : '',
+        sync_status: 'pending',
+        updated_at: nowIso
+      });
+    } else if (item.tipo === 'INGRESO') {
+      const nuevoEstado = marcarCompletado ? 'COBRADO' : 'PENDIENTE';
+      await db.ingresos.update(realId, {
+        estado_cobro: nuevoEstado,
+        fecha_ejecucion_real: marcarCompletado ? fechaActual : '',
+        sync_status: 'pending',
+        updated_at: nowIso
+      });
+    } else if (item.tipo === 'CUOTA') {
+      const nuevoEstado = marcarCompletado ? 'PAGADO' : 'PENDIENTE';
+      await db.cuotas.update(realId, {
+        estado_cuota: nuevoEstado,
+        sync_status: 'pending',
+        updated_at: nowIso
+      });
+    }
+
+    marcarMutacionLocalCockpit();
+  } catch (err) {
+    console.error('[useDailySchedule] Error al actualizar estado en Cockpit:', err);
+    mostrarToastCobalt('Error al actualizar estado. Intenta nuevamente.', 'error');
+    return { ok: false };
+  }
+
+  try {
+    await syncManager.syncPendingRecords();
+  } catch (syncErr) {
+    console.warn('[useDailySchedule] Error en syncPendingRecords tras toggle Cockpit:', syncErr);
+  }
+
+  try {
+    await syncManager.guardarSnapshotEnPuenteLocal();
+  } catch {
+    // Silencioso si el puente local 127.0.0.1:48123 no está disponible
+  }
+
+  marcarMutacionLocalCockpit();
+  return { ok: true };
+}
 
 export type HorizonteAgenda = 'HOY' | 'MANANA' | 'SEMANA';
 export type TipoItemAgenda = 'TAREA' | 'HABITO' | 'GASTO' | 'INGRESO' | 'CUOTA';
@@ -224,7 +368,8 @@ export function useDailySchedule(horizonte: HorizonteAgenda = 'HOY') {
       const nombreTarea = String(
         getProp(t, 'nombre_tarea_actividad', 'Nombre_Tarea_Actividad', 'nombre_tarea', 'nombre') ?? 'Tarea de Proyecto'
       );
-      const proyCod = String(getProp(t, 'proyecto_codigo', 'ID_Proyecto', 'idProyecto') ?? 'General');
+      const proyCodRaw = String(getProp(t, 'proyecto_codigo', 'ID_Proyecto', 'idProyecto') ?? '').trim();
+      const proyLabel = proyCodRaw || 'Sin proyecto';
       const prioRaw = String(getProp(t, 'prioridad_eisenhower', 'Prioridad_Eisenhower', 'prioridad') ?? '02_P2_Media');
       const prioLimpia = prioRaw.replace(/^\d+_/, '').replace(/_/g, ' ');
 
@@ -233,14 +378,14 @@ export function useDailySchedule(horizonte: HorizonteAgenda = 'HOY') {
         tipo: 'TAREA',
         codigoLegado,
         titulo: nombreTarea,
-        subtitulo: `${codigoLegado} · ${proyCod} · ${prioLimpia}`,
+        subtitulo: `${codigoLegado} · ${proyLabel} · ${prioLimpia}`,
         fecha: fechaEfectiva,
         horaInicio: horaIni,
         horaFin: horaFin,
         duracionMinutos: durMin,
         completado,
-        categoria: proyCod,
-        proyectoCodigo: proyCod,
+        categoria: proyLabel,
+        proyectoCodigo: proyCodRaw || undefined,
         prioridad: prioLimpia,
         nivelEnergia: String(getProp(t, 'nivel_energia_requerido', 'Nivel_Energia_Requerido') ?? 'Media_Operativa'),
         estadoEntidad: completado ? 'COMPLETADA' : 'PENDIENTE',
@@ -323,24 +468,33 @@ export function useDailySchedule(horizonte: HorizonteAgenda = 'HOY') {
       const codigoLegado = String(getProp(a, 'codigo_legado', 'ID_Actividad') ?? 'ACT-000');
       const nombreHabito = String(
         a.nombre_actividad ||
-        (a as any).nombre ||
-        (a as any).Nombre_Actividad ||
-        (a as any).Nombre ||
-        (a as any).titulo ||
-        (a as any).Titulo ||
-        (a as any).actividad ||
-        (a as any).descripcion ||
-        (a as any).nombre_tarea_actividad ||
-        getProp(a, 'nombre_actividad', 'Nombre_Actividad', 'Nombre', 'nombre') ||
+        getProp<string>(
+          a,
+          'nombre_actividad',
+          'nombre',
+          'Nombre_Actividad',
+          'Nombre',
+          'titulo',
+          'Titulo',
+          'actividad',
+          'descripcion',
+          'nombre_tarea_actividad'
+        ) ||
         'Hábito Personal'
       );
-      const catVida = String(getProp(a, 'categoria_vida', 'Categoria_Vida') ?? 'SALUD_DEPORTE');
-      const catVidaLimpia = catVida.replace(/_/g, ' ');
+      const catVidaRaw = String(getProp(a, 'categoria_vida', 'Categoria_Vida') ?? '').trim();
+      const catVidaLimpia = catVidaRaw ? catVidaRaw.replace(/_/g, ' ') : 'Sin pilar';
 
       for (const fechaItem of fechasAplicables) {
-        const completadoEnFecha = esRutinaria
-          ? (completadoHoy || histFechas.includes(fechaItem) || (estadoAct === '04_Completado' && fProg === fechaItem))
-          : (estadoAct === '04_Completado' || (fechaItem === fechaActual && completadoHoy) || histFechas.includes(fechaItem));
+        const completadoEnFecha = evaluarCompletadoHabitoEnFecha({
+          esRutinaria,
+          estadoAct,
+          fProg,
+          fechaActual,
+          fechaItem,
+          completadoHoy,
+          histFechas
+        });
 
         // Estado del ritmo base (desacoplado de hora de pared)
         let estadoRitmo: EstadoRitmoItem = 'PROXIMO_EN_ESPERA';
@@ -643,87 +797,16 @@ export function useDailySchedule(horizonte: HorizonteAgenda = 'HOY') {
     };
   }, [items, fechaActual, horaActual]);
 
-  // 5. Toggle de completado rápido Local-First para cualquier tipo de ente
-  const toggleCompletar = useCallback(async (item: DailyScheduleItem, modoMora: ModoResolucionMora = 'AVANZAR_UN_PASO') => {
-    const nowIso = new Date().toISOString();
-    const marcarCompletado = !item.completado;
-    const realId = (item.raw as any)?.id || item.id.split('_')[0];
-
-    if (item.tipo === 'TAREA') {
-      const nuevoEstado = marcarCompletado ? '04_Completado' : '02_Por_Hacer';
-      await db.tareas.update(realId, {
-        estado_tarea: nuevoEstado,
-        Estado_Tarea: nuevoEstado,
-        fecha_completado: marcarCompletado ? fechaActual : '',
-        sync_status: 'pending',
-        updated_at: nowIso
-      } as any);
-    } else if (item.tipo === 'HABITO') {
-      const actRaw = (await db.actividades_personales.get(realId)) || (item.raw as ActividadPersonal);
-      const res = await completarActividadPersonalLocal(actRaw, marcarCompletado, modoMora);
-      const fechaTarget = item.fecha || fechaActual;
-      const histActual = Array.isArray(res.actividadActualizada.historial_fechas)
-        ? [...res.actividadActualizada.historial_fechas]
-        : [];
-      const nuevoHist = marcarCompletado
-        ? histActual.includes(fechaTarget)
-          ? histActual
-          : [...histActual, fechaTarget]
-        : histActual.filter((f) => f !== fechaTarget);
-
-      await db.actividades_personales.update(realId, {
-        historial_fechas: nuevoHist,
-        ultima_fecha_completado:
-          marcarCompletado
-            ? fechaTarget === fechaActual
-              ? fechaActual
-              : res.actividadActualizada.ultima_fecha_completado || fechaTarget
-            : fechaTarget === fechaActual
-            ? ''
-            : res.actividadActualizada.ultima_fecha_completado,
-        Estado: res.actividadActualizada.estado,
-        sync_status: 'pending',
-        updated_at: nowIso
-      } as any);
-    } else if (item.tipo === 'GASTO') {
-      const nuevoEstado = marcarCompletado ? 'PAGADO' : 'PENDIENTE';
-      await db.gastos.update(realId, {
-        estado_pago: nuevoEstado,
-        Estado_Pago: nuevoEstado,
-        estado: nuevoEstado,
-        Estado: nuevoEstado,
-        modalidad: nuevoEstado,
-        Modalidad: nuevoEstado,
-        fecha_ejecucion_real: marcarCompletado ? fechaActual : '',
-        sync_status: 'pending',
-        updated_at: nowIso
-      } as any);
-    } else if (item.tipo === 'INGRESO') {
-      const nuevoEstado = marcarCompletado ? 'COBRADO' : 'PENDIENTE';
-      await db.ingresos.update(realId, {
-        estado_cobro: nuevoEstado,
-        Estado_Cobro: nuevoEstado,
-        estado: nuevoEstado,
-        Estado: nuevoEstado,
-        fecha_ejecucion_real: marcarCompletado ? fechaActual : '',
-        sync_status: 'pending',
-        updated_at: nowIso
-      } as any);
-    } else if (item.tipo === 'CUOTA') {
-      const nuevoEstado = marcarCompletado ? 'PAGADO' : 'PENDIENTE';
-      await db.cuotas.update(realId, {
-        estado_cuota: nuevoEstado,
-        Estado_Cuota: nuevoEstado,
-        estado: nuevoEstado,
-        Estado: nuevoEstado,
-        sync_status: 'pending',
-        updated_at: nowIso
-      } as any);
-    }
-
-    syncManager.syncPendingRecords().catch(() => {});
-    syncManager.guardarSnapshotEnPuenteLocal().catch(() => {});
-  }, [fechaActual]);
+  // 5. Toggle de completado rápido Local-First para cualquier tipo de ente (REQ-FIX-COCKPIT-CHECK-F1)
+  const toggleCompletar = useCallback(
+    async (
+      item: DailyScheduleItem,
+      modoMora: ModoResolucionMora = 'AVANZAR_UN_PASO'
+    ): Promise<ResultadoToggleCockpit> => {
+      return ejecutarToggleItemAgenda(item, fechaActual, modoMora);
+    },
+    [fechaActual]
+  );
 
   return {
     items,

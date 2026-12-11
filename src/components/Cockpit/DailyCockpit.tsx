@@ -8,8 +8,9 @@
  * ============================================================================
  */
 
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Clock,
   ListTodo,
@@ -26,6 +27,7 @@ import {
   Play,
   Pause,
   RotateCcw,
+  RefreshCw,
   Sparkles,
   LayoutGrid,
   Minimize2,
@@ -39,7 +41,9 @@ import {
   Link2,
   Repeat,
   BellRing,
-  Milestone
+  Milestone,
+  FileText,
+  Activity
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import SpotlightCard from '../SpotlightCard';
@@ -47,31 +51,685 @@ import { db } from '../../db/db';
 import {
   useDailySchedule,
   formatFechaIsoLocal,
+  marcarMutacionLocalCockpit,
+  huboMutacionLocalCockpitReciente,
   type HorizonteAgenda,
   type DailyScheduleItem
 } from '../../hooks/useDailySchedule';
-import { syncManager, esEntornoEscritorioLocal } from '../../services/syncManager';
+import { syncManager, esEntornoEscritorioLocal, type SyncState } from '../../services/syncManager';
 import { crearTarea } from '../../services/tareasService';
 import { ModalTareaFlow } from '../Modals/ModalTareaFlow';
 import { ModalDecisionMoraHabito } from '../Modals/ModalDecisionMoraHabito';
 import {
   useCockpitPomodoro,
-  PERFILES_ALARMA
+  PERFILES_ALARMA,
+  type PerfilAlarma
 } from '../../hooks/useCockpitPomodoro';
 import type { ModoResolucionMora } from '../../services/habitosService';
-import type { ActividadPersonal } from '../../types';
+import type { ActividadPersonal, NotaRecord } from '../../types';
 import {
   obtenerIdentificadoresWbs,
   resolverSiguienteTareaFoco,
-  formatearTiempoInvertido
+  formatearTiempoInvertido,
+  type IdentificadoresWbsItem
 } from './cockpitUiHelpers';
+import { generarCodigoCorrelativoSeguro, getProp } from '../../utils/entityNormalizer';
+import { generateSafeUUID } from '../../utils/uuidGenerator';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
+import {
+  DURATION_MICRO,
+  EASE_IOS,
+  EASE_IOS_EXIT,
+  SPRING_IOS_TIGHT
+} from '../../constants/motionPresets';
 
 const PRESETS_DURACION_FOCO = [10, 15, 25, 45, 60, 90] as const;
+const PORTAL_WEB_URL = 'https://miportalweb-aft.pages.dev/';
 
+type TipoQuickAddCockpit = 'TAREA' | 'ACTIVIDAD' | 'NOTA';
+
+interface WindowConWidgetYPiP extends Window {
+  IS_DESKTOP_WIDGET?: boolean;
+  documentPictureInPicture?: {
+    requestWindow: (options: { width: number; height: number }) => Promise<Window>;
+  };
+}
 
 const DRAG_REGION_STYLE: React.CSSProperties = { WebkitAppRegion: 'drag' } as unknown as React.CSSProperties;
 const NO_DRAG_REGION_STYLE: React.CSSProperties = { WebkitAppRegion: 'no-drag' } as unknown as React.CSSProperties;
+
+interface CockpitPomodoroCardProps {
+  tiempoExpirado: boolean;
+  focoActivoVisual: boolean;
+  pomodoroCorriendo: boolean;
+  pomodoroTotal: number;
+  tiempoPomodoroStr: string;
+  pctPomodoro: number;
+  perfilAlarma: PerfilAlarma;
+  metricasFocoHoy: { bloques: number; minutos: number };
+  tiempoInvertidoMin: number;
+  itemFocoActivo: DailyScheduleItem | null;
+  wbsItemFocoActivo: IdentificadoresWbsItem | null;
+  pendientesFocoCount: number;
+  customMinutosAbierto: boolean;
+  setCustomMinutosAbierto: React.Dispatch<React.SetStateAction<boolean>>;
+  inputMinutosCustom: string;
+  setInputMinutosCustom: React.Dispatch<React.SetStateAction<string>>;
+  customPopoverRef: React.RefObject<HTMLDivElement | null>;
+  sonidoPopoverAbierto: boolean;
+  setSonidoPopoverAbierto: React.Dispatch<React.SetStateAction<boolean>>;
+  sonidoPopoverRef: React.RefObject<HTMLDivElement | null>;
+  onTogglePomodoro: () => void;
+  onResetPomodoro: () => void;
+  onSetPresetPomodoro: (mins: number) => void;
+  onAplicarMinutosCustom: () => void;
+  onCambiarPerfilAlarma: (perfil: PerfilAlarma) => void;
+  onReproducirAlarmaFin: (perfil?: PerfilAlarma, repeticiones?: number) => Promise<void>;
+  onCerrarAudioActivo: () => void;
+  onCompletarFoco: (item: DailyScheduleItem, e: React.MouseEvent) => void;
+  onCambiarTareaFoco: () => void;
+  onDesvincularTareaFoco: () => void;
+  onVincularTareaFoco: () => void;
+}
+
+/** Subcomponente memoizado del Temporizador Pomodoro (REQ-PERF-COCKPIT-F2) */
+const CockpitPomodoroCard = React.memo<CockpitPomodoroCardProps>(({
+  tiempoExpirado,
+  focoActivoVisual,
+  pomodoroCorriendo,
+  pomodoroTotal,
+  tiempoPomodoroStr,
+  pctPomodoro,
+  perfilAlarma,
+  metricasFocoHoy,
+  tiempoInvertidoMin,
+  itemFocoActivo,
+  wbsItemFocoActivo,
+  pendientesFocoCount,
+  customMinutosAbierto,
+  setCustomMinutosAbierto,
+  inputMinutosCustom,
+  setInputMinutosCustom,
+  customPopoverRef,
+  sonidoPopoverAbierto,
+  setSonidoPopoverAbierto,
+  sonidoPopoverRef,
+  onTogglePomodoro,
+  onResetPomodoro,
+  onSetPresetPomodoro,
+  onAplicarMinutosCustom,
+  onCambiarPerfilAlarma,
+  onReproducirAlarmaFin,
+  onCerrarAudioActivo,
+  onCompletarFoco,
+  onCambiarTareaFoco,
+  onDesvincularTareaFoco,
+  onVincularTareaFoco
+}) => {
+  const cardStyle = useMemo<React.CSSProperties>(
+    () =>
+      ({
+        '--spotlight-card-surface': tiempoExpirado ? 'rgba(245, 158, 11, 0.15)' : 'rgba(13, 21, 38, 0.92)',
+        '--spotlight-card-border': 'transparent',
+        '--spotlight-card-shadow': tiempoExpirado ? '0 0 28px rgba(245, 158, 11, 0.28)' : 'none'
+      }) as React.CSSProperties,
+    [tiempoExpirado]
+  );
+
+  return (
+    <SpotlightCard
+      spotlightColor={tiempoExpirado ? 'rgba(245, 158, 11, 0.28)' : 'rgba(56, 189, 248, 0.14)'}
+      proximity={0}
+      flare={false}
+      style={cardStyle}
+      className={`!rounded-xl !p-3.5 !overflow-visible transition-[border-color,box-shadow] duration-150 border ${
+        customMinutosAbierto || sonidoPopoverAbierto ? 'z-20' : ''
+      } ${
+        tiempoExpirado
+          ? 'border-amber-500 bg-amber-500/15 ring-2 ring-amber-500/40 shadow-[0_0_28px_rgba(245,158,11,0.28)]'
+          : focoActivoVisual
+          ? 'border-sky-500/60 ring-1 ring-sky-500/20'
+          : 'border-slate-800/80 hover:border-sky-500/40'
+      }`}
+    >
+      {/* Fila Superior: Vínculo Opcional 1-Clic o Chip Ultra-Compacto de Tarea + Métrica Numérica */}
+      <div className="flex items-center justify-between gap-2 mb-2 min-w-0">
+        {itemFocoActivo && wbsItemFocoActivo ? (
+          <>
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 px-2 py-0.5 rounded-lg bg-[#040711]/70 border border-slate-800/80">
+              <span className="text-[10px] font-mono font-bold text-sky-400 shrink-0">
+                {wbsItemFocoActivo.codigo}
+              </span>
+              <span className="truncate max-w-[160px] text-xs text-slate-200" title={itemFocoActivo.titulo}>
+                {itemFocoActivo.titulo}
+              </span>
+            </div>
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={(e) => onCompletarFoco(itemFocoActivo, e)}
+                className="w-6 h-6 min-w-0 min-h-0 rounded-md hover:bg-emerald-500/15 flex items-center justify-center transition-colors cursor-pointer"
+                title="Completar tarea"
+                aria-label="Completar tarea"
+              >
+                <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2} />
+              </button>
+              <button
+                type="button"
+                onClick={onCambiarTareaFoco}
+                disabled={pendientesFocoCount <= 1}
+                className="w-6 h-6 min-w-0 min-h-0 rounded-md hover:bg-slate-800/80 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                title="Cambiar tarea"
+                aria-label="Cambiar tarea"
+              >
+                <Repeat className="w-3 h-3 text-slate-400" strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
+                onClick={onDesvincularTareaFoco}
+                className="w-6 h-6 min-w-0 min-h-0 rounded-md hover:bg-rose-500/10 flex items-center justify-center transition-colors cursor-pointer text-slate-400 hover:text-rose-400"
+                title="Desvincular (Modo libre)"
+                aria-label="Desvincular (Modo libre)"
+              >
+                <X className="w-3 h-3" strokeWidth={1.75} />
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={onVincularTareaFoco}
+              disabled={pendientesFocoCount === 0}
+              title={pendientesFocoCount > 0 ? 'Vincular tarea (opcional)' : 'Sin tareas pendientes'}
+              className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border border-dashed border-slate-700 text-slate-400 hover:text-sky-400 hover:border-sky-500/40 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Link2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+              <span>Vincular</span>
+            </button>
+
+            <span className="inline-flex items-center gap-1 text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
+              <Target className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} />
+              <strong className="text-slate-200 font-bold">{metricasFocoHoy.bloques}</strong>
+              <span>·</span>
+              <strong className="text-slate-200 font-bold">{formatearTiempoInvertido(tiempoInvertidoMin)}</strong>
+            </span>
+          </>
+        )}
+      </div>
+
+      {/* Reloj Tabular Central con Alerta Ámbar de Alto Impacto al Expirar */}
+      <div className="flex items-center justify-between gap-2 my-1.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {tiempoExpirado ? (
+            <>
+              <BellRing className="w-5 h-5 text-amber-400 animate-bounce shrink-0" strokeWidth={2} />
+              <span className="font-mono tabular-nums text-3xl sm:text-4xl font-bold tracking-tight text-amber-400 animate-pulse">
+                00:00
+              </span>
+              <span className="text-xs font-bold tracking-widest text-amber-300 uppercase">
+                FINALIZADO
+              </span>
+            </>
+          ) : (
+            <span className="font-mono tabular-nums text-3xl sm:text-4xl font-bold tracking-tight text-slate-100">
+              {tiempoPomodoroStr}
+            </span>
+          )}
+        </div>
+
+        {itemFocoActivo && (
+          <span className="inline-flex items-center gap-1 text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
+            <Target className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} />
+            <strong className="text-slate-200 font-bold">{metricasFocoHoy.bloques}</strong>
+            <span>·</span>
+            <strong className="text-slate-200 font-bold">{formatearTiempoInvertido(tiempoInvertidoMin)}</strong>
+          </span>
+        )}
+      </div>
+
+      {/* Barra Ultra-Fina de Progreso */}
+      <div className="w-full h-1.5 rounded-full bg-slate-900 border border-slate-800/80 overflow-hidden mb-3">
+        <div
+          className={`h-full transition-[width] duration-300 ease-out ${
+            tiempoExpirado
+              ? 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.45)]'
+              : 'bg-sky-500 shadow-[0_0_8px_rgba(56,189,248,0.25)]'
+          }`}
+          style={{ width: `${tiempoExpirado ? 100 : pctPomodoro}%` }}
+        />
+      </div>
+
+      {/* Barra de Control Única y Compacta: 1 Botón Principal + 3 Micro-Iconos (36x36px) */}
+      <div className="flex items-center justify-between gap-2">
+        {tiempoExpirado ? (
+          <button
+            type="button"
+            onClick={onResetPomodoro}
+            title="Reiniciar"
+            aria-label="Reiniciar temporizador"
+            className="h-9 px-5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-[0_0_16px_rgba(245,158,11,0.4)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-4 h-4 shrink-0" strokeWidth={2} />
+            <span>Reiniciar</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onTogglePomodoro}
+            title={pomodoroCorriendo ? 'Pausar' : 'Iniciar'}
+            aria-label={pomodoroCorriendo ? 'Pausar temporizador' : 'Iniciar temporizador'}
+            className={`h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              pomodoroCorriendo
+                ? 'bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100'
+                : 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+            }`}
+          >
+            {pomodoroCorriendo ? (
+              <>
+                <Pause className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                <span>Pausar</span>
+              </>
+            ) : (
+              <>
+                <Play className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                <span>Iniciar</span>
+              </>
+            )}
+          </button>
+        )}
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {!tiempoExpirado && (
+            <button
+              type="button"
+              onClick={onResetPomodoro}
+              className="h-9 w-9 min-w-0 min-h-0 rounded-xl border border-slate-800/80 bg-[#0D1526] hover:border-sky-500/40 text-slate-400 hover:text-sky-400 flex items-center justify-center transition-colors cursor-pointer"
+              title="Reiniciar"
+              aria-label="Reiniciar"
+            >
+              <RotateCcw className="w-4 h-4" strokeWidth={1.75} />
+            </button>
+          )}
+
+          {/* Popover Duración */}
+          <div ref={customPopoverRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setInputMinutosCustom(String(Math.max(1, Math.round(pomodoroTotal / 60))));
+                setSonidoPopoverAbierto(false);
+                setCustomMinutosAbierto((v) => !v);
+              }}
+              className={`h-9 w-9 min-w-0 min-h-0 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                customMinutosAbierto
+                  ? 'border-sky-500/60 bg-sky-500/15 text-sky-300'
+                  : 'border-slate-800/80 bg-[#0D1526] hover:border-sky-500/40 text-slate-400 hover:text-sky-400'
+              }`}
+              title="Duración"
+              aria-label="Duración"
+              aria-expanded={customMinutosAbierto}
+            >
+              <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} />
+            </button>
+
+            <AnimatePresence>
+              {customMinutosAbierto && (
+                <motion.div
+                  key="popover-duracion-cockpit"
+                  role="dialog"
+                  aria-label="Duración personalizada del temporizador"
+                  initial={{ opacity: 0, scale: 0.97, y: -4 }}
+                  animate={{ opacity: 1, scale: 1, y: 0, transition: { duration: DURATION_MICRO, ease: EASE_IOS } }}
+                  exit={{ opacity: 0, scale: 0.97, y: -4, transition: { duration: 0.11, ease: EASE_IOS_EXIT } }}
+                  style={{ transformOrigin: 'top right' }}
+                  className="absolute right-0 top-full mt-1.5 w-52 bg-[#0D1526] border border-slate-700/80 rounded-xl p-2.5 shadow-lg z-30 space-y-2 will-change-[transform,opacity]"
+                >
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {PRESETS_DURACION_FOCO.map((mins) => {
+                      const activo = pomodoroTotal === mins * 60;
+                      return (
+                        <button
+                          key={mins}
+                          type="button"
+                          onClick={() => {
+                            onSetPresetPomodoro(mins);
+                            setCustomMinutosAbierto(false);
+                          }}
+                          className={`motion-ios-tactile h-7 min-h-0 px-2 rounded-lg font-mono tabular-nums text-xs border transition-colors cursor-pointer ${
+                            activo
+                              ? 'bg-sky-500/15 text-sky-300 border-sky-500/50 font-semibold'
+                              : 'bg-[#040711]/70 text-slate-300 border-slate-800/80 hover:border-sky-500/40 hover:text-sky-300'
+                          }`}
+                        >
+                          {mins}m
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 pt-1.5 border-t border-slate-800/80">
+                    <input
+                      type="number"
+                      min={1}
+                      max={180}
+                      value={inputMinutosCustom}
+                      onChange={(e) => setInputMinutosCustom(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          onAplicarMinutosCustom();
+                        }
+                        if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          setCustomMinutosAbierto(false);
+                        }
+                      }}
+                      autoFocus
+                      aria-label="Minutos personalizados"
+                      placeholder="min"
+                      className="flex-1 min-w-0 h-8 px-2 rounded-lg bg-[#040711]/80 border border-slate-800/80 focus:border-sky-500/50 text-xs font-mono tabular-nums text-slate-100 text-center outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={onAplicarMinutosCustom}
+                      className="motion-ios-tactile w-8 h-8 min-w-0 min-h-0 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                      title="Confirmar minutos"
+                      aria-label="Confirmar minutos"
+                    >
+                      <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* Popover Sonido (6 perfiles Web Audio API) */}
+          <div ref={sonidoPopoverRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setCustomMinutosAbierto(false);
+                setSonidoPopoverAbierto((v) => !v);
+              }}
+              className={`motion-ios-tactile h-9 w-9 min-w-0 min-h-0 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                sonidoPopoverAbierto
+                  ? 'border-sky-500/60 bg-sky-500/15 text-sky-300'
+                  : 'border-slate-800/80 bg-[#0D1526] hover:border-sky-500/40 text-slate-400 hover:text-sky-400'
+              }`}
+              title={`Sonido: ${PERFILES_ALARMA.find((p) => p.id === perfilAlarma)?.nombre || 'Campana Zen'}`}
+              aria-label="Sonido"
+              aria-expanded={sonidoPopoverAbierto}
+            >
+              {perfilAlarma === 'silencio' ? (
+                <VolumeX className="w-4 h-4" strokeWidth={1.75} />
+              ) : (
+                <Volume2 className="w-4 h-4" strokeWidth={1.75} />
+              )}
+            </button>
+
+            <AnimatePresence>
+              {sonidoPopoverAbierto && (
+                <motion.div
+                  key="popover-sonido-cockpit"
+                  role="menu"
+                  aria-label="Perfiles acústicos de alarma"
+                  initial={{ opacity: 0, scale: 0.97, y: -4 }}
+                  animate={{ opacity: 1, scale: 1, y: 0, transition: { duration: DURATION_MICRO, ease: EASE_IOS } }}
+                  exit={{ opacity: 0, scale: 0.97, y: -4, transition: { duration: 0.11, ease: EASE_IOS_EXIT } }}
+                  style={{ transformOrigin: 'top right' }}
+                  className="absolute right-0 top-full mt-1.5 w-52 bg-[#0D1526] border border-slate-700/80 rounded-xl p-1.5 shadow-lg z-30 space-y-0.5 font-sans will-change-[transform,opacity]"
+                >
+                  {PERFILES_ALARMA.map((perfil) => {
+                    const activo = perfilAlarma === perfil.id;
+                    return (
+                      <button
+                        key={perfil.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={activo}
+                        onClick={() => {
+                          onCambiarPerfilAlarma(perfil.id);
+                          if (perfil.id !== 'silencio') {
+                            void onReproducirAlarmaFin(perfil.id, 1);
+                          } else {
+                            onCerrarAudioActivo();
+                          }
+                        }}
+                        className={`motion-ios-tactile w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer border ${
+                          activo
+                            ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                            : 'text-slate-300 hover:bg-slate-800/70 hover:text-slate-100 border-transparent'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium truncate">{perfil.nombre}</div>
+                          <div className="text-[10px] text-slate-400 truncate">{perfil.detalle}</div>
+                        </div>
+                        {activo && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={2} />}
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+      </div>
+    </SpotlightCard>
+  );
+});
+CockpitPomodoroCard.displayName = 'CockpitPomodoroCard';
+
+interface CockpitBentoTareasListProps {
+  tresTareasClave: DailyScheduleItem[];
+  itemFocoActivoId: string | null;
+  onSeleccionarDetalle: (tarea: DailyScheduleItem) => void;
+  onToggle: (item: DailyScheduleItem, e?: React.MouseEvent) => Promise<boolean>;
+}
+
+/** Lista memoizada de Top 3 Tareas Clave para aislarlas del tick 1s del Pomodoro */
+const CockpitBentoTareasList = React.memo<CockpitBentoTareasListProps>(({
+  tresTareasClave,
+  itemFocoActivoId,
+  onSeleccionarDetalle,
+  onToggle
+}) => {
+  return (
+    <div className="space-y-2">
+      {tresTareasClave.length === 0 ? (
+        <div className="text-center py-3 text-xs text-slate-400 font-mono">
+          Sin tareas prioritarias para hoy
+        </div>
+      ) : (
+        tresTareasClave.map((tarea) => {
+          const wbs = obtenerIdentificadoresWbs(tarea);
+          const esEnFoco =
+            !tarea.completado &&
+            (itemFocoActivoId === tarea.id || tarea.estadoRitmo === 'FOCUS_ACTUAL');
+
+          return (
+            <div
+              key={tarea.id}
+              onClick={() => onSeleccionarDetalle(tarea)}
+              className={`group flex items-start justify-between gap-2 p-3.5 rounded-xl bg-[#0D1526]/90 border transition-colors cursor-pointer ${
+                tarea.completado
+                  ? 'border-slate-800/40 opacity-50'
+                  : esEnFoco
+                  ? 'border-sky-500/60 ring-1 ring-sky-500/20'
+                  : 'border-slate-800/80 hover:border-sky-500/40'
+              }`}
+              title="Clic para ver detalle de la tarea"
+            >
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void onToggle(tarea, e);
+                  }}
+                  title={tarea.completado ? 'Reabrir tarea' : 'Completar tarea'}
+                  aria-label={
+                    tarea.completado
+                      ? `Desmarcar ${tarea.titulo}`
+                      : `Completar ${tarea.titulo}`
+                  }
+                  className="motion-ios-tactile min-w-[36px] min-h-[36px] w-9 h-9 -ml-1.5 -mt-1 flex items-center justify-center rounded-lg hover:bg-slate-800/50 transition-colors cursor-pointer shrink-0"
+                >
+                  <motion.span
+                    key={tarea.completado ? 'done' : 'todo'}
+                    initial={{ scale: 0.85, opacity: 0.75 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    transition={SPRING_IOS_TIGHT}
+                    className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                      tarea.completado
+                        ? 'bg-emerald-500 border-emerald-400 text-slate-950 shadow-[0_0_8px_rgba(16,185,129,0.3)]'
+                        : 'bg-slate-900/90 border-slate-600 group-hover:border-sky-400 text-transparent'
+                    }`}
+                  >
+                    <Check className="w-3 h-3" strokeWidth={2.5} />
+                  </motion.span>
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-mono text-slate-400 truncate mb-0.5">
+                    {wbs.textoLinea}
+                  </div>
+                  <div
+                    className={`text-xs truncate transition-colors ${
+                      tarea.completado
+                        ? 'line-through text-slate-500'
+                        : 'text-slate-100 group-hover:text-white font-semibold'
+                    }`}
+                  >
+                    {tarea.titulo}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                  {tarea.horaInicio || 'Hoy'}
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-sky-400 transition-colors" />
+              </div>
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+});
+CockpitBentoTareasList.displayName = 'CockpitBentoTareasList';
+
+interface CockpitBentoHabitosCardProps {
+  habitosHoy: DailyScheduleItem[];
+  completadosHabitos: number;
+  totalHabitos: number;
+  colorRitmo: string;
+  porcentajeRitmo: number;
+  onToggle: (item: DailyScheduleItem, e?: React.MouseEvent) => Promise<boolean>;
+  onVerMasHabitos: () => void;
+}
+
+/** Cuadrícula memoizada de Hábitos Personales aislada del tick 1s del Pomodoro */
+const CockpitBentoHabitosCard = React.memo<CockpitBentoHabitosCardProps>(({
+  habitosHoy,
+  completadosHabitos,
+  totalHabitos,
+  colorRitmo,
+  porcentajeRitmo,
+  onToggle,
+  onVerMasHabitos
+}) => {
+  const habitosOcultosCount = Math.max(0, habitosHoy.length - 8);
+
+  return (
+    <div className="rounded-xl p-3.5 bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 transition-colors">
+      <div className="flex items-center justify-between mb-2.5">
+        <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+          <Sparkles className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
+          Hábitos Personales
+        </span>
+        <div className="flex items-center gap-1.5">
+          {habitosOcultosCount > 0 && (
+            <button
+              type="button"
+              onClick={onVerMasHabitos}
+              className="motion-ios-tactile px-2 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 transition-colors cursor-pointer"
+              title={`Ver los ${habitosHoy.length} hábitos de hoy en Agenda`}
+            >
+              +{habitosOcultosCount} más
+            </button>
+          )}
+          <span className="px-2 py-0.5 rounded-md text-[11px] font-mono tabular-nums font-bold bg-slate-900 text-slate-100 border border-slate-800">
+            {completadosHabitos}/{totalHabitos}
+          </span>
+          <span className={`px-2 py-0.5 rounded-md text-[11px] font-mono tabular-nums font-bold border ${colorRitmo}`}>
+            {porcentajeRitmo}%
+          </span>
+        </div>
+      </div>
+
+      {/* Layout Cuadrícula Compacta 2 columnas */}
+      {habitosHoy.length === 0 ? (
+        <div className="text-center w-full py-3 text-xs text-slate-400 font-mono">
+          No hay hábitos configurados para hoy
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          {habitosHoy.slice(0, 8).map((habito) => {
+            const estaCompletado = habito.completado;
+            return (
+              <button
+                key={habito.id}
+                type="button"
+                onClick={() => void onToggle(habito)}
+                title={`${habito.codigoLegado} · ${habito.titulo}`}
+                className={`motion-ios-tactile p-3 rounded-xl text-left transition-colors cursor-pointer flex flex-col justify-between border ${
+                  estaCompletado
+                    ? 'bg-sky-950/25 border-sky-500/40'
+                    : 'bg-[#0D1526]/90 border-slate-800/80 hover:border-sky-500/40'
+                }`}
+              >
+                <div className="flex items-center justify-between w-full mb-1.5 gap-1">
+                  <span className="text-[11px] font-mono text-slate-400 truncate">
+                    {habito.codigoLegado}
+                  </span>
+                  <motion.span
+                    key={estaCompletado ? 'done' : 'todo'}
+                    initial={{ scale: 0.85, opacity: 0.75 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    transition={SPRING_IOS_TIGHT}
+                    className={`w-4 h-4 rounded border flex items-center justify-center transition-colors shrink-0 ${
+                      estaCompletado
+                        ? 'bg-emerald-500 border-emerald-400 text-slate-950 shadow-[0_0_8px_rgba(16,185,129,0.3)]'
+                        : 'border-slate-700 bg-slate-950/60 text-transparent'
+                    }`}
+                  >
+                    <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
+                  </motion.span>
+                </div>
+                <span
+                  className={`text-xs font-medium leading-tight line-clamp-2 transition-colors ${
+                    estaCompletado ? 'line-through text-slate-400' : 'text-slate-100'
+                  }`}
+                >
+                  {habito.titulo}
+                </span>
+                {habito.horaInicio && (
+                  <span className="text-[11px] font-mono tabular-nums text-slate-400 mt-1.5">
+                    {habito.horaInicio}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+});
+CockpitBentoHabitosCard.displayName = 'CockpitBentoHabitosCard';
 
 interface CockpitInternalErrorBoundaryProps {
   children: React.ReactNode;
@@ -140,7 +798,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
 }) => {
   // FIX-COCKPIT-NATIVE-SIGNAL-RESTORE-119: Reconocimiento dual de entorno nativo Electron
   const esWidgetNativo = typeof window !== 'undefined' && (
-    (window as any).IS_DESKTOP_WIDGET === true ||
+    (window as WindowConWidgetYPiP).IS_DESKTOP_WIDGET === true ||
     new URLSearchParams(window.location.search).get('widget') === 'desktop' ||
     new URLSearchParams(window.location.hash.replace(/^#/, '')).get('widget') === 'desktop' ||
     new URLSearchParams(window.location.search).get('mode') === 'hud' ||
@@ -157,7 +815,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
 
       if (getParam('state') === 'open') return true;
       if (getParam('state') === 'rest') return false;
-      if ((window as any).IS_DESKTOP_WIDGET === true || getParam('widget') === 'desktop') {
+      if ((window as WindowConWidgetYPiP).IS_DESKTOP_WIDGET === true || getParam('widget') === 'desktop') {
         return false; // Inicia discretamente como cápsula flotante compacta
       }
       if (getParam('mode') === 'hud') {
@@ -299,6 +957,32 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     }
   };
 
+  // Estado reactivo de sincronización en Header del Cockpit (REQ-PERF-COCKPIT-F2)
+  const [estadoSync, setEstadoSync] = useState<SyncState>(() => syncManager.getStatus());
+  const [sincronizandoManual, setSincronizandoManual] = useState(false);
+
+  useEffect(() => {
+    return syncManager.subscribe((nuevoEstado) => setEstadoSync(nuevoEstado));
+  }, []);
+
+  const handleSincronizarManual = useCallback(async () => {
+    if (sincronizandoManual) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      mostrarToastCobalt('Sin conexión a internet. Tus cambios siguen seguros localmente.', 'warning');
+      return;
+    }
+    setSincronizandoManual(true);
+    try {
+      await syncManager.sincronizarTodo();
+      mostrarToastCobalt('Sincronización completada.', 'success', 2000);
+    } catch (err) {
+      console.warn('[DailyCockpit] Error en sincronización manual:', err);
+      mostrarToastCobalt('No se pudo completar la sincronización.', 'error');
+    } finally {
+      setSincronizandoManual(false);
+    }
+  }, [sincronizandoManual]);
+
   // Detección de coexistencia exclusiva y sincronización de puente local
   const [hayWidgetDeEscritorioActivo, setHayWidgetDeEscritorioActivo] = useState(false);
 
@@ -309,6 +993,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
       // Al montar o al recibir foco en el widget nativo, cargar el snapshot más reciente del puente local
       syncManager.cargarSnapshotDesdePuenteLocal().catch(() => {});
       const handleFocus = () => {
+        if (huboMutacionLocalCockpitReciente(5000)) return;
         syncManager.cargarSnapshotDesdePuenteLocal().catch(() => {});
       };
       window.addEventListener('focus', handleFocus);
@@ -323,11 +1008,6 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     }
 
     let cancelado = false;
-
-    if (!esEntornoEscritorioLocal()) {
-      setHayWidgetDeEscritorioActivo(false);
-      return;
-    }
 
     const pingLoopbackDesktop = async () => {
       const controller = new AbortController();
@@ -404,10 +1084,28 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     });
   }, [items, filtroTipo]);
 
-  // Top 3 Tareas Clave para Bento Card Focus (REQ-DESKTOP-05)
-  const tresTareasClave = useMemo(() => {
-    return (items || []).filter((i) => i && i.tipo === 'TAREA').slice(0, 3);
+  // Top 3 Tareas Clave para Bento Card Focus (REQ-DESKTOP-05 / REQ-UX-COCKPIT-IOS-F3)
+  const todasTareasHoy = useMemo(() => {
+    return (items || []).filter((i) => i && i.tipo === 'TAREA');
   }, [items]);
+  const tresTareasClave = useMemo(() => todasTareasHoy.slice(0, 3), [todasTareasHoy]);
+  const tareasOcultasCount = Math.max(0, todasTareasHoy.length - 3);
+
+  const handleVerMasTareas = useCallback(() => {
+    setFiltroTipo('TAREAS');
+    setTabDock('AGENDA');
+  }, []);
+
+  const handleVerMasHabitos = useCallback(() => {
+    setFiltroTipo('HABITOS');
+    setTabDock('AGENDA');
+  }, []);
+
+  const handleAbrirPortalWeb = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      window.open(PORTAL_WEB_URL, '_blank', 'noopener,noreferrer');
+    }
+  }, []);
 
   // Elementos pendientes elegibles para ejecución en Bloque de Modo Foco (REQ-UI-33)
   const pendientesFoco = useMemo(() => {
@@ -494,13 +1192,17 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
   const completadosHabitos = useMemo(() => habitosHoy.filter((h) => h.completado).length, [habitosHoy]);
   const totalHabitos = habitosHoy.length;
 
-  // Completar rápido con aislamiento de propagación y guard de mora
+  // Completar rápido con aislamiento de propagación, guard anti doble-clic y guard de mora (REQ-FIX-COCKPIT-CHECK-F1)
   const [itemMoraModal, setItemMoraModal] = useState<DailyScheduleItem | null>(null);
+  const toggleInFlightRef = useRef<Set<string>>(new Set());
 
-  const handleToggle = async (item: DailyScheduleItem, e?: React.MouseEvent) => {
+  const handleToggle = useCallback(async (item: DailyScheduleItem, e?: React.MouseEvent): Promise<boolean> => {
     if (e) {
       e.stopPropagation();
     }
+    const lockKey = item.id;
+    if (toggleInFlightRef.current.has(lockKey)) return false;
+
     if (item.tipo === 'HABITO' && !item.completado) {
       const act = item.raw as ActividadPersonal;
       const fProg = (act?.fecha_programada || item.fecha || '').split(/[\sT]/)[0];
@@ -511,24 +1213,59 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
       );
       if (tieneRecurrencia && fProg && fProg < fechaActual) {
         setItemMoraModal(item);
-        return;
+        return false;
       }
     }
-    await toggleCompletar(item);
-  };
+
+    toggleInFlightRef.current.add(lockKey);
+    try {
+      const res = await toggleCompletar(item);
+      return res.ok;
+    } catch (err) {
+      console.error('[DailyCockpit] Error en handleToggle:', err);
+      mostrarToastCobalt('No se pudo actualizar el estado. Intenta de nuevo.', 'error');
+      return false;
+    } finally {
+      toggleInFlightRef.current.delete(lockKey);
+    }
+  }, [fechaActual, toggleCompletar]);
+
+  const handleCompletarItemFoco = useCallback(
+    (item: DailyScheduleItem, e: React.MouseEvent) => {
+      e.stopPropagation();
+      void handleToggle(item, e).then((completado) => {
+        if (completado) setTareaFocoId(null);
+      });
+    },
+    [handleToggle]
+  );
+
+  const handleDesvincularTareaFoco = useCallback(() => {
+    setTareaFocoId(null);
+  }, []);
 
   const handleConfirmarModoMoraCockpit = async (modo: ModoResolucionMora) => {
     if (!itemMoraModal) return;
     const it = itemMoraModal;
     setItemMoraModal(null);
-    await toggleCompletar(it, modo);
+    if (toggleInFlightRef.current.has(it.id)) return;
+    toggleInFlightRef.current.add(it.id);
+    try {
+      await toggleCompletar(it, modo);
+    } catch (err) {
+      console.error('[DailyCockpit] Error al resolver mora de hábito:', err);
+      mostrarToastCobalt('No se pudo completar el hábito en mora.', 'error');
+    } finally {
+      toggleInFlightRef.current.delete(it.id);
+    }
   };
 
-  // Quick-Add de Tareas Clave con WBS Selectors (REQ-SYNC-44-EXEC)
+  // Quick-Add Multi-Entidad (Tarea / Actividad / Nota) con WBS Selectors (REQ-UX-COCKPIT-IOS-F3)
   const [quickAddTareaAbierto, setQuickAddTareaAbierto] = useState(false);
+  const [tipoQuickAdd, setTipoQuickAdd] = useState<TipoQuickAddCockpit>('TAREA');
   const [inputQuickAddTarea, setInputQuickAddTarea] = useState('');
   const [guardandoTareaRapida, setGuardandoTareaRapida] = useState(false);
-  const [proyectoQuickAdd, setProyectoQuickAdd] = useState<string>('PRO-001');
+  const [proyectoQuickAdd, setProyectoQuickAdd] = useState<string>('');
   const [hitoQuickAdd, setHitoQuickAdd] = useState<string>('');
   const [modalTareaFlowAbierto, setModalTareaFlowAbierto] = useState<boolean>(false);
 
@@ -547,50 +1284,109 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     if (!texto || guardandoTareaRapida) return;
     try {
       setGuardandoTareaRapida(true);
+      marcarMutacionLocalCockpit();
       const fechaHoy = formatFechaIsoLocal(new Date());
+      const nowIso = new Date().toISOString();
 
-      const { calendarResult } = await crearTarea({
-        nombre_tarea_actividad: texto,
-        proyecto_codigo: proyectoQuickAdd || 'PRO-001',
-        hito_codigo: hitoQuickAdd || undefined,
-        estado_tarea: '02_Por_Hacer',
-        prioridad_eisenhower: 'DO_FIRST',
-        nivel_energia_requerido: 'Medio',
-        fecha_programada: fechaHoy,
-        horas_estimadas: 1,
-        horas_reales: 0,
-        agendado_calendar: 'Sí'
-      });
-
-      if (calendarResult?.success && calendarResult.mode === 'API_V3') {
-        mostrarToastCobalt(
-          calendarResult.message || `Tarea creada y sincronizada en Google Calendar.`,
-          'success'
-        );
-      } else if (calendarResult?.requiereAuth) {
-        mostrarToastCobalt(
-          'Tarea guardada localmente · Conecta Google Calendar para sync automático.',
-          'warning',
-          4000
-        );
-      } else if (calendarResult && !calendarResult.success && calendarResult.error) {
-        mostrarToastCobalt(
-          `Tarea guardada · ${calendarResult.error}`,
-          'warning',
-          4000
-        );
+      if (tipoQuickAdd === 'ACTIVIDAD') {
+        const codigoLegado = await generarCodigoCorrelativoSeguro(db.actividades_personales, 'ACT', 3);
+        const nuevaActividad: ActividadPersonal = {
+          id: generateSafeUUID(),
+          user_id: syncManager.getUserId(),
+          codigo_legado: codigoLegado,
+          nombre_actividad: texto,
+          tipo_compromiso: 'PUNTUAL',
+          categoria_vida: '',
+          estado: '02_Por_Hacer',
+          racha_actual: 0,
+          fecha_programada: fechaHoy,
+          hora_inicio: horaActual || '08:00',
+          duracion_horas: 0.5,
+          agendado_calendar: 'No',
+          frecuencia_ciclo: 'NINGUNA',
+          regla_repeticion: '',
+          created_at: nowIso,
+          updated_at: nowIso,
+          version: 1,
+          sync_status: 'pending'
+        };
+        await db.actividades_personales.add(nuevaActividad);
+        marcarMutacionLocalCockpit();
+        await syncManager.syncPendingRecords().catch(() => {});
+        await syncManager.guardarSnapshotEnPuenteLocal().catch(() => {});
+        mostrarToastCobalt(`Actividad ${codigoLegado} creada para hoy.`, 'success');
+      } else if (tipoQuickAdd === 'NOTA') {
+        const codigoLegado = await generarCodigoCorrelativoSeguro(db.notas, 'NOT', 5);
+        const nuevaNota: NotaRecord = {
+          id: generateSafeUUID(),
+          user_id: syncManager.getUserId(),
+          codigo_legado: codigoLegado,
+          titulo: texto,
+          contenido_markdown: texto,
+          tipo_nota: 'TEXTO',
+          checklists_json: [],
+          color_tema: 'sky',
+          es_fijada: false,
+          adjuntos_drive_json: [],
+          enlaces_entidades_json: [],
+          etiquetas: ['cockpit'],
+          created_at: nowIso,
+          updated_at: nowIso,
+          version: 1,
+          sync_status: 'pending'
+        };
+        await db.notas.add(nuevaNota);
+        marcarMutacionLocalCockpit();
+        await syncManager.syncPendingRecords().catch(() => {});
+        mostrarToastCobalt(`Nota rápida ${codigoLegado} guardada en tu bóveda.`, 'success');
       } else {
-        mostrarToastCobalt(
-          `Tarea creada en ${proyectoQuickAdd || 'PRO-001'} con sync en segundo plano.`,
-          'success'
-        );
+        const { calendarResult } = await crearTarea({
+          nombre_tarea_actividad: texto,
+          proyecto_codigo: proyectoQuickAdd,
+          hito_codigo: hitoQuickAdd || undefined,
+          estado_tarea: '02_Por_Hacer',
+          prioridad_eisenhower: '01_P1_Alta',
+          nivel_energia_requerido: 'Media_Operativa',
+          fecha_programada: fechaHoy,
+          horas_estimadas: 1,
+          horas_reales: 0,
+          agendado_calendar: 'Sí'
+        });
+
+        marcarMutacionLocalCockpit();
+
+        if (calendarResult?.success && calendarResult.mode === 'API_V3') {
+          mostrarToastCobalt(
+            calendarResult.message || `Tarea creada y sincronizada en Google Calendar.`,
+            'success'
+          );
+        } else if (calendarResult?.requiereAuth) {
+          mostrarToastCobalt(
+            'Tarea guardada localmente · Conecta Google Calendar para sync automático.',
+            'warning',
+            4000
+          );
+        } else if (calendarResult && !calendarResult.success && calendarResult.error) {
+          mostrarToastCobalt(
+            `Tarea guardada · ${calendarResult.error}`,
+            'warning',
+            4000
+          );
+        } else {
+          mostrarToastCobalt(
+            proyectoQuickAdd
+              ? `Tarea creada en ${proyectoQuickAdd} con sync en segundo plano.`
+              : 'Tarea creada con sync en segundo plano.',
+            'success'
+          );
+        }
       }
 
       setInputQuickAddTarea('');
       setQuickAddTareaAbierto(false);
     } catch (err) {
-      console.error('[Cockpit QuickAdd] Error al crear tarea rápida:', err);
-      mostrarToastCobalt(`Error al crear tarea: ${String(err)}`, 'error');
+      console.error('[Cockpit QuickAdd] Error al crear registro rápido:', err);
+      mostrarToastCobalt(`Error al guardar: ${String(err)}`, 'error');
     } finally {
       setGuardandoTareaRapida(false);
     }
@@ -598,9 +1394,10 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
 
   // Motor de desacople a escritorio Always-on-Top (Document Picture-in-Picture con calce 100% y fallback)
   const desacoplarAEscritorio = async () => {
-    if ('documentPictureInPicture' in window) {
+    const docPiP = (window as WindowConWidgetYPiP).documentPictureInPicture;
+    if (docPiP) {
       try {
-        const pipWin = await (window as any).documentPictureInPicture.requestWindow({
+        const pipWin = await docPiP.requestWindow({
           width: 420,
           height: 700,
         });
@@ -663,34 +1460,26 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
   // Altura base fija por cada hora en el lienzo tipo Calendar (64px * 24h = 1536px)
   const ALTURA_HORA_PX = 64;
 
-  // Reloj reactivo dedicado con intervalo de 60 segundos para la línea viva 24H
-  const [relojVivo, setRelojVivo] = useState<Date>(() => new Date());
-
-  useEffect(() => {
-    const actualizarReloj = () => setRelojVivo(new Date());
-    actualizarReloj();
-    const timer = setInterval(actualizarReloj, 60000);
-    return () => clearInterval(timer);
-  }, []);
-
   // Horas del Riel Horario Completo 24H (00:00 a 23:00) ininterrumpidas con Array.from({ length: 24 })
   const slotsHorarios = useMemo(() => {
     return Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
   }, []);
 
-  // Cálculo explícito de la posición en píxeles de la línea de tiempo actual desde las 00:00
-  const ahora = relojVivo;
-  const minutosTotales = ahora.getHours() * 60 + ahora.getMinutes();
-  const topLineaActualPx = (minutosTotales / 60) * ALTURA_HORA_PX;
-
-  // Etiqueta compacta de hora real con formato HH:mm AM/PM para el indicador en vivo
-  const horaActualAmPm = useMemo(() => {
-    const h24 = relojVivo.getHours();
-    const mStr = String(relojVivo.getMinutes()).padStart(2, '0');
+  // Reloj de pared único reutilizado desde useDailySchedule (elimina setInterval duplicado de 60s - REQ-PERF-COCKPIT-F2)
+  const { horaActualH24, minutosTotales, horaActualAmPm } = useMemo(() => {
+    const [hStr, mStr] = (horaActual || '00:00').split(':');
+    const h24 = Math.min(23, Math.max(0, parseInt(hStr, 10) || 0));
+    const mins = Math.min(59, Math.max(0, parseInt(mStr, 10) || 0));
     const sufijo = h24 >= 12 ? 'PM' : 'AM';
     const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-    return `${String(h12).padStart(2, '0')}:${mStr} ${sufijo}`;
-  }, [relojVivo]);
+    return {
+      horaActualH24: String(h24).padStart(2, '0'),
+      minutosTotales: h24 * 60 + mins,
+      horaActualAmPm: `${String(h12).padStart(2, '0')}:${String(mins).padStart(2, '0')} ${sufijo}`
+    };
+  }, [horaActual]);
+
+  const topLineaActualPx = (minutosTotales / 60) * ALTURA_HORA_PX;
 
   // Motor de posicionamiento proporcional tipo Calendar 24H con distribución en columnas si hay solapamiento horario
   const bloquesCalendarPosicion = useMemo(() => {
@@ -821,45 +1610,113 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
           </span>
         </div>
 
-        {/* Lado Derecho: Toggle Bento/Agenda + Minimizar + Cerrar */}
+        {/* Lado Derecho: Sync + Toggle Bento/Agenda + Minimizar + Cerrar */}
         <div className="flex items-center gap-1" style={NO_DRAG_REGION_STYLE}>
-          {/* Switch Dock Tab */}
+          {/* Indicador compacto de SyncManager + Botón de sincronización manual (REQ-PERF-COCKPIT-F2) */}
+          <button
+            type="button"
+            onClick={() => void handleSincronizarManual()}
+            disabled={sincronizandoManual || estadoSync === 'syncing'}
+            className="relative min-w-[32px] min-h-[32px] w-8 h-8 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-[#0D1526]/90 border border-transparent hover:border-slate-800/80 transition-colors cursor-pointer disabled:cursor-wait flex items-center justify-center shrink-0"
+            title={
+              estadoSync === 'syncing' || sincronizandoManual
+                ? 'Sincronizando datos...'
+                : estadoSync === 'reconnecting'
+                ? 'Reconectando sincronización · Clic para forzar sync'
+                : estadoSync === 'offline'
+                ? 'Sin conexión (Modo local) · Clic para reintentar'
+                : estadoSync === 'error'
+                ? 'Cambios pendientes / error de sync · Clic para reintentar'
+                : 'Sincronizado al día · Clic para sincronizar ahora'
+            }
+            aria-label="Sincronizar datos del Cockpit"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${
+                estadoSync === 'syncing' || sincronizandoManual ? 'animate-spin text-sky-400' : ''
+              }`}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span
+              aria-hidden="true"
+              className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${
+                estadoSync === 'syncing' || sincronizandoManual || estadoSync === 'reconnecting'
+                  ? 'bg-sky-400 animate-pulse'
+                  : estadoSync === 'offline'
+                  ? 'bg-amber-400'
+                  : estadoSync === 'error'
+                  ? 'bg-rose-400'
+                  : 'bg-emerald-400'
+              }`}
+            />
+          </button>
+
+          {/* Switch Dock Tab con sliding pill GPU (REQ-UX-COCKPIT-IOS-F3) */}
           <div className="flex items-center bg-[#040711]/90 p-0.5 rounded-lg border border-slate-800/80">
             <button
               type="button"
               onClick={() => setTabDock('BENTO')}
-              className={`min-w-[32px] min-h-[32px] p-1.5 rounded-md text-xs transition-colors cursor-pointer flex items-center justify-center ${
+              className={`relative motion-ios-tactile min-w-[32px] min-h-[32px] p-1.5 rounded-md text-xs transition-colors cursor-pointer flex items-center justify-center ${
                 tabDock === 'BENTO'
-                  ? 'bg-sky-500/15 text-sky-300 border border-sky-500/40'
-                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  ? 'text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
               }`}
               title="Vista Bento Táctica"
               aria-label="Vista Bento Táctica"
             >
-              <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.75} />
+              {tabDock === 'BENTO' && (
+                <motion.span
+                  layoutId="cockpit-modo-pill"
+                  transition={SPRING_IOS_TIGHT}
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-md bg-sky-500/15 border border-sky-500/40 pointer-events-none"
+                />
+              )}
+              <LayoutGrid className="relative z-10 w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
             <button
               type="button"
               onClick={() => setTabDock('AGENDA')}
-              className={`min-w-[32px] min-h-[32px] p-1.5 rounded-md text-xs transition-colors cursor-pointer flex items-center justify-center ${
+              className={`relative motion-ios-tactile min-w-[32px] min-h-[32px] p-1.5 rounded-md text-xs transition-colors cursor-pointer flex items-center justify-center ${
                 tabDock === 'AGENDA'
-                  ? 'bg-sky-500/15 text-sky-300 border border-sky-500/40'
-                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  ? 'text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
               }`}
               title="Vista Agenda 24H"
               aria-label="Vista Agenda 24H"
             >
-              <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
+              {tabDock === 'AGENDA' && (
+                <motion.span
+                  layoutId="cockpit-modo-pill"
+                  transition={SPRING_IOS_TIGHT}
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-md bg-sky-500/15 border border-sky-500/40 pointer-events-none"
+                />
+              )}
+              <Clock className="relative z-10 w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
           </div>
 
+          {/* Botón Acceso Directo al Portal Web en navegador predeterminado (REQ-UX-COCKPIT-IOS-F3) */}
+          {(esWidgetNativo || modoForzadoDesacoplado) && (
+            <button
+              type="button"
+              onClick={handleAbrirPortalWeb}
+              className="motion-ios-tactile min-w-[32px] min-h-[32px] w-8 h-8 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-[#0D1526]/90 border border-transparent hover:border-slate-800/80 transition-colors cursor-pointer flex items-center justify-center shrink-0"
+              title="Abrir Portal Web en navegador"
+              aria-label="Abrir Portal Web en navegador"
+            >
+              <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </button>
+          )}
 
           {/* Botón Desacople Always-on-Top PiP */}
-          {!pipWindow && !esWidgetNativo && (
+          {!pipWindow && !esWidgetNativo && !modoForzadoDesacoplado && (
             <button
               type="button"
               onClick={desacoplarAEscritorio}
-              className="min-w-[36px] min-h-[36px] w-9 h-9 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-[#0D1526]/90 border border-transparent hover:border-slate-800/80 transition-colors cursor-pointer flex items-center justify-center"
+              className="motion-ios-tactile min-w-[36px] min-h-[36px] w-9 h-9 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-[#0D1526]/90 border border-transparent hover:border-slate-800/80 transition-colors cursor-pointer flex items-center justify-center"
               title="Desacoplar Cockpit a ventana flotante Always-on-Top en PC"
               aria-label="Desacoplar Cockpit"
             >
@@ -943,343 +1800,40 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
 
       {tabDock === 'BENTO' ? (
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-          {/* Bento Card 1: Temporizador Ultra-Minimalista con SpotlightCard y Vínculo Opcional (REQ-UI-33-V2) */}
-          <SpotlightCard
-            spotlightColor={tiempoExpirado ? 'rgba(245, 158, 11, 0.28)' : 'rgba(56, 189, 248, 0.14)'}
-            proximity={0}
-            flare={false}
-            style={
-              {
-                '--spotlight-card-surface': tiempoExpirado ? 'rgba(245, 158, 11, 0.15)' : 'rgba(13, 21, 38, 0.92)',
-                '--spotlight-card-border': 'transparent',
-                '--spotlight-card-shadow': tiempoExpirado ? '0 0 28px rgba(245, 158, 11, 0.28)' : 'none'
-              } as React.CSSProperties
-            }
-            className={`!rounded-xl !p-3.5 !overflow-visible transition-[border-color,box-shadow] duration-150 border ${
-              customMinutosAbierto || sonidoPopoverAbierto ? 'z-20' : ''
-            } ${
-              tiempoExpirado
-                ? 'border-amber-500 bg-amber-500/15 ring-2 ring-amber-500/40 shadow-[0_0_28px_rgba(245,158,11,0.28)]'
-                : focoActivoVisual
-                ? 'border-sky-500/60 ring-1 ring-sky-500/20'
-                : 'border-slate-800/80 hover:border-sky-500/40'
-            }`}
-          >
-            {/* Fila Superior: Vínculo Opcional 1-Clic o Chip Ultra-Compacto de Tarea + Métrica Numérica */}
-            <div className="flex items-center justify-between gap-2 mb-2 min-w-0">
-              {itemFocoActivo && wbsItemFocoActivo ? (
-                <>
-                  <div className="flex items-center gap-1.5 min-w-0 flex-1 px-2 py-0.5 rounded-lg bg-[#040711]/70 border border-slate-800/80">
-                    <span className="text-[10px] font-mono font-bold text-sky-400 shrink-0">
-                      {wbsItemFocoActivo.codigo}
-                    </span>
-                    <span className="truncate max-w-[160px] text-xs text-slate-200" title={itemFocoActivo.titulo}>
-                      {itemFocoActivo.titulo}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-0.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleToggle(itemFocoActivo, e).then(() => setTareaFocoId(null));
-                      }}
-                      className="w-6 h-6 min-w-0 min-h-0 rounded-md hover:bg-emerald-500/15 flex items-center justify-center transition-colors cursor-pointer"
-                      title="Completar tarea"
-                      aria-label="Completar tarea"
-                    >
-                      <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCambiarTareaFoco}
-                      disabled={pendientesFoco.length <= 1}
-                      className="w-6 h-6 min-w-0 min-h-0 rounded-md hover:bg-slate-800/80 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                      title="Cambiar tarea"
-                      aria-label="Cambiar tarea"
-                    >
-                      <Repeat className="w-3 h-3 text-slate-400" strokeWidth={1.75} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTareaFocoId(null)}
-                      className="w-6 h-6 min-w-0 min-h-0 rounded-md hover:bg-rose-500/10 flex items-center justify-center transition-colors cursor-pointer text-slate-400 hover:text-rose-400"
-                      title="Desvincular (Modo libre)"
-                      aria-label="Desvincular (Modo libre)"
-                    >
-                      <X className="w-3 h-3" strokeWidth={1.75} />
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleVincularTareaFoco}
-                    disabled={pendientesFoco.length === 0}
-                    title={pendientesFoco.length > 0 ? 'Vincular tarea (opcional)' : 'Sin tareas pendientes'}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border border-dashed border-slate-700 text-slate-400 hover:text-sky-400 hover:border-sky-500/40 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    <Link2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-                    <span>Vincular</span>
-                  </button>
-
-                  <span className="inline-flex items-center gap-1 text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
-                    <Target className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} />
-                    <strong className="text-slate-200 font-bold">{metricasFocoHoy.bloques}</strong>
-                    <span>·</span>
-                    <strong className="text-slate-200 font-bold">{formatearTiempoInvertido(tiempoInvertidoMin)}</strong>
-                  </span>
-                </>
-              )}
-            </div>
-
-            {/* Reloj Tabular Central con Alerta Ámbar de Alto Impacto al Expirar */}
-            <div className="flex items-center justify-between gap-2 my-1.5">
-              <div className="flex items-center gap-2.5 min-w-0">
-                {tiempoExpirado ? (
-                  <>
-                    <BellRing className="w-5 h-5 text-amber-400 animate-bounce shrink-0" strokeWidth={2} />
-                    <span className="font-mono tabular-nums text-3xl sm:text-4xl font-bold tracking-tight text-amber-400 animate-pulse">
-                      00:00
-                    </span>
-                    <span className="text-xs font-bold tracking-widest text-amber-300 uppercase">
-                      FINALIZADO
-                    </span>
-                  </>
-                ) : (
-                  <span className="font-mono tabular-nums text-3xl sm:text-4xl font-bold tracking-tight text-slate-100">
-                    {tiempoPomodoroStr}
-                  </span>
-                )}
-              </div>
-
-              {itemFocoActivo && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
-                  <Target className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} />
-                  <strong className="text-slate-200 font-bold">{metricasFocoHoy.bloques}</strong>
-                  <span>·</span>
-                  <strong className="text-slate-200 font-bold">{formatearTiempoInvertido(tiempoInvertidoMin)}</strong>
-                </span>
-              )}
-            </div>
-
-            {/* Barra Ultra-Fina de Progreso */}
-            <div className="w-full h-1.5 rounded-full bg-slate-900 border border-slate-800/80 overflow-hidden mb-3">
-              <div
-                className={`h-full transition-[width] duration-300 ease-out ${
-                  tiempoExpirado
-                    ? 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.45)]'
-                    : 'bg-sky-500 shadow-[0_0_8px_rgba(56,189,248,0.25)]'
-                }`}
-                style={{ width: `${tiempoExpirado ? 100 : pctPomodoro}%` }}
-              />
-            </div>
-
-            {/* Barra de Control Única y Compacta: 1 Botón Principal + 3 Micro-Iconos (36x36px) */}
-            <div className="flex items-center justify-between gap-2">
-              {tiempoExpirado ? (
-                <button
-                  type="button"
-                  onClick={handleResetPomodoro}
-                  title="Reiniciar"
-                  aria-label="Reiniciar temporizador"
-                  className="h-9 px-5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-[0_0_16px_rgba(245,158,11,0.4)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4 shrink-0" strokeWidth={2} />
-                  <span>Reiniciar</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleTogglePomodoro}
-                  title={pomodoroCorriendo ? 'Pausar' : 'Iniciar'}
-                  aria-label={pomodoroCorriendo ? 'Pausar temporizador' : 'Iniciar temporizador'}
-                  className={`h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    pomodoroCorriendo
-                      ? 'bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100'
-                      : 'bg-sky-500 hover:bg-sky-400 text-slate-950'
-                  }`}
-                >
-                  {pomodoroCorriendo ? (
-                    <>
-                      <Pause className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
-                      <span>Pausar</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
-                      <span>Iniciar</span>
-                    </>
-                  )}
-                </button>
-              )}
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                {!tiempoExpirado && (
-                  <button
-                    type="button"
-                    onClick={handleResetPomodoro}
-                    className="h-9 w-9 min-w-0 min-h-0 rounded-xl border border-slate-800/80 bg-[#0D1526] hover:border-sky-500/40 text-slate-400 hover:text-sky-400 flex items-center justify-center transition-colors cursor-pointer"
-                    title="Reiniciar"
-                    aria-label="Reiniciar"
-                  >
-                    <RotateCcw className="w-4 h-4" strokeWidth={1.75} />
-                  </button>
-                )}
-
-                {/* Popover Duración */}
-                <div ref={customPopoverRef} className="relative shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInputMinutosCustom(String(Math.max(1, Math.round(pomodoroTotal / 60))));
-                      setSonidoPopoverAbierto(false);
-                      setCustomMinutosAbierto((v) => !v);
-                    }}
-                    className={`h-9 w-9 min-w-0 min-h-0 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
-                      customMinutosAbierto
-                        ? 'border-sky-500/60 bg-sky-500/15 text-sky-300'
-                        : 'border-slate-800/80 bg-[#0D1526] hover:border-sky-500/40 text-slate-400 hover:text-sky-400'
-                    }`}
-                    title="Duración"
-                    aria-label="Duración"
-                    aria-expanded={customMinutosAbierto}
-                  >
-                    <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} />
-                  </button>
-
-                  {customMinutosAbierto && (
-                    <div
-                      role="dialog"
-                      aria-label="Duración personalizada del temporizador"
-                      className="absolute right-0 top-full mt-1.5 w-52 bg-[#0D1526] border border-slate-700/80 rounded-xl p-2.5 shadow-lg z-30 space-y-2"
-                    >
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {PRESETS_DURACION_FOCO.map((mins) => {
-                          const activo = pomodoroTotal === mins * 60;
-                          return (
-                            <button
-                              key={mins}
-                              type="button"
-                              onClick={() => {
-                                handleSetPresetPomodoro(mins);
-                                setCustomMinutosAbierto(false);
-                              }}
-                              className={`h-7 min-h-0 px-2 rounded-lg font-mono tabular-nums text-xs border transition-colors cursor-pointer ${
-                                activo
-                                  ? 'bg-sky-500/15 text-sky-300 border-sky-500/50 font-semibold'
-                                  : 'bg-[#040711]/70 text-slate-300 border-slate-800/80 hover:border-sky-500/40 hover:text-sky-300'
-                              }`}
-                            >
-                              {mins}m
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <div className="flex items-center gap-1.5 pt-1.5 border-t border-slate-800/80">
-                        <input
-                          type="number"
-                          min={1}
-                          max={180}
-                          value={inputMinutosCustom}
-                          onChange={(e) => setInputMinutosCustom(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleAplicarMinutosCustom();
-                            }
-                            if (e.key === 'Escape') {
-                              e.stopPropagation();
-                              setCustomMinutosAbierto(false);
-                            }
-                          }}
-                          autoFocus
-                          aria-label="Minutos personalizados"
-                          placeholder="min"
-                          className="flex-1 min-w-0 h-8 px-2 rounded-lg bg-[#040711]/80 border border-slate-800/80 focus:border-sky-500/50 text-xs font-mono tabular-nums text-slate-100 text-center outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={handleAplicarMinutosCustom}
-                          className="w-8 h-8 min-w-0 min-h-0 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                          title="Confirmar minutos"
-                          aria-label="Confirmar minutos"
-                        >
-                          <Check className="w-3.5 h-3.5" strokeWidth={2} />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Popover Sonido (6 perfiles Web Audio API) */}
-                <div ref={sonidoPopoverRef} className="relative shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomMinutosAbierto(false);
-                      setSonidoPopoverAbierto((v) => !v);
-                    }}
-                    className={`h-9 w-9 min-w-0 min-h-0 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
-                      sonidoPopoverAbierto
-                        ? 'border-sky-500/60 bg-sky-500/15 text-sky-300'
-                        : 'border-slate-800/80 bg-[#0D1526] hover:border-sky-500/40 text-slate-400 hover:text-sky-400'
-                    }`}
-                    title={`Sonido: ${PERFILES_ALARMA.find((p) => p.id === perfilAlarma)?.nombre || 'Campana Zen'}`}
-                    aria-label="Sonido"
-                    aria-expanded={sonidoPopoverAbierto}
-                  >
-                    {perfilAlarma === 'silencio' ? (
-                      <VolumeX className="w-4 h-4" strokeWidth={1.75} />
-                    ) : (
-                      <Volume2 className="w-4 h-4" strokeWidth={1.75} />
-                    )}
-                  </button>
-
-                  {sonidoPopoverAbierto && (
-                    <div
-                      role="menu"
-                      aria-label="Perfiles acústicos de alarma"
-                      className="absolute right-0 top-full mt-1.5 w-52 bg-[#0D1526] border border-slate-700/80 rounded-xl p-1.5 shadow-lg z-30 space-y-0.5 font-sans"
-                    >
-                      {PERFILES_ALARMA.map((perfil) => {
-                        const activo = perfilAlarma === perfil.id;
-                        return (
-                          <button
-                            key={perfil.id}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={activo}
-                            onClick={() => {
-                              handleCambiarPerfilAlarma(perfil.id);
-                              if (perfil.id !== 'silencio') {
-                                void reproducirAlarmaFin(perfil.id, 1);
-                              } else {
-                                cerrarAudioActivo();
-                              }
-                            }}
-                            className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer border ${
-                              activo
-                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
-                                : 'text-slate-300 hover:bg-slate-800/70 hover:text-slate-100 border-transparent'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="text-xs font-medium truncate">{perfil.nombre}</div>
-                              <div className="text-[10px] text-slate-400 truncate">{perfil.detalle}</div>
-                            </div>
-                            {activo && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={2} />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </SpotlightCard>
+          {/* Bento Card 1: Temporizador Pomodoro aislado con React.memo (REQ-PERF-COCKPIT-F2) */}
+          <CockpitPomodoroCard
+            tiempoExpirado={tiempoExpirado}
+            focoActivoVisual={focoActivoVisual}
+            pomodoroCorriendo={pomodoroCorriendo}
+            pomodoroTotal={pomodoroTotal}
+            tiempoPomodoroStr={tiempoPomodoroStr}
+            pctPomodoro={pctPomodoro}
+            perfilAlarma={perfilAlarma}
+            metricasFocoHoy={metricasFocoHoy}
+            tiempoInvertidoMin={tiempoInvertidoMin}
+            itemFocoActivo={itemFocoActivo}
+            wbsItemFocoActivo={wbsItemFocoActivo}
+            pendientesFocoCount={pendientesFoco.length}
+            customMinutosAbierto={customMinutosAbierto}
+            setCustomMinutosAbierto={setCustomMinutosAbierto}
+            inputMinutosCustom={inputMinutosCustom}
+            setInputMinutosCustom={setInputMinutosCustom}
+            customPopoverRef={customPopoverRef}
+            sonidoPopoverAbierto={sonidoPopoverAbierto}
+            setSonidoPopoverAbierto={setSonidoPopoverAbierto}
+            sonidoPopoverRef={sonidoPopoverRef}
+            onTogglePomodoro={handleTogglePomodoro}
+            onResetPomodoro={handleResetPomodoro}
+            onSetPresetPomodoro={handleSetPresetPomodoro}
+            onAplicarMinutosCustom={handleAplicarMinutosCustom}
+            onCambiarPerfilAlarma={handleCambiarPerfilAlarma}
+            onReproducirAlarmaFin={reproducirAlarmaFin}
+            onCerrarAudioActivo={cerrarAudioActivo}
+            onCompletarFoco={handleCompletarItemFoco}
+            onCambiarTareaFoco={handleCambiarTareaFoco}
+            onDesvincularTareaFoco={handleDesvincularTareaFoco}
+            onVincularTareaFoco={handleVincularTareaFoco}
+          />
 
           {/* Bento Card 2: Tira de las 3 Tareas Clave con Jerarquía WBS */}
           <div className="rounded-xl p-3.5 bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 transition-colors">
@@ -1329,17 +1883,21 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                         ? `Reabrir ${tareaDetalleActualizada.titulo}`
                         : `Completar ${tareaDetalleActualizada.titulo}`
                     }
-                    className="min-w-[36px] min-h-[36px] w-9 h-9 -ml-1.5 -mt-1 flex items-center justify-center rounded-lg hover:bg-slate-800/60 transition-colors cursor-pointer shrink-0"
+                    className="motion-ios-tactile min-w-[36px] min-h-[36px] w-9 h-9 -ml-1.5 -mt-1 flex items-center justify-center rounded-lg hover:bg-slate-800/60 transition-colors cursor-pointer shrink-0"
                   >
-                    <span
+                    <motion.span
+                      key={tareaDetalleActualizada.completado ? 'done' : 'todo'}
+                      initial={{ scale: 0.85, opacity: 0.75 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={SPRING_IOS_TIGHT}
                       className={`w-4.5 h-4.5 rounded-md border flex items-center justify-center transition-colors ${
                         tareaDetalleActualizada.completado
-                          ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                          ? 'bg-emerald-500 border-emerald-400 text-slate-950 shadow-[0_0_8px_rgba(16,185,129,0.3)]'
                           : 'bg-slate-900/90 border-slate-600 text-transparent hover:border-sky-400'
                       }`}
                     >
                       <Check className="w-3 h-3" strokeWidth={2.5} />
-                    </span>
+                    </motion.span>
                   </button>
                   <div className="flex-1 min-w-0">
                     <div className="text-[11px] font-mono text-slate-400 mb-0.5 truncate">
@@ -1374,8 +1932,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                     Descripción y Notas
                   </span>
                   <p className="text-[11px] text-slate-300 font-sans leading-relaxed whitespace-pre-wrap">
-                    {(tareaDetalleActualizada.raw as any)?.notas ||
-                      (tareaDetalleActualizada.raw as any)?.descripcion ||
+                    {getProp<string>(tareaDetalleActualizada.raw, 'notas_impedimentos', 'notas', 'descripcion') ||
                       tareaDetalleActualizada.subtitulo ||
                       'Sin notas registradas para esta tarea.'}
                   </p>
@@ -1390,12 +1947,22 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                     Foco Diario (Top 3)
                   </span>
                   <div className="flex items-center gap-1.5">
+                    {tareasOcultasCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleVerMasTareas}
+                        className="motion-ios-tactile px-2 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 transition-colors cursor-pointer"
+                        title={`Ver las ${todasTareasHoy.length} tareas de hoy en Agenda`}
+                      >
+                        +{tareasOcultasCount} más
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setQuickAddTareaAbierto((v) => !v)}
-                      className="min-w-[36px] min-h-[36px] w-9 h-9 rounded-lg bg-slate-900/90 border border-slate-800/80 hover:border-sky-500/40 text-slate-300 hover:text-sky-300 transition-colors cursor-pointer flex items-center justify-center"
-                      title="Crear nueva tarea rápida"
-                      aria-label="Crear nueva tarea rápida"
+                      className="motion-ios-tactile min-w-[36px] min-h-[36px] w-9 h-9 rounded-lg bg-slate-900/90 border border-slate-800/80 hover:border-sky-500/40 text-slate-300 hover:text-sky-300 transition-colors cursor-pointer flex items-center justify-center"
+                      title="Captura rápida (Tarea, Actividad o Nota)"
+                      aria-label="Captura rápida"
                     >
                       <Plus className="w-3.5 h-3.5" strokeWidth={2} />
                     </button>
@@ -1405,83 +1972,126 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                   </div>
                 </div>
 
-                {/* Campo Inline de Creación Rápida con Selectores WBS y Acceso a ModalTareaFlow */}
+                {/* Campo Inline de Captura Rápida Multi-Entidad (Tarea / Actividad / Nota) */}
                 {quickAddTareaAbierto && (
                   <div className="mb-2.5 p-2 rounded-xl bg-slate-950/95 border border-sky-500/40 shadow-xl space-y-2">
+                    {/* Selector compacto de tipo de entidad */}
+                    <div className="flex items-center gap-1 text-[10px] font-mono">
+                      {(
+                        [
+                          { id: 'TAREA', label: 'Tarea', Icono: FolderKanban },
+                          { id: 'ACTIVIDAD', label: 'Actividad', Icono: Activity },
+                          { id: 'NOTA', label: 'Nota', Icono: FileText }
+                        ] as const
+                      ).map(({ id, label, Icono }) => {
+                        const activo = tipoQuickAdd === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setTipoQuickAdd(id)}
+                            className={`motion-ios-tactile flex-1 py-1 px-2 rounded-lg border flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                              activo
+                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/40 font-semibold'
+                                : 'bg-slate-900/70 text-slate-400 border-slate-800/80 hover:text-slate-200'
+                            }`}
+                          >
+                            <Icono className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
                     <div className="flex items-center gap-1.5">
                       <input
                         type="text"
                         value={inputQuickAddTarea}
                         onChange={(e) => setInputQuickAddTarea(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') handleCrearTareaRapida();
+                          if (e.key === 'Enter') void handleCrearTareaRapida();
                           if (e.key === 'Escape') {
                             setInputQuickAddTarea('');
                             setQuickAddTareaAbierto(false);
                           }
                         }}
                         autoFocus
-                        placeholder="Nueva tarea clave..."
+                        placeholder={
+                          tipoQuickAdd === 'ACTIVIDAD'
+                            ? 'Nueva actividad para hoy...'
+                            : tipoQuickAdd === 'NOTA'
+                            ? 'Nueva nota rápida...'
+                            : 'Nueva tarea clave...'
+                        }
                         className="flex-1 bg-slate-900/60 border border-slate-800/60 rounded-lg text-xs text-slate-100 placeholder-slate-500 outline-none px-2.5 py-1.5 focus:border-sky-500/50"
                       />
-                      <button
-                        type="button"
-                        onClick={() => setModalTareaFlowAbierto(true)}
-                        className="min-h-[32px] px-2 rounded-lg border border-slate-700/60 bg-slate-800/40 hover:bg-slate-800 text-sky-400 hover:text-sky-300 text-xs flex items-center gap-1 transition-colors cursor-pointer"
-                        title="Abrir formulario completo TareaFlow"
-                      >
-                        <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      </button>
+                      {tipoQuickAdd === 'TAREA' && (
+                        <button
+                          type="button"
+                          onClick={() => setModalTareaFlowAbierto(true)}
+                          className="motion-ios-tactile min-h-[32px] px-2 rounded-lg border border-slate-700/60 bg-slate-800/40 hover:bg-slate-800 text-sky-400 hover:text-sky-300 text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                          title="Abrir formulario completo TareaFlow"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </button>
+                      )}
                     </div>
 
-                    {/* Micro-selectores WBS (Proyecto e Hito) */}
+                    {/* Micro-selectores WBS (solo para Tarea) + Acciones */}
                     <div className="flex items-center gap-1.5 text-[11px] font-mono">
-                      <div className="flex-1 flex items-center gap-1 bg-slate-900/80 border border-slate-800/80 rounded-lg px-2 py-1 min-w-0">
-                        <FolderKanban className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} />
-                        <select
-                          value={proyectoQuickAdd}
-                          onChange={(e) => {
-                            setProyectoQuickAdd(e.target.value);
-                            setHitoQuickAdd('');
-                          }}
-                          className="w-full bg-transparent text-slate-200 outline-none cursor-pointer truncate"
-                          title="Proyecto WBS"
-                        >
-                          {(proyectosLive && proyectosLive.length > 0) ? (
-                            proyectosLive.map((p) => (
-                              <option key={p.id} value={p.codigo_legado || p.id} className="bg-slate-900 text-slate-200">
-                                {p.codigo_legado || p.id}: {p.nombre_proyecto || 'Sin nombre'}
-                              </option>
-                            ))
-                          ) : (
-                            <option value="PRO-001" className="bg-slate-900 text-slate-200">PRO-001: Vida & Personal</option>
-                          )}
-                        </select>
-                      </div>
+                      {tipoQuickAdd === 'TAREA' ? (
+                        <>
+                          <div className="flex-1 flex items-center gap-1 bg-slate-900/80 border border-slate-800/80 rounded-lg px-2 py-1 min-w-0">
+                            <FolderKanban className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} />
+                            <select
+                              value={proyectoQuickAdd}
+                              onChange={(e) => {
+                                setProyectoQuickAdd(e.target.value);
+                                setHitoQuickAdd('');
+                              }}
+                              className="w-full bg-transparent text-slate-200 outline-none cursor-pointer truncate"
+                              title="Proyecto WBS"
+                            >
+                              <option value="" className="bg-slate-900 text-slate-400">Sin proyecto</option>
+                              {(proyectosLive || []).map((p) => (
+                                <option key={p.id} value={p.codigo_legado || p.id} className="bg-slate-900 text-slate-200">
+                                  {p.codigo_legado || p.id}: {p.nombre_proyecto || 'Sin nombre'}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
 
-                      <div className="flex-1 flex items-center gap-1 bg-slate-900/80 border border-slate-800/80 rounded-lg px-2 py-1 min-w-0">
-                        <Milestone className="w-3.5 h-3.5 text-amber-400 shrink-0" strokeWidth={1.75} />
-                        <select
-                          value={hitoQuickAdd}
-                          onChange={(e) => setHitoQuickAdd(e.target.value)}
-                          className="w-full bg-transparent text-slate-200 outline-none cursor-pointer truncate"
-                          title="Hito WBS (Opcional)"
-                        >
-                          <option value="" className="bg-slate-900 text-slate-400">Sin Hito WBS</option>
-                          {hitosFiltradosQuickAdd.map((h) => (
-                            <option key={h.id} value={h.codigo_legado || h.id} className="bg-slate-900 text-slate-200">
-                              {h.codigo_legado || h.id}: {h.nombre_hito || 'Hito'}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                          <div className="flex-1 flex items-center gap-1 bg-slate-900/80 border border-slate-800/80 rounded-lg px-2 py-1 min-w-0">
+                            <Milestone className="w-3.5 h-3.5 text-amber-400 shrink-0" strokeWidth={1.75} />
+                            <select
+                              value={hitoQuickAdd}
+                              onChange={(e) => setHitoQuickAdd(e.target.value)}
+                              className="w-full bg-transparent text-slate-200 outline-none cursor-pointer truncate"
+                              title="Hito WBS (Opcional)"
+                            >
+                              <option value="" className="bg-slate-900 text-slate-400">Sin Hito WBS</option>
+                              {hitosFiltradosQuickAdd.map((h) => (
+                                <option key={h.id} value={h.codigo_legado || h.id} className="bg-slate-900 text-slate-200">
+                                  {h.codigo_legado || h.id}: {h.nombre_hito || 'Hito'}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </>
+                      ) : (
+                        <span className="flex-1 text-[10px] text-slate-400 truncate px-1">
+                          {tipoQuickAdd === 'ACTIVIDAD'
+                            ? 'Sin pilar · Hoy (30m)'
+                            : 'Se guarda directo en Bóveda de Notas'}
+                        </span>
+                      )}
 
                       <button
                         type="button"
-                        onClick={handleCrearTareaRapida}
+                        onClick={() => void handleCrearTareaRapida()}
                         disabled={!inputQuickAddTarea.trim() || guardandoTareaRapida}
-                        title="Guardar tarea rápida"
-                        className="px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-bold text-[11px] font-mono transition-colors cursor-pointer shrink-0"
+                        title="Guardar registro rápido"
+                        className="motion-ios-tactile px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-bold text-[11px] font-mono transition-colors cursor-pointer shrink-0"
                       >
                         Enter
                       </button>
@@ -1491,7 +2101,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                           setInputQuickAddTarea('');
                           setQuickAddTareaAbierto(false);
                         }}
-                        className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-200 transition-colors cursor-pointer shrink-0"
+                        className="motion-ios-tactile w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-200 transition-colors cursor-pointer shrink-0"
                         title="Cancelar (Esc)"
                         aria-label="Cancelar"
                       >
@@ -1501,207 +2111,104 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                   </div>
                 )}
 
-                <div className="space-y-2">
-                  {tresTareasClave.length === 0 ? (
-                    <div className="text-center py-3 text-xs text-slate-400 font-mono">
-                      Sin tareas prioritarias para hoy
-                    </div>
-                  ) : (
-                    tresTareasClave.map((tarea) => {
-                      const wbs = obtenerIdentificadoresWbs(tarea);
-                      const esEnFoco =
-                        !tarea.completado &&
-                        (itemFocoActivo?.id === tarea.id || tarea.estadoRitmo === 'FOCUS_ACTUAL');
-
-                      return (
-                        <div
-                          key={tarea.id}
-                          onClick={() => setTareaDetalleSeleccionada(tarea)}
-                          className={`group flex items-start justify-between gap-2 p-3.5 rounded-xl bg-[#0D1526]/90 border transition-colors cursor-pointer ${
-                            tarea.completado
-                              ? 'border-slate-800/40 opacity-50'
-                              : esEnFoco
-                              ? 'border-sky-500/60 ring-1 ring-sky-500/20'
-                              : 'border-slate-800/80 hover:border-sky-500/40'
-                          }`}
-                          title="Clic para ver detalle de la tarea"
-                        >
-                          <div className="flex items-start gap-2 min-w-0 flex-1">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleToggle(tarea, e);
-                              }}
-                              title={tarea.completado ? 'Reabrir tarea' : 'Completar tarea'}
-                              aria-label={
-                                tarea.completado
-                                  ? `Desmarcar ${tarea.titulo}`
-                                  : `Completar ${tarea.titulo}`
-                              }
-                              className="min-w-[36px] min-h-[36px] w-9 h-9 -ml-1.5 -mt-1 flex items-center justify-center rounded-lg hover:bg-slate-800/50 transition-colors cursor-pointer shrink-0"
-                            >
-                              <span
-                                className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
-                                  tarea.completado
-                                    ? 'bg-emerald-500 border-emerald-400 text-slate-950'
-                                    : 'bg-slate-900/90 border-slate-600 group-hover:border-sky-400 text-transparent'
-                                }`}
-                              >
-                                <Check className="w-3 h-3" strokeWidth={2.5} />
-                              </span>
-                            </button>
-                            <div className="min-w-0 flex-1">
-                              <div className="text-[11px] font-mono text-slate-400 truncate mb-0.5">
-                                {wbs.textoLinea}
-                              </div>
-                              <div
-                                className={`text-xs truncate transition-colors ${
-                                  tarea.completado
-                                    ? 'line-through text-slate-500'
-                                    : 'text-slate-100 group-hover:text-white font-semibold'
-                                }`}
-                              >
-                                {tarea.titulo}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
-                            <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                              {tarea.horaInicio || 'Hoy'}
-                            </span>
-                            <ChevronRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-sky-400 transition-colors" />
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
+                <CockpitBentoTareasList
+                  tresTareasClave={tresTareasClave}
+                  itemFocoActivoId={itemFocoActivo?.id ?? null}
+                  onSeleccionarDetalle={setTareaDetalleSeleccionada}
+                  onToggle={handleToggle}
+                />
               </>
             )}
           </div>
 
-          {/* Bento Card 3: Hábitos Personales en Cuadrícula Compacta */}
-          <div className="rounded-xl p-3.5 bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 transition-colors">
-            <div className="flex items-center justify-between mb-2.5">
-              <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
-                Hábitos Personales
-              </span>
-              <div className="flex items-center gap-1.5">
-                <span className="px-2 py-0.5 rounded-md text-[11px] font-mono tabular-nums font-bold bg-slate-900 text-slate-100 border border-slate-800">
-                  {completadosHabitos}/{totalHabitos}
-                </span>
-                <span className={`px-2 py-0.5 rounded-md text-[11px] font-mono tabular-nums font-bold border ${colorRitmo}`}>
-                  {metricas?.porcentajeRitmo ?? 100}%
-                </span>
-              </div>
-            </div>
-
-            {/* Layout Cuadrícula Compacta 2 columnas */}
-            {habitosHoy.length === 0 ? (
-              <div className="text-center w-full py-3 text-xs text-slate-400 font-mono">
-                No hay hábitos configurados para hoy
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-2">
-                {habitosHoy.slice(0, 8).map((habito) => {
-                  const estaCompletado = habito.completado;
-                  return (
-                    <button
-                      key={habito.id}
-                      type="button"
-                      onClick={() => handleToggle(habito)}
-                      title={`${habito.codigoLegado} · ${habito.titulo}`}
-                      className={`p-3 rounded-xl text-left transition-colors cursor-pointer flex flex-col justify-between border ${
-                        estaCompletado
-                          ? 'bg-sky-950/25 border-sky-500/40'
-                          : 'bg-[#0D1526]/90 border-slate-800/80 hover:border-sky-500/40'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between w-full mb-1.5 gap-1">
-                        <span className="text-[11px] font-mono text-slate-400 truncate">
-                          {habito.codigoLegado}
-                        </span>
-                        <span
-                          className={`w-4 h-4 rounded border flex items-center justify-center transition-colors shrink-0 ${
-                            estaCompletado
-                              ? 'bg-emerald-500 border-emerald-400 text-slate-950'
-                              : 'border-slate-700 bg-slate-950/60 text-transparent'
-                          }`}
-                        >
-                          <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
-                        </span>
-                      </div>
-                      <span
-                        className={`text-xs font-medium leading-tight line-clamp-2 transition-colors ${
-                          estaCompletado ? 'line-through text-slate-400' : 'text-slate-100'
-                        }`}
-                      >
-                        {habito.titulo}
-                      </span>
-                      {habito.horaInicio && (
-                        <span className="text-[11px] font-mono tabular-nums text-slate-400 mt-1.5">
-                          {habito.horaInicio}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          {/* Bento Card 3: Hábitos Personales en Cuadrícula Compacta (aislado con React.memo) */}
+          <CockpitBentoHabitosCard
+            habitosHoy={habitosHoy}
+            completadosHabitos={completadosHabitos}
+            totalHabitos={totalHabitos}
+            colorRitmo={colorRitmo}
+            porcentajeRitmo={metricas?.porcentajeRitmo ?? 100}
+            onToggle={handleToggle}
+            onVerMasHabitos={handleVerMasHabitos}
+          />
         </div>
       ) : (
         <>
           {/* 2. Barra de Control Táctico Bento (Horizonte + Modo + Filtros) */}
           <div className="px-3.5 py-2.5 bg-[#080D1A] border-b border-slate-800/80 flex flex-col gap-2 shrink-0">
-            {/* Fila Superior: Selector de Horizonte */}
+            {/* Fila Superior: Selector de Horizonte con sliding pill GPU */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1 bg-[#040711]/90 p-1 rounded-xl border border-slate-800/80 w-full">
-                {(['HOY', 'MANANA', 'SEMANA'] as const).map((h) => (
-                  <button
-                    key={h}
-                    type="button"
-                    onClick={() => setHorizonte(h)}
-                    className={`flex-1 py-1.5 text-xs font-mono font-semibold rounded-lg transition-colors cursor-pointer border ${
-                      horizonte === h
-                        ? 'bg-sky-500/15 text-sky-300 border-sky-500/40'
-                        : 'text-slate-400 hover:text-slate-200 border-transparent'
-                    }`}
-                  >
-                    {h === 'HOY' ? 'Hoy' : h === 'MANANA' ? 'Mañana' : 'Semana'}
-                  </button>
-                ))}
+                {(['HOY', 'MANANA', 'SEMANA'] as const).map((h) => {
+                  const activo = horizonte === h;
+                  return (
+                    <button
+                      key={h}
+                      type="button"
+                      onClick={() => setHorizonte(h)}
+                      className={`relative motion-ios-tactile flex-1 py-1.5 text-xs font-mono font-semibold rounded-lg transition-colors cursor-pointer ${
+                        activo ? 'text-sky-300' : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {activo && (
+                        <motion.span
+                          layoutId="cockpit-horizonte-pill"
+                          transition={SPRING_IOS_TIGHT}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-lg bg-sky-500/15 border border-sky-500/40 pointer-events-none"
+                        />
+                      )}
+                      <span className="relative z-10">
+                        {h === 'HOY' ? 'Hoy' : h === 'MANANA' ? 'Mañana' : 'Semana'}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Fila Media: Modo de Vista + Badge Turno Siguiente */}
+            {/* Fila Media: Modo de Vista con sliding pill GPU + Badge Turno Siguiente */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1 bg-[#040711]/90 p-0.5 rounded-xl border border-slate-800/80">
                 <button
                   type="button"
                   onClick={() => setModoVista('CHECKLIST')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono rounded-lg transition-colors cursor-pointer border ${
+                  className={`relative motion-ios-tactile flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono rounded-lg transition-colors cursor-pointer ${
                     modoVista === 'CHECKLIST'
-                      ? 'bg-sky-500/15 text-sky-300 font-semibold border-sky-500/40'
-                      : 'text-slate-400 hover:text-slate-200 border-transparent'
+                      ? 'text-sky-300 font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  <ListTodo className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  Checklist
+                  {modoVista === 'CHECKLIST' && (
+                    <motion.span
+                      layoutId="cockpit-agenda-vista-pill"
+                      transition={SPRING_IOS_TIGHT}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-lg bg-sky-500/15 border border-sky-500/40 pointer-events-none"
+                    />
+                  )}
+                  <ListTodo className="relative z-10 w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span className="relative z-10">Checklist</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setModoVista('RIEL')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono rounded-lg transition-colors cursor-pointer border ${
+                  className={`relative motion-ios-tactile flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono rounded-lg transition-colors cursor-pointer ${
                     modoVista === 'RIEL'
-                      ? 'bg-sky-500/15 text-sky-300 font-semibold border-sky-500/40'
-                      : 'text-slate-400 hover:text-slate-200 border-transparent'
+                      ? 'text-sky-300 font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  Riel Horario
+                  {modoVista === 'RIEL' && (
+                    <motion.span
+                      layoutId="cockpit-agenda-vista-pill"
+                      transition={SPRING_IOS_TIGHT}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-lg bg-sky-500/15 border border-sky-500/40 pointer-events-none"
+                    />
+                  )}
+                  <Clock className="relative z-10 w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span className="relative z-10">Riel Horario</span>
                 </button>
               </div>
 
@@ -1814,9 +2321,8 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
 
                 return (
                   <div
-                    key={`${item?.tipo || 'item'}-${item?.id || Math.random()}`}
-                    onClick={(e) => handleToggle(item, e)}
-                    className={`group relative flex items-start gap-2.5 bg-[#0D1526]/90 border rounded-xl p-3.5 transition-colors cursor-pointer ${
+                    key={`${item.tipo}-${item.id}-${item.fecha}-${item.horaInicio}`}
+                    className={`group relative flex items-start gap-2.5 bg-[#0D1526]/90 border rounded-xl p-3.5 transition-colors ${
                       estaCompletado
                         ? 'border-slate-800/40 opacity-50'
                         : esFocus
@@ -1826,21 +2332,25 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                         : 'border-slate-800/80 hover:border-sky-500/40'
                     }`}
                   >
-                    {/* Objetivo táctil mínimo 36px para completar tarea/actividad */}
+                    {/* Objetivo táctil mínimo 36px exclusivo para completar tarea/actividad (REQ-UX-COCKPIT-IOS-F3) */}
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleToggle(item, e);
+                        void handleToggle(item, e);
                       }}
                       title={estaCompletado ? `Reabrir ${item?.titulo || ''}` : `Completar ${item?.titulo || ''}`}
                       aria-label={estaCompletado ? `Desmarcar ${item?.titulo || ''}` : `Completar ${item?.titulo || ''}`}
-                      className="min-w-[36px] min-h-[36px] w-9 h-9 -ml-1.5 -mt-1 flex items-center justify-center rounded-lg hover:bg-slate-800/60 transition-colors cursor-pointer shrink-0"
+                      className="motion-ios-tactile min-w-[36px] min-h-[36px] w-9 h-9 -ml-1.5 -mt-1 flex items-center justify-center rounded-lg hover:bg-slate-800/60 transition-colors cursor-pointer shrink-0"
                     >
-                      <span
+                      <motion.span
+                        key={estaCompletado ? 'done' : 'todo'}
+                        initial={{ scale: 0.85, opacity: 0.75 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        transition={SPRING_IOS_TIGHT}
                         className={`w-4.5 h-4.5 rounded-md border flex items-center justify-center transition-colors ${
                           estaCompletado
-                            ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                            ? 'bg-emerald-500 border-emerald-400 text-slate-950 shadow-[0_0_8px_rgba(16,185,129,0.3)]'
                             : 'bg-slate-900/90 border-slate-600/80 text-transparent group-hover:border-sky-400'
                         }`}
                       >
@@ -1850,7 +2360,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                           }`}
                           strokeWidth={2.5}
                         />
-                      </span>
+                      </motion.span>
                     </button>
 
                     {/* Cuerpo de la tarjeta con Jerarquía WBS monoespaciada */}
@@ -1981,9 +2491,8 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
             <div className="relative w-full h-[1536px] min-h-[1536px] flex flex-col pointer-events-none">
               {Array.from({ length: 24 }, (_, idx) => {
                 const slot = slotsHorarios[idx] || `${String(idx).padStart(2, '0')}:00`;
-                const horaActualPad = String(relojVivo.getHours()).padStart(2, '0');
                 const hSlot = slot.split(':')[0];
-                const esHoraEnCurso = hSlot === horaActualPad;
+                const esHoraEnCurso = hSlot === horaActualH24;
 
                 return (
                   <div
@@ -2061,7 +2570,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
 
                 return (
                   <div
-                    key={`cal-${item?.tipo || 'item'}-${item?.id || Math.random()}`}
+                    key={`cal-${item.tipo}-${item.id}-${item.fecha}-${item.horaInicio}`}
                     onClick={(e) => handleToggle(item, e)}
                     style={{
                       top: `${topPx}px`,
@@ -2203,6 +2712,36 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
         </div>
       </div>
     </div>
+  );
+
+  // Bloque compartido de modales portalizados para ambas ramas (Electron HUD y Web) (REQ-FIX-COCKPIT-CHECK-F1)
+  const cockpitModals = (
+    <>
+      {modalTareaFlowAbierto && (
+        <ModalTareaFlow
+          isOpen={modalTareaFlowAbierto}
+          onClose={() => setModalTareaFlowAbierto(false)}
+          tareaId={null}
+          initialTitulo={inputQuickAddTarea}
+          initialProyectoCodigo={proyectoQuickAdd}
+          onGuardado={() => {
+            marcarMutacionLocalCockpit();
+            setModalTareaFlowAbierto(false);
+            setInputQuickAddTarea('');
+            setQuickAddTareaAbierto(false);
+          }}
+        />
+      )}
+
+      {itemMoraModal && (
+        <ModalDecisionMoraHabito
+          isOpen={Boolean(itemMoraModal)}
+          onClose={() => setItemMoraModal(null)}
+          actividad={itemMoraModal.raw as ActividadPersonal}
+          onElegirModo={handleConfirmarModoMoraCockpit}
+        />
+      )}
+    </>
   );
 
   // MODO DESACOPLADO DIRECTO (widget standalone ?mode=hud)
@@ -2356,6 +2895,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
             {cockpitContent}
           </CockpitInternalErrorBoundary>
         )}
+        {cockpitModals}
       </div>
     );
   }
@@ -2471,47 +3011,37 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
         </div>
       )}
 
-      {/* B. COCKPIT DESPLEGADO */}
-      {cockpitAbierto && !pipWindow && (
-        <div className="fixed inset-0 md:inset-auto md:bottom-6 md:right-6 z-[10000] flex items-end md:items-start justify-center md:justify-end bg-black/50 md:bg-transparent backdrop-blur-xs md:backdrop-blur-none pointer-events-auto animate-in fade-in duration-200">
-          {/* Backdrop móvil para cerrar */}
-          <div
-            className="md:hidden absolute inset-0 -z-10 cursor-pointer pointer-events-auto"
-            onClick={() => setCockpitAbierto(false)}
-          />
-          <div className="w-full md:w-auto transition-transform duration-200 ease-out origin-bottom-right pointer-events-auto">
-            <CockpitInternalErrorBoundary>
-              {cockpitContent}
-            </CockpitInternalErrorBoundary>
-          </div>
-        </div>
-      )}
+      {/* B. COCKPIT DESPLEGADO con transición GPU limpia (REQ-UX-COCKPIT-IOS-F3) */}
+      <AnimatePresence>
+        {cockpitAbierto && !pipWindow && (
+          <motion.div
+            key="cockpit-expanded-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, transition: { duration: 0.15, ease: EASE_IOS } }}
+            exit={{ opacity: 0, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
+            className="fixed inset-0 md:inset-auto md:bottom-6 md:right-6 z-[10000] flex items-end md:items-start justify-center md:justify-end bg-black/50 md:bg-transparent backdrop-blur-xs md:backdrop-blur-none pointer-events-auto will-change-[opacity]"
+          >
+            {/* Backdrop móvil para cerrar */}
+            <div
+              className="md:hidden absolute inset-0 -z-10 cursor-pointer pointer-events-auto"
+              onClick={() => setCockpitAbierto(false)}
+            />
+            <motion.div
+              initial={{ opacity: 0, y: 10, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.16, ease: EASE_IOS } }}
+              exit={{ opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
+              className="w-full md:w-auto origin-bottom-right pointer-events-auto will-change-[transform,opacity]"
+            >
+              <CockpitInternalErrorBoundary>
+                {cockpitContent}
+              </CockpitInternalErrorBoundary>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {/* C. MODAL TAREAFLOW INVOCADO DESDE COCKPIT */}
-      {modalTareaFlowAbierto && (
-        <ModalTareaFlow
-          isOpen={modalTareaFlowAbierto}
-          onClose={() => setModalTareaFlowAbierto(false)}
-          tareaId={null}
-          initialTitulo={inputQuickAddTarea}
-          initialProyectoCodigo={proyectoQuickAdd}
-          onGuardado={() => {
-            setModalTareaFlowAbierto(false);
-            setInputQuickAddTarea('');
-            setQuickAddTareaAbierto(false);
-          }}
-        />
-      )}
-
-      {/* D. MODAL DE DECISIÓN DE MORA INVOCADO DESDE COCKPIT */}
-      {itemMoraModal && (
-        <ModalDecisionMoraHabito
-          isOpen={Boolean(itemMoraModal)}
-          onClose={() => setItemMoraModal(null)}
-          actividad={itemMoraModal.raw as ActividadPersonal}
-          onElegirModo={handleConfirmarModoMoraCockpit}
-        />
-      )}
+      {/* C y D. MODALES PORTALIZADOS COMPARTIDOS (TareaFlow y Decisión de Mora) */}
+      {cockpitModals}
     </>
   );
 };

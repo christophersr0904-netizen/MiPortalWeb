@@ -24,6 +24,8 @@ const path = require('path');
 const http = require('http');
 const fs = require('fs');
 
+const PORTAL_WEB_URL = process.env.MIPORTALWEB_URL || 'https://miportalweb-aft.pages.dev/';
+
 let tray = null;
 let widgetWin = null;
 let mainWindow = null;
@@ -372,6 +374,15 @@ function createWindow() {
   });
   widgetWin = mainWindow;
 
+  // Abrir enlaces externos (ej. botón "Abrir Portal Web" del header) en el navegador predeterminado del sistema (REQ-UX-COCKPIT-IOS-F3)
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      shell.openExternal(url);
+      return { action: 'deny' };
+    }
+    return { action: 'allow' };
+  });
+
   // Registrar listeners de movimiento y redimensionamiento para persistencia automática con debounce (REQ-DESKTOP-16 Paso 1)
   mainWindow.on('move', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -531,9 +542,9 @@ function createWindow() {
           : []),
         { type: 'separator' },
         {
-          label: 'Abrir Portal Web en Navegador (http://localhost:3000)',
+          label: 'Abrir Portal Web en Navegador',
           click: () => {
-            shell.openExternal('http://localhost:3000');
+            shell.openExternal(PORTAL_WEB_URL);
           }
         },
         {
