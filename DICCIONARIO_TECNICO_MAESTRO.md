@@ -12570,3 +12570,27 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **39/39 suites aprobadas (423/423 tests al 100% verde)**.
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-BDhHf9mm.js` en **335.84 kB** / `gzip: 83.38 kB` < 500 kB; `DailyCockpit-B4X5uzMm.js` en **75.76 kB**; `dist/` actualizado para Electron).
+
+---
+
+### [REQ-FIX-SYNC-TAREAS-CUARENTENA-01: Soportar Tareas Sueltas sin Proyecto/Hito en SyncManager + Saneamiento de Tareas Huérfanas en Cuarentena (TAR-001..TAR-058)] (Fase 8.87)
+
+#### 1. Causa Raíz Exacta de las Tareas Fantasma (`TAR-001`..`TAR-058`)
+- Las 13 tareas reportadas (`TAR-001, TAR-003, TAR-004, TAR-018, TAR-019, TAR-034, TAR-039, TAR-043, TAR-045, TAR-047, TAR-054, TAR-056, TAR-058`) provenían de la semilla inicial `src/db/seedPmo.json` con IDs sintéticos no-UUID (`t0000000-0000-0000-0000-0000000000XX`) apuntando a proyectos/hitos semilla (`PRO-001..PRO-012`, `WP-001..WP-027`) inexistentes en Supabase o sin UUID válido en `construirMapaProyectos()` / `construirMapaHitos()`.
+- `sanitizarTareaPayload()` forzaba un fallback silencioso hacia `PRO-001`/`HIT-001` cuando existían mapas poblados (secuestrando tareas sueltas legítimas) y devolvía `null` si faltaban hitos/proyectos con UUID, activando la cuarentena estricta en `syncManager.ts`.
+- Adicionalmente, `ejecutarSyncPendingRecords()` invocaba `liberarRegistrosCuarentena()` en cada ciclo sin guarda de sesión, reactivando las 13 tareas de `quarantined` a `pending` en bucle infinito, y la migración inicial `20261016000001_init_schema.sql` mantenía `NOT NULL` en `tareas.proyecto_id` y `tareas.hito_id`.
+
+#### 2. Intervenciones Aplicadas
+- **`supabase/migrations/20261211000001_tareas_nullable_proyecto_hito.sql` (Nuevo):** Migración SQL idempotente que ejecuta `ALTER TABLE IF EXISTS tareas ALTER COLUMN proyecto_id DROP NOT NULL` y `ALTER COLUMN hito_id DROP NOT NULL` para habilitar tareas sueltas y tareas sin hito WBS en PostgreSQL.
+- **`src/services/syncPayloadSanitizer.ts`:** Eliminado el secuestro hacia `PRO-001`/`HIT-001`/primer elemento en `sanitizarTareaPayload()`. Las tareas con `proyecto_codigo: ''` y/o `hito_codigo: ''` envían explícitamente `proyecto_id: null` y/o `hito_id: null`.
+- **`src/services/syncManager.ts`:**
+  - Exportado helper puro `esIdSemillaSintetico()` para detectar IDs sintéticos de semilla (`t0000000-...`, `p0000000-...`, `h0000000-...`).
+  - `sincronizarTareas()`: permite sincronizar tareas sueltas (`proyecto_id: null`, `hito_id: null`) sin cuarentena; purga automáticamente de `db.tareas` las tareas semilla sintéticas huérfanas y tareas terminales (`04_Completado`/`05_Archivado`) cuyo proyecto padre fue eliminado; desvincula a tarea suelta cualquier tarea activa con UUID real cuyo proyecto/hito padre dejó de existir; maneja `23502` (`NOT NULL`) sin bucle; y reemplaza el spam por registro por logs agrupados únicos.
+  - `resolverTareasEnCuarentena()`: rescata tareas sueltas válidas y purga en lote tareas semilla sintéticas huérfanas.
+  - `ejecutarSyncPendingRecords()`: limita la auto-liberación de cuarentena (`liberarRegistrosCuarentena()`) a una sola vez por sesión (`cuarentenaLiberadaEnSesion`) erradicando el bucle infinito.
+
+#### 3. Certificación QA
+- **Cero Coerciones `any`:** Verificado en `syncManager.ts` y `syncPayloadSanitizer.ts` (`ZERO_ANY_OK`).
+- **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
+- **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **39/39 suites aprobadas (428/428 tests en verde)**, incluyendo 5 nuevas pruebas unitarias en `src/services/__tests__/syncManager.test.ts`.
+- **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-D_11cKba.js` en **337.97 kB** / `gzip: 83.99 kB` < 500 kB).

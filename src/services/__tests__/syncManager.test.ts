@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { db } from '../../db/db';
-import { syncManager, esEntornoEscritorioLocal, esUuidValido } from '../syncManager';
+import { syncManager, esEntornoEscritorioLocal, esUuidValido, esIdSemillaSintetico } from '../syncManager';
 import {
   sanitizarProyectoPayload,
   sanitizarHitoPayload,
@@ -2005,6 +2005,205 @@ describe('REQ-SYNC-02: SyncManager (Replicación y Despacho Topológico)', () =>
       expect(deleteLocalSpy).toHaveBeenCalledWith(uuidSospechoso);
       expect(warnSpy).toHaveBeenCalled();
       expect(falloSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('REQ-FIX-SYNC-TAREAS-CUARENTENA-01: Tareas Sueltas sin Proyecto/Hito y Saneamiento de Huérfanas', () => {
+    afterEach(() => {
+      syncManager.limpiarCuarentenaFk();
+      vi.restoreAllMocks();
+    });
+
+    it('esIdSemillaSintetico distingue IDs semilla sintéticos (t0000...) de UUIDs válidos', () => {
+      expect(esIdSemillaSintetico('t0000000-0000-0000-0000-000000000001')).toBe(true);
+      expect(esIdSemillaSintetico('p0000000-0000-0000-0000-000000000001')).toBe(true);
+      expect(esIdSemillaSintetico('550e8400-e29b-41d4-a716-446655440001')).toBe(false);
+    });
+
+    it('sanitizarTareaPayload conserva proyecto_id: null e hito_id: null para tarea suelta aunque existan otros proyectos/hitos', () => {
+      const pMap = new Map<string, string>([['PRO-001', '550e8400-e29b-41d4-a716-446655440001']]);
+      const hMap = new Map<string, string>([['WP-001', '550e8400-e29b-41d4-a716-446655440010']]);
+      const tareaSuelta: TareaRecord = {
+        id: '660e8400-e29b-41d4-a716-446655440099',
+        user_id: DEFAULT_USER_ID,
+        codigo_legado: 'TAR-901',
+        proyecto_codigo: '',
+        hito_codigo: '',
+        nombre_tarea_actividad: 'Llamar al banco',
+        estado_tarea: '02_Por_Hacer',
+        prioridad_eisenhower: '02_P2_Media',
+        nivel_energia_requerido: 'Media_Operativa',
+        horas_estimadas: 1,
+        horas_reales: 0,
+        fecha_programada: '2026-12-11',
+        agendado_calendar: 'No',
+        updated_at: '2026-12-11T10:00:00.000Z',
+        sync_status: 'pending'
+      };
+
+      const payload = sanitizarTareaPayload(tareaSuelta, pMap, hMap, DEFAULT_USER_ID);
+      expect(payload.proyecto_id).toBeNull();
+      expect(payload.hito_id).toBeNull();
+    });
+
+    it('sincronizarTareas sincroniza una tarea suelta con proyecto_id: null e hito_id: null sin mandarla a cuarentena', async () => {
+      const tareaSuelta: TareaRecord = {
+        id: '660e8400-e29b-41d4-a716-446655440100',
+        user_id: DEFAULT_USER_ID,
+        codigo_legado: 'TAR-902',
+        proyecto_codigo: '',
+        hito_codigo: '',
+        nombre_tarea_actividad: 'Tarea suelta desde Calendario',
+        estado_tarea: '02_Por_Hacer',
+        prioridad_eisenhower: '02_P2_Media',
+        nivel_energia_requerido: 'Media_Operativa',
+        horas_estimadas: 1,
+        horas_reales: 0,
+        fecha_programada: '2026-12-11',
+        agendado_calendar: 'No',
+        updated_at: '2026-12-11T10:00:00.000Z',
+        sync_status: 'pending'
+      };
+
+      vi.spyOn(syncManager, 'obtenerRegistrosPendientes').mockResolvedValueOnce([tareaSuelta]);
+      vi.spyOn(db.proyectos, 'toArray').mockResolvedValue([]);
+      vi.spyOn(db.tareas, 'toArray').mockResolvedValue([tareaSuelta]);
+      const updateSpy = vi.spyOn(db.tareas, 'update').mockResolvedValue(1);
+      const upsertSpy = vi.fn().mockResolvedValue({ error: null });
+      const maybeSingleSpy = vi.fn().mockResolvedValue({ data: null, error: null });
+      const eqSpy = vi.fn().mockReturnValue({ maybeSingle: maybeSingleSpy });
+      const selectSpy = vi.fn().mockReturnValue({ eq: eqSpy });
+      const fromSpy = vi.fn().mockReturnValue({ select: selectSpy, upsert: upsertSpy });
+
+      Object.defineProperty(syncManager, 'supabase', {
+        configurable: true,
+        writable: true,
+        value: { from: fromSpy }
+      });
+
+      const res = await syncManager.sincronizarTareas(new Map(), new Map());
+
+      expect(res.success).toBe(1);
+      expect(res.failed).toBe(0);
+      expect(syncManager.estaEnCuarentenaFk(tareaSuelta.id)).toBe(false);
+      expect(upsertSpy).toHaveBeenCalledTimes(1);
+      const payloadEnviado = upsertSpy.mock.calls[0][0] as Record<string, unknown>;
+      expect(payloadEnviado.proyecto_id).toBeNull();
+      expect(payloadEnviado.hito_id).toBeNull();
+      expect(updateSpy).toHaveBeenCalledWith(
+        tareaSuelta.id,
+        expect.objectContaining({ sync_status: 'synced' })
+      );
+    });
+
+    it('sincronizarTareas purga tareas semilla sintéticas huérfanas (TAR-001..TAR-058) con log agrupado y sin bucle de cuarentena', async () => {
+      const tareasSemillaHuerfanas: TareaRecord[] = [
+        {
+          id: 't0000000-0000-0000-0000-000000000001',
+          user_id: DEFAULT_USER_ID,
+          codigo_legado: 'TAR-001',
+          proyecto_codigo: 'PRO-001',
+          hito_codigo: 'WP-001',
+          nombre_tarea_actividad: 'Revisar temario PMP',
+          estado_tarea: '04_Completado',
+          prioridad_eisenhower: '01_P1_Alta',
+          nivel_energia_requerido: 'Alta_Cognitiva_DeepWork',
+          horas_estimadas: 4,
+          horas_reales: 4,
+          fecha_programada: '2026-03-04',
+          agendado_calendar: 'No',
+          updated_at: '2026-10-16T12:07:12.657Z',
+          sync_status: 'pending'
+        },
+        {
+          id: 't0000000-0000-0000-0000-000000000058',
+          user_id: DEFAULT_USER_ID,
+          codigo_legado: 'TAR-058',
+          proyecto_codigo: 'PRO-012',
+          hito_codigo: 'WP-027',
+          nombre_tarea_actividad: 'Evaluar postulaciones',
+          estado_tarea: '02_Por_Hacer',
+          prioridad_eisenhower: '01_P1_Alta',
+          nivel_energia_requerido: 'Alta_Cognitiva_DeepWork',
+          horas_estimadas: 2,
+          horas_reales: 0,
+          fecha_programada: '2026-10-12',
+          agendado_calendar: 'No',
+          updated_at: '2026-10-16T12:07:12.657Z',
+          sync_status: 'pending'
+        }
+      ];
+
+      vi.spyOn(syncManager, 'obtenerRegistrosPendientes').mockResolvedValueOnce(tareasSemillaHuerfanas);
+      vi.spyOn(db.proyectos, 'toArray').mockResolvedValue([]);
+      vi.spyOn(db.tareas, 'toArray').mockResolvedValue(tareasSemillaHuerfanas);
+      const deleteSpy = vi.spyOn(db.tareas, 'delete').mockResolvedValue(undefined);
+      const updateSpy = vi.spyOn(db.tareas, 'update').mockResolvedValue(1);
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const upsertSpy = vi.fn();
+
+      Object.defineProperty(syncManager, 'supabase', {
+        configurable: true,
+        writable: true,
+        value: { from: vi.fn().mockReturnValue({ upsert: upsertSpy }) }
+      });
+
+      const res = await syncManager.sincronizarTareas(new Map(), new Map());
+
+      expect(res.failed).toBe(0);
+      expect(upsertSpy).not.toHaveBeenCalled();
+      expect(deleteSpy).toHaveBeenCalledWith('t0000000-0000-0000-0000-000000000001');
+      expect(deleteSpy).toHaveBeenCalledWith('t0000000-0000-0000-0000-000000000058');
+      expect(updateSpy).not.toHaveBeenCalledWith(expect.any(String), { sync_status: 'quarantined' });
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0][0]).toContain('TAR-001, TAR-058');
+    });
+
+    it('sincronizarTareas desvincula proyecto eliminado de una tarea activa con UUID real y la sincroniza como tarea suelta', async () => {
+      const tareaActivaHuerfana: TareaRecord = {
+        id: '660e8400-e29b-41d4-a716-446655440200',
+        user_id: DEFAULT_USER_ID,
+        codigo_legado: 'TAR-910',
+        proyecto_codigo: 'PRO-ELIMINADO',
+        hito_codigo: 'WP-ELIMINADO',
+        nombre_tarea_actividad: 'Tarea activa cuyo proyecto se borró',
+        estado_tarea: '02_Por_Hacer',
+        prioridad_eisenhower: '01_P1_Alta',
+        nivel_energia_requerido: 'Media_Operativa',
+        horas_estimadas: 2,
+        horas_reales: 0,
+        fecha_programada: '2026-12-11',
+        agendado_calendar: 'No',
+        updated_at: '2026-12-11T10:00:00.000Z',
+        sync_status: 'pending'
+      };
+
+      vi.spyOn(syncManager, 'obtenerRegistrosPendientes').mockResolvedValueOnce([tareaActivaHuerfana]);
+      vi.spyOn(db.proyectos, 'toArray').mockResolvedValue([]);
+      vi.spyOn(db.tareas, 'toArray').mockResolvedValue([tareaActivaHuerfana]);
+      const updateSpy = vi.spyOn(db.tareas, 'update').mockResolvedValue(1);
+      const upsertSpy = vi.fn().mockResolvedValue({ error: null });
+      const maybeSingleSpy = vi.fn().mockResolvedValue({ data: null, error: null });
+      const eqSpy = vi.fn().mockReturnValue({ maybeSingle: maybeSingleSpy });
+      const selectSpy = vi.fn().mockReturnValue({ eq: eqSpy });
+
+      Object.defineProperty(syncManager, 'supabase', {
+        configurable: true,
+        writable: true,
+        value: { from: vi.fn().mockReturnValue({ select: selectSpy, upsert: upsertSpy }) }
+      });
+
+      const res = await syncManager.sincronizarTareas(new Map(), new Map());
+
+      expect(res.success).toBe(1);
+      expect(res.failed).toBe(0);
+      expect(updateSpy).toHaveBeenCalledWith(
+        tareaActivaHuerfana.id,
+        expect.objectContaining({ proyecto_codigo: '', hito_codigo: '' })
+      );
+      const payloadEnviado = upsertSpy.mock.calls[0][0] as Record<string, unknown>;
+      expect(payloadEnviado.proyecto_id).toBeNull();
+      expect(payloadEnviado.hito_id).toBeNull();
     });
   });
 });

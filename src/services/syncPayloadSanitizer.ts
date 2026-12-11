@@ -348,38 +348,40 @@ export function sanitizarTareaPayload(
   userId: string = DEFAULT_USER_ID,
   tareaUuidMap?: Map<string, string>
 ) {
+  // REQ-FIX-SYNC-TAREAS-CUARENTENA-01: Soportar tareas sueltas (proyecto_id: null, hito_id: null)
+  // sin secuestrarlas hacia PRO-001/HIT-001 ni inventar relaciones inexistentes.
+  const proyCodLimpio = typeof raw.proyecto_codigo === 'string' ? raw.proyecto_codigo.trim() : '';
   let resolvedProyectoUuid: string | null = null;
-  if (raw.proyecto_codigo) {
-    if (proyectoUuidMap.has(raw.proyecto_codigo)) {
-      resolvedProyectoUuid = proyectoUuidMap.get(raw.proyecto_codigo)!;
-    } else if (isUuid(raw.proyecto_codigo)) {
-      resolvedProyectoUuid = raw.proyecto_codigo;
+  if (proyCodLimpio) {
+    const proyMatch =
+      proyectoUuidMap.get(proyCodLimpio) ||
+      proyectoUuidMap.get(proyCodLimpio.toUpperCase());
+    if (proyMatch && isUuid(proyMatch)) {
+      resolvedProyectoUuid = proyMatch;
+    } else if (isUuid(proyCodLimpio)) {
+      resolvedProyectoUuid = proyCodLimpio;
+    } else if (isUuid(raw.proyecto_id)) {
+      resolvedProyectoUuid = String(raw.proyecto_id);
     }
-  }
-  if (!resolvedProyectoUuid && proyectoUuidMap.size > 0) {
-    resolvedProyectoUuid =
-      proyectoUuidMap.get('PRO-001') ||
-      proyectoUuidMap.get('pro-001') ||
-      Array.from(proyectoUuidMap.values())[0] ||
-      null;
+  } else if (raw.proyecto_codigo === undefined && isUuid(raw.proyecto_id)) {
+    resolvedProyectoUuid = String(raw.proyecto_id);
   }
 
+  const hitoCodLimpio = typeof raw.hito_codigo === 'string' ? raw.hito_codigo.trim() : '';
   let resolvedHitoUuid: string | null = null;
-  if (raw.hito_codigo) {
-    if (hitoUuidMap.has(raw.hito_codigo)) {
-      resolvedHitoUuid = hitoUuidMap.get(raw.hito_codigo)!;
-    } else if (isUuid(raw.hito_codigo)) {
-      resolvedHitoUuid = raw.hito_codigo;
+  if (hitoCodLimpio) {
+    const hitoMatch =
+      hitoUuidMap.get(hitoCodLimpio) ||
+      hitoUuidMap.get(hitoCodLimpio.toUpperCase());
+    if (hitoMatch && isUuid(hitoMatch)) {
+      resolvedHitoUuid = hitoMatch;
+    } else if (isUuid(hitoCodLimpio)) {
+      resolvedHitoUuid = hitoCodLimpio;
+    } else if (isUuid(raw.hito_id)) {
+      resolvedHitoUuid = String(raw.hito_id);
     }
-  }
-  if (!resolvedHitoUuid && hitoUuidMap.size > 0) {
-    resolvedHitoUuid =
-      hitoUuidMap.get('HIT-001') ||
-      hitoUuidMap.get('hit-001') ||
-      hitoUuidMap.get('WP-001') ||
-      hitoUuidMap.get('wp-001') ||
-      Array.from(hitoUuidMap.values())[0] ||
-      null;
+  } else if (raw.hito_codigo === undefined && isUuid(raw.hito_id)) {
+    resolvedHitoUuid = String(raw.hito_id);
   }
 
   let resolvedDependenciaUuid: string | null = null;

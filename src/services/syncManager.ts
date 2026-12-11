@@ -166,6 +166,18 @@ export function esEntornoEscritorioLocal(): boolean {
   }
 }
 
+const SEED_SYNTHETIC_ID_REGEX = /^[phtngiacm]0{7}-0{4}-0{4}-0{4}-[0-9a-f]{12}$/i;
+
+/**
+ * REQ-FIX-SYNC-TAREAS-CUARENTENA-01: Detecta IDs sintéticos no-UUID provenientes de semillas
+ * legadas (ej. `t0000000-0000-0000-0000-000000000001`, `p0000000-...`, `h0000000-...`).
+ */
+export function esIdSemillaSintetico(id?: unknown): boolean {
+  if (typeof id !== 'string') return false;
+  const limpio = id.trim();
+  return !isUuid(limpio) && SEED_SYNTHETIC_ID_REGEX.test(limpio);
+}
+
 class SyncManager {
   private supabase: SupabaseClient | null = null;
   private isSyncing = false;
@@ -186,6 +198,7 @@ class SyncManager {
   // Cuarentena en memoria para registros con fallos irrecuperables de Foreign Key (23503 / 409 / user_id ausente)
   // Impide bucles infinitos de reintento que saturen la red y congelen el event loop de React (REQ-DESKTOP-11)
   private registrosFkCuarentena = new Set<string>();
+  private cuarentenaLiberadaEnSesion = false;
 
   // Circuit Breaker de Reintentos en Memoria (REQ-HARDENING-P0-01)
   // Limita a 3 reintentos consecutivos los fallos individuales por registro para evitar bucles infinitos de red
@@ -1292,7 +1305,9 @@ class SyncManager {
   }
 
   /**
-   * 3. Sincroniza tareas WBS pendientes resolviendo FKs de proyecto_id e hito_id y LWW
+   * 3. Sincroniza tareas WBS y tareas sueltas pendientes resolviendo FKs opcionales de proyecto_id e hito_id y LWW
+   * REQ-FIX-SYNC-TAREAS-CUARENTENA-01: Soporta tareas sueltas (proyecto_id: null, hito_id: null)
+   * y sanea tareas semilla/huérfanas sin provocar bucles de cuarentena ni ruido en consola.
    */
   public async sincronizarTareas(
     proyectoMap?: Map<string, string>,
@@ -1312,18 +1327,84 @@ class SyncManager {
     const hMap = hitoMap || (await this.construirMapaHitos());
     const tMap = await this.construirMapaTareas().catch(() => new Map<string, string>());
 
+    // Mapa auxiliar de códigos de proyectos locales reales (no semilla sintética) para distinguir
+    // proyectos pendientes de resolución vs. proyectos eliminados/huérfanos.
+    const proyectosLocalesReales = new Set<string>();
+    try {
+      const todosProy = await db.proyectos.toArray();
+      for (const p of todosProy) {
+        if (p?.codigo_legado && !esIdSemillaSintetico(p.id)) {
+          proyectosLocalesReales.add(String(p.codigo_legado).trim().toUpperCase());
+        }
+      }
+    } catch {
+      // Fallback seguro en entornos mockeados sin toArray
+    }
+
+    const tareasHuerfanasPurgadas: string[] = [];
+    const tareasPendientesFk: string[] = [];
+    const tareasBloqueadasNotNull: string[] = [];
+
     for (const tarea of pending) {
       if (this.registrosFkCuarentena.has(tarea.id)) {
         continue;
       }
       try {
+        const proyCod = String(tarea.proyecto_codigo || '').trim();
+        const hitoCod = String(tarea.hito_codigo || '').trim();
+        const esSemillaSintetica = esIdSemillaSintetico(tarea.id);
+        const esTerminal =
+          tarea.estado_tarea === '05_Archivado' ||
+          tarea.archivado === true ||
+          tarea.estado_tarea === '04_Completado';
+
         const rawPayload = sanitizarTareaPayload(tarea, pMap, hMap, this.currentUserId, tMap);
-        if (!rawPayload.proyecto_id || !rawPayload.hito_id) {
-          console.warn('[SyncManager] Tarea sin proyecto_id o hito_id UUID resuelto, cuarentena en Dexie:', tarea.codigo_legado);
-          this.registrosFkCuarentena.add(tarea.id);
-          await db.tareas.update(tarea.id, { sync_status: 'quarantined' });
-          result.failed++;
+
+        const faltaProyRequerido = proyCod !== '' && !rawPayload.proyecto_id;
+        const faltaHitoRequerido = hitoCod !== '' && !rawPayload.hito_id;
+
+        // Caso 1: Registro semilla sintético (t0000000-...) cuyo padre proyecto/hito no existe en Supabase
+        if (esSemillaSintetica && (faltaProyRequerido || faltaHitoRequerido)) {
+          await db.tareas.delete(tarea.id).catch(() => { });
+          this.registrosFkCuarentena.delete(tarea.id);
+          tareasHuerfanasPurgadas.push(tarea.codigo_legado || tarea.id);
           continue;
+        }
+
+        // Caso 2: Tarea con proyecto_codigo que ya no tiene UUID resuelto en pMap
+        if (faltaProyRequerido) {
+          const existeProyRealLocal = proyectosLocalesReales.has(proyCod.toUpperCase());
+          if (existeProyRealLocal) {
+            this.registrosFkCuarentena.add(tarea.id);
+            await db.tareas.update(tarea.id, { sync_status: 'quarantined' });
+            tareasPendientesFk.push(tarea.codigo_legado || tarea.id);
+            result.failed++;
+            continue;
+          }
+
+          // Proyecto padre eliminado: si es terminal/archivada se purga; si es activa se desvincula a tarea suelta
+          if (esTerminal) {
+            await db.tareas.delete(tarea.id).catch(() => { });
+            this.registrosFkCuarentena.delete(tarea.id);
+            tareasHuerfanasPurgadas.push(tarea.codigo_legado || tarea.id);
+            continue;
+          }
+
+          await db.tareas.update(tarea.id, {
+            proyecto_codigo: '',
+            proyecto_id: undefined,
+            hito_codigo: '',
+            hito_id: undefined
+          }).catch(() => { });
+          rawPayload.proyecto_id = null;
+          rawPayload.hito_id = null;
+        } else if (faltaHitoRequerido) {
+          // Caso 3: Hito WBS eliminado/inexistente -> desvincular hito y sincronizar con hito_id: null
+          await db.tareas.update(tarea.id, {
+            hito_codigo: '',
+            hito_id: undefined
+          }).catch(() => { });
+          rawPayload.hito_id = null;
         }
 
         const payload = await this.reconciliarPayloadIdRemoto('tareas', rawPayload);
@@ -1334,7 +1415,17 @@ class SyncManager {
           .upsert(payload, { onConflict: 'codigo_legado' });
 
         if (error) {
-          if (this.esErrorFkNoRecuperable(error)) {
+          const errObj = error as SupabaseErrorLike;
+          const errMsgLower = `${errObj.message || ''} ${errObj.details || ''}`.toLowerCase();
+          const esNotNullProyectoOHito =
+            errObj.code === '23502' &&
+            (errMsgLower.includes('proyecto_id') || errMsgLower.includes('hito_id'));
+
+          if (esNotNullProyectoOHito) {
+            this.registrosFkCuarentena.add(tarea.id);
+            await db.tareas.update(tarea.id, { sync_status: 'quarantined' });
+            tareasBloqueadasNotNull.push(tarea.codigo_legado || tarea.id);
+          } else if (this.esErrorFkNoRecuperable(error)) {
             await this.gestionarFkError('tareas', tarea.id, tarea.codigo_legado, error);
           } else {
             console.error('[SyncManager] Error al sincronizar tarea:', tarea.codigo_legado, error);
@@ -1360,6 +1451,22 @@ class SyncManager {
         this.registrarFalloRegistro(tarea.id, 'tareas', err);
         result.failed++;
       }
+    }
+
+    if (tareasHuerfanasPurgadas.length > 0) {
+      console.warn(
+        `[SyncManager] ${tareasHuerfanasPurgadas.length} tarea(s) huérfana(s)/semilla purgadas de Dexie: ${tareasHuerfanasPurgadas.join(', ')}`
+      );
+    }
+    if (tareasPendientesFk.length > 0) {
+      console.warn(
+        `[SyncManager] ${tareasPendientesFk.length} tarea(s) en cuarentena esperando UUID de proyecto: ${tareasPendientesFk.join(', ')}`
+      );
+    }
+    if (tareasBloqueadasNotNull.length > 0) {
+      console.warn(
+        `[SyncManager] ${tareasBloqueadasNotNull.length} tarea(s) suelta(s) rechazadas por NOT NULL en Supabase (aplica migración 20261211000001_tareas_nullable_proyecto_hito.sql): ${tareasBloqueadasNotNull.join(', ')}`
+      );
     }
 
     return result;
@@ -2084,8 +2191,9 @@ class SyncManager {
   }
 
   /**
-   * REQ-BUGFIX-72-EXEC: Resolución O(n) in-memory de Tareas en Cuarentena o con UUIDs faltantes.
-   * Carga mapas en memoria de proyectos e hitos y actualiza Dexie en lote con bulkPut, erradicando UI freezes.
+   * REQ-BUGFIX-72-EXEC + REQ-FIX-SYNC-TAREAS-CUARENTENA-01:
+   * Resolución O(n) in-memory de Tareas en Cuarentena o con UUIDs faltantes.
+   * Rescata tareas sueltas (sin proyecto/hito) y purga tareas semilla sintéticas huérfanas.
    */
   public async resolverTareasEnCuarentena(
     proyectosMap?: Map<string, string>,
@@ -2097,18 +2205,19 @@ class SyncManager {
       const pMap = proyectosMap || (await this.construirMapaProyectos());
       const hMap = hitosMap || (await this.construirMapaHitos());
 
-      if (pMap.size === 0 && hMap.size === 0) return 0;
-
       const todasTareas = await db.tareas.toArray().catch(() => []);
       if (!Array.isArray(todasTareas) || todasTareas.length === 0) return 0;
 
       const tareasResueltas: (typeof todasTareas)[number][] = [];
+      const idsSemillaHuerfanas: string[] = [];
 
       for (const t of todasTareas) {
         if (!t) continue;
         const estaCuarentenada = t.sync_status === 'quarantined' || this.registrosFkCuarentena.has(String(t.id));
-        const faltaProyUuid = !t.proyecto_id || !isUuid(t.proyecto_id);
-        const faltaHitoUuid = !t.hito_id || !isUuid(t.hito_id);
+        const proyCod = String(t.proyecto_codigo || '').trim();
+        const hitoCod = String(t.hito_codigo || '').trim();
+        const faltaProyUuid = proyCod !== '' && (!t.proyecto_id || !isUuid(t.proyecto_id));
+        const faltaHitoUuid = hitoCod !== '' && (!t.hito_id || !isUuid(t.hito_id));
 
         if (!estaCuarentenada && !faltaProyUuid && !faltaHitoUuid) {
           continue;
@@ -2118,24 +2227,33 @@ class SyncManager {
         let proyId = t.proyecto_id;
         let hitoId = t.hito_id;
 
-        if (faltaProyUuid && t.proyecto_codigo) {
-          const resP = pMap.get(t.proyecto_codigo) || pMap.get(t.proyecto_codigo.toUpperCase());
+        if (faltaProyUuid && proyCod) {
+          const resP = pMap.get(proyCod) || pMap.get(proyCod.toUpperCase());
           if (resP && isUuid(resP)) {
             proyId = resP;
             mutado = true;
           }
         }
 
-        if (faltaHitoUuid && t.hito_codigo) {
-          const resH = hMap.get(t.hito_codigo) || hMap.get(t.hito_codigo.toUpperCase());
+        if (faltaHitoUuid && hitoCod) {
+          const resH = hMap.get(hitoCod) || hMap.get(hitoCod.toUpperCase());
           if (resH && isUuid(resH)) {
             hitoId = resH;
             mutado = true;
           }
         }
 
-        // Si la tarea estaba en cuarentena o faltaban UUIDs, y ahora ambos están completos y válidos
-        if (proyId && isUuid(proyId) && hitoId && isUuid(hitoId)) {
+        const proyOk = proyCod === '' || Boolean(proyId && isUuid(proyId));
+        const hitoOk = hitoCod === '' || Boolean(hitoId && isUuid(hitoId));
+
+        if (esIdSemillaSintetico(t.id) && estaCuarentenada && (!proyOk || !hitoOk)) {
+          idsSemillaHuerfanas.push(String(t.id));
+          this.registrosFkCuarentena.delete(String(t.id));
+          continue;
+        }
+
+        // Si las FKs requeridas están completas (o es tarea suelta válida), rescatar de cuarentena
+        if (proyOk && hitoOk) {
           const resuelto = {
             ...t,
             proyecto_id: proyId,
@@ -2153,6 +2271,14 @@ class SyncManager {
         }
       }
 
+      if (idsSemillaHuerfanas.length > 0) {
+        if (typeof db.tareas.bulkDelete === 'function') {
+          await db.tareas.bulkDelete(idsSemillaHuerfanas).catch(() => { });
+        } else {
+          await Promise.all(idsSemillaHuerfanas.map((id) => db.tareas.delete(id).catch(() => { })));
+        }
+      }
+
       if (tareasResueltas.length > 0) {
         if (typeof db.tareas.bulkPut === 'function') {
           await db.tareas.bulkPut(tareasResueltas);
@@ -2161,7 +2287,7 @@ class SyncManager {
         }
       }
 
-      return tareasResueltas.length;
+      return tareasResueltas.length + idsSemillaHuerfanas.length;
     } catch (err) {
       console.warn('[SyncManager] Error al resolver tareas en cuarentena en lote:', err);
       return 0;
@@ -2281,8 +2407,12 @@ class SyncManager {
     // Proceder incondicionalmente a sincronizar con la API de Supabase vía Anon Key.
     await this.resolverUsuarioActivo().catch(() => { });
 
-    // REQ-SYNC-PROD-15-FIX: Auto-Recuperación de Cuarentena FK
-    await this.liberarRegistrosCuarentena().catch(() => { });
+    // REQ-SYNC-PROD-15-FIX + REQ-FIX-SYNC-TAREAS-CUARENTENA-01:
+    // Auto-recuperación única por sesión de cuarentena FK (evita bucles infinitos de re-cuarentena)
+    if (!this.cuarentenaLiberadaEnSesion) {
+      this.cuarentenaLiberadaEnSesion = true;
+      await this.liberarRegistrosCuarentena().catch(() => { });
+    }
 
     try {
       // 1. Verificar registros pendientes en IndexedDB a través de las 13 entidades (incluyendo tombstones / sync_deletions)
