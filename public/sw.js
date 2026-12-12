@@ -3,7 +3,7 @@
  * Estrategia: Network-First para navegación HTML, Cache-First para fuentes y Stale-While-Revalidate para assets validados
  */
 
-const CACHE_NAME = 'pmo-cache-1797038519680';
+const CACHE_NAME = 'pmo-cache-1797047997580';
 const STATIC_ASSETS = [
   './manifest.webmanifest',
   './favicon.svg',

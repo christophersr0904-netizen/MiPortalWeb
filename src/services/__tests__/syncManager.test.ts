@@ -34,6 +34,8 @@ import type {
   IdeaRecord,
   GastoRecord,
   IngresoRecord,
+  CuotaRecord,
+  HabitoLogRecord,
   TombstoneRecord
 } from '../../types';
 
@@ -2497,6 +2499,141 @@ describe('REQ-SYNC-02: SyncManager (Replicación y Despacho Topológico)', () =>
           value: originalWindow
         });
       }
+    });
+  });
+
+  describe('REQ-FIX-SYNC-CONSOLE-3X-01: Fix onConflict Cuotas, FK user_id Logs y Canal Realtime', () => {
+    it('sincronizarCuotas usa { onConflict: "id" } con UUID válido', async () => {
+      const uuidCuota = '11111111-1111-4111-8111-111111111199';
+      const uuidUser = '22222222-2222-4222-8222-222222222299';
+      const cuotaMock: CuotaRecord = {
+        id: uuidCuota,
+        user_id: uuidUser,
+        codigo_legado: 'CUO-001',
+        entidad_financiera: 'BCP',
+        numero_cuota: 1,
+        total_cuotas: 6,
+        monto_cuota: 250,
+        moneda: 'PEN',
+        fecha_vencimiento: '2026-12-20',
+        estado_cuota: 'PENDIENTE',
+        updated_at: '2026-12-11T10:00:00.000Z',
+        sync_status: 'pending'
+      };
+
+      const upsertSpy = vi.fn().mockResolvedValue({ error: null });
+      const fromSpy = vi.fn().mockReturnValue({
+        upsert: upsertSpy,
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null })
+          })
+        })
+      });
+
+      syncManager.habilitarSyncFinanzasRemoto(true);
+      (syncManager as unknown as { supabase: unknown }).supabase = { from: fromSpy };
+      vi.spyOn(syncManager, 'resolverUsuarioActivo').mockResolvedValue(uuidUser);
+      vi.spyOn(db.cuotas, 'where').mockReturnValue({
+        anyOf: () => ({ toArray: async () => [cuotaMock] }),
+        equals: () => ({ toArray: async () => [cuotaMock] })
+      } as unknown as ReturnType<typeof db.cuotas.where>);
+      const updateSpy = vi.spyOn(db.cuotas, 'update').mockResolvedValue(1);
+
+      const res = await syncManager.sincronizarCuotas();
+
+      expect(res.success).toBe(1);
+      expect(res.failed).toBe(0);
+      expect(upsertSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ id: uuidCuota, user_id: uuidUser }),
+        { onConflict: 'id' }
+      );
+      expect(updateSpy).toHaveBeenCalledWith(
+        uuidCuota,
+        expect.objectContaining({ sync_status: 'synced' })
+      );
+    });
+
+    it('sincronizarLogsHabito omite push sin cuarentenar sin sesión real y rescata/empuja con auth.uid() real', async () => {
+      const uuidLog = '33333333-3333-4333-8333-333333333399';
+      const uuidHab = '44444444-4444-4444-8444-444444444499';
+      const uuidSession = '55555555-5555-4555-8555-555555555599';
+      const logMock: HabitoLogRecord = {
+        id: uuidLog,
+        user_id: DEFAULT_USER_ID,
+        habito_id: uuidHab,
+        fecha_registro: '2026-12-11',
+        completado: true,
+        valor_cuantitativo_sumado: 1,
+        updated_at: '2026-12-11T10:00:00.000Z',
+        sync_status: 'pending'
+      };
+
+      const upsertSpy = vi.fn().mockResolvedValue({ error: null });
+      const fromSpy = vi.fn().mockReturnValue({ upsert: upsertSpy });
+      (syncManager as unknown as { supabase: unknown }).supabase = { from: fromSpy };
+
+      // 1. Sin sesión real (DEFAULT_USER_ID): omite push sin cuarentenar
+      vi.spyOn(syncManager, 'resolverUsuarioActivo').mockResolvedValue(DEFAULT_USER_ID);
+      const resSinSesion = await syncManager.sincronizarLogsHabito(new Map([[uuidHab, uuidHab]]));
+      expect(resSinSesion.success).toBe(0);
+      expect(resSinSesion.failed).toBe(0);
+      expect(upsertSpy).not.toHaveBeenCalled();
+
+      // 2. Con sesión autenticada real: rescata quarantined y empuja con user_id de sesión
+      vi.spyOn(syncManager, 'resolverUsuarioActivo').mockResolvedValue(uuidSession);
+      const modifySpy = vi.fn().mockResolvedValue(1);
+      vi.spyOn(db.habito_cumplimiento_logs, 'where').mockReturnValue({
+        equals: () => ({ modify: modifySpy, toArray: async () => [logMock] }),
+        anyOf: () => ({ toArray: async () => [logMock] })
+      } as unknown as ReturnType<typeof db.habito_cumplimiento_logs.where>);
+      const updateLogSpy = vi.spyOn(db.habito_cumplimiento_logs, 'update').mockResolvedValue(1);
+
+      const resConSesion = await syncManager.sincronizarLogsHabito(new Map([[uuidHab, uuidHab]]));
+      expect(modifySpy).toHaveBeenCalledWith({ sync_status: 'pending' });
+      expect(resConSesion.success).toBe(1);
+      expect(upsertSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ id: uuidLog, user_id: uuidSession, habito_id: uuidHab }),
+        { onConflict: 'id' }
+      );
+      expect(updateLogSpy).toHaveBeenCalledWith(
+        uuidLog,
+        expect.objectContaining({ sync_status: 'synced' })
+      );
+    });
+
+    it('setupRealtimeSubscriptions elimina canales previos pmo-realtime-channel antes de registrar postgres_changes', () => {
+      const canalPrevio = { topic: 'realtime:pmo-realtime-channel', unsubscribe: vi.fn() };
+      const removeChannelSpy = vi.fn().mockResolvedValue('ok');
+      const getChannelsSpy = vi.fn().mockReturnValue([canalPrevio]);
+
+      const onSpy = vi.fn();
+      const subscribeSpy = vi.fn();
+      const nuevoCanal = {
+        state: 'closed',
+        on: (...args: unknown[]) => {
+          onSpy(...args);
+          return nuevoCanal;
+        },
+        subscribe: subscribeSpy,
+        unsubscribe: vi.fn()
+      };
+      const channelSpy = vi.fn().mockReturnValue(nuevoCanal);
+
+      (syncManager as unknown as { realtimeChannel: unknown }).realtimeChannel = null;
+      (syncManager as unknown as { supabase: unknown }).supabase = {
+        getChannels: getChannelsSpy,
+        removeChannel: removeChannelSpy,
+        channel: channelSpy
+      };
+
+      syncManager.setupRealtimeSubscriptions();
+
+      expect(getChannelsSpy).toHaveBeenCalledTimes(1);
+      expect(removeChannelSpy).toHaveBeenCalledWith(canalPrevio);
+      expect(channelSpy).toHaveBeenCalledWith('pmo-realtime-channel');
+      expect(onSpy).toHaveBeenCalled();
+      expect(subscribeSpy).toHaveBeenCalledTimes(1);
     });
   });
 });

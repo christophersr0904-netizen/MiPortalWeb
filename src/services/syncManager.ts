@@ -563,11 +563,13 @@ class SyncManager {
       'notas',
       'gastos',
       'ingresos',
+      'cuotas',
       'actividades_personales',
       'subtareas',
       'subtareas_pasos',
       'planes_accion_hitos',
       'habitos_metas_vinculos',
+      'habito_cumplimiento_logs',
       'decisiones_tradeoff',
       'riesgos_proyecto',
       'proyectos_relaciones',
@@ -723,6 +725,29 @@ class SyncManager {
     if (import.meta.env.VITE_SUPABASE_URL?.includes('mock')) return;
 
     try {
+      // REQ-FIX-SYNC-CONSOLE-3X-01: Limpiar cualquier canal previo 'pmo-realtime-channel'
+      // (ej. tras HMR de Vite o reconexiones por visibilitychange) antes de registrar callbacks postgres_changes.
+      if (this.realtimeChannel) {
+        this.destroyRealtimeSubscriptions();
+      }
+      if (typeof this.supabase.getChannels === 'function') {
+        const canalesPrevios = this.supabase.getChannels() || [];
+        for (const ch of canalesPrevios) {
+          const topic = String((ch as { topic?: string })?.topic || '');
+          if (topic === 'realtime:pmo-realtime-channel' || topic === 'pmo-realtime-channel') {
+            if (typeof this.supabase.removeChannel === 'function') {
+              void Promise.resolve(this.supabase.removeChannel(ch)).catch(() => {});
+            } else if (typeof ch.unsubscribe === 'function') {
+              try {
+                ch.unsubscribe();
+              } catch {
+                // Silencioso
+              }
+            }
+          }
+        }
+      }
+
       const tablasMonitoreadas = [
         'proyectos',
         'hitos_wbs',
@@ -741,6 +766,11 @@ class SyncManager {
         'configuracion_usuario'
       ];
       let channel = this.supabase.channel('pmo-realtime-channel');
+      const estadoCanal = String((channel as { state?: string })?.state || '');
+      if (estadoCanal === 'joined' || estadoCanal === 'joining') {
+        this.realtimeChannel = channel;
+        return;
+      }
 
       tablasMonitoreadas.forEach((tabla) => {
         channel = channel.on(
@@ -901,13 +931,18 @@ class SyncManager {
       clearTimeout(this.realtimeDebounceTimer);
       this.realtimeDebounceTimer = null;
     }
-    if (this.realtimeChannel && typeof this.realtimeChannel.unsubscribe === 'function') {
+    if (this.realtimeChannel) {
+      const canalPrevio = this.realtimeChannel;
+      this.realtimeChannel = null;
       try {
-        this.realtimeChannel.unsubscribe();
+        if (this.supabase && typeof this.supabase.removeChannel === 'function') {
+          void Promise.resolve(this.supabase.removeChannel(canalPrevio)).catch(() => {});
+        } else if (typeof canalPrevio.unsubscribe === 'function') {
+          canalPrevio.unsubscribe();
+        }
       } catch (err) {
         console.debug('[SyncManager] Excepción al desuscribir canal Realtime:', err);
       }
-      this.realtimeChannel = null;
     }
   }
 
@@ -1903,18 +1938,38 @@ class SyncManager {
     if (this.debeOmitirTablaRemota('habito_cumplimiento_logs')) return result;
     if (!db.habito_cumplimiento_logs) return result;
 
-    const pending = await this.obtenerRegistrosPendientes<HabitoLogRecord>(db.habito_cumplimiento_logs);
-    if (pending.length === 0) return result;
-
     if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
+      const pendingMock = await this.obtenerRegistrosPendientes<HabitoLogRecord>(db.habito_cumplimiento_logs);
+      if (pendingMock.length === 0) return result;
       await Promise.all(
-        pending.map((l) => db.habito_cumplimiento_logs.update(l.id, { sync_status: 'synced' }))
+        pendingMock.map((l) => db.habito_cumplimiento_logs.update(l.id, { sync_status: 'synced' }))
       );
-      result.success = pending.length;
+      result.success = pendingMock.length;
       return result;
     }
 
+    // REQ-FIX-SYNC-CONSOLE-3X-01: Validar sesión autenticada con UUID real antes de empujar
+    // (habito_cumplimiento_logs.user_id tiene FK hacia auth.users). Sin sesión real, omitir sin cuarentenar.
     const activeUserId = await this.resolverUsuarioActivo();
+    if (!activeUserId || !isUuid(activeUserId) || activeUserId === DEFAULT_USER_ID) {
+      return result;
+    }
+
+    // Rescatar logs que hubieran quedado en 'quarantined' por FK user_id en ciclos previos
+    try {
+      const q = db.habito_cumplimiento_logs.where('sync_status');
+      if (q && typeof q.equals === 'function') {
+        const eq = q.equals('quarantined');
+        if (eq && typeof eq.modify === 'function') {
+          await eq.modify({ sync_status: 'pending' });
+        }
+      }
+    } catch {
+      // Tolerancia en entornos mock/test
+    }
+
+    const pending = await this.obtenerRegistrosPendientes<HabitoLogRecord>(db.habito_cumplimiento_logs);
+    if (pending.length === 0) return result;
 
     for (const log of pending) {
       if (this.registrosFkCuarentena.has(log.id)) continue;
@@ -2009,13 +2064,17 @@ class SyncManager {
         continue;
       }
       try {
-        const rawPayload = sanitizar(item, this.currentUserId);
+        const activeUserId = await this.resolverUsuarioActivo();
+        const rawPayload = sanitizar(item, activeUserId);
         const payload = await this.reconciliarPayloadIdRemoto(tabla, rawPayload);
+        const idFinal = isUuid(payload?.id) ? String(payload.id) : (isUuid(item.id) ? item.id : undefined);
+        const payloadFinal = idFinal ? { ...payload, id: idFinal } : payload;
         this.registrarPushedId(item.id);
-        if (payload?.id) this.registrarPushedId(String(payload.id));
+        if (idFinal) this.registrarPushedId(idFinal);
+        // REQ-FIX-SYNC-CONSOLE-3X-01: Tablas canónicas (gastos, ingresos, cuotas) tienen PRIMARY KEY (id)
         const { error } = await this.supabase
           .from(tabla)
-          .upsert(payload, { onConflict: 'codigo_legado' });
+          .upsert(payloadFinal, { onConflict: 'id' });
 
         if (error) {
           if (this.esErrorTablaInexistente(error)) {

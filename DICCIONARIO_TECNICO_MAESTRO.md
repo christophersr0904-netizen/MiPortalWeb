@@ -12638,3 +12638,13 @@ supabase functions deploy gcal-auth
   - Retirados `'gastos'` e `'ingresos'` del corte de 90 días en `tablasAltoVolumen` para garantizar paridad histórica completa entre dispositivos.
   - Implementado **Bootstrap Push-First Anti-Pérdida** (`ejecutarBootstrapFinanzasPushFirst()`, bandera `pmo_finanzas_cloud_migrated_v1`) y candado extra en `descargarDatosDescendientes()` que impide `bulkDelete` sobre `gastos`/`ingresos`/`cuotas` mientras el bootstrap no haya cerrado o existan pendientes locales.
   - Protegidos `guardarSnapshotEnPuenteLocal()` y `cargarSnapshotDesdePuenteLocal()` con filtro `!esIdSemillaSintetico()` y exclusión por `db.tombstones`.
+
+
+---
+
+### [REQ-FIX-SYNC-CONSOLE-3X-01: Fix `on_conflict` en Cuotas, Fix FK `user_id` en `habito_cumplimiento_logs` y Fix Reconexión Realtime `pmo-realtime-channel`] (Fase 8.90)
+
+#### 1. Errores de Consola Corregidos
+- **Error 1 (`cuotas` HTTP 400 `no unique or exclusion constraint matching ON CONFLICT`):** `sincronizarTablaFinancieraOpcional()` en `src/services/syncManager.ts` ejecutaba `upsert(payload, { onConflict: 'codigo_legado' })` pese a que `public.gastos`, `public.ingresos` y `public.cuotas` usan `PRIMARY KEY (id)`. Unificado a `{ onConflict: 'id' }` con validación estricta de UUID y `resolverUsuarioActivo()`.
+- **Error 2 (`habito_cumplimiento_logs` HTTP 409 `habito_cumplimiento_logs_user_id_fkey`):** `sincronizarLogsHabito()` intentaba empujar logs cuando `resolverUsuarioActivo()` aún retornaba `DEFAULT_USER_ID` (sin sesión autenticada), disparando violación de FK hacia `auth.users(id)` y cuarentena. Ahora omite el push limpiamente sin cuarentenar si no existe UUID de sesión real, y rescata automáticamente logs en `quarantined` una vez autenticada la sesión (además de incluir `habito_cumplimiento_logs` y `cuotas` en `liberarRegistrosCuarentena()`).
+- **Error 3 (`cannot add postgres_changes callbacks for realtime:pmo-realtime-channel after subscribe()`):** `destroyRealtimeSubscriptions()` solo llamaba `unsubscribe()` sin retirar el canal del cliente Supabase (`removeChannel`). Ahora `setupRealtimeSubscriptions()` y `destroyRealtimeSubscriptions()` limpian cualquier instancia previa en `supabase.getChannels()` vía `removeChannel()` y validan el estado del canal (`joined`/`joining`) antes de registrar callbacks `.on('postgres_changes', ...)`.
