@@ -6,7 +6,8 @@ import type {
   ActividadPersonal,
   ModoComputoVinculo,
   CategoriaVida,
-  HabitoLogRecord
+  HabitoLogRecord,
+  TipoEnfoqueMeta
 } from '../types';
 import { syncManager } from './syncManager';
 import { formatFechaIsoLocal } from '../utils/timeFormatters';
@@ -225,6 +226,7 @@ export async function guardarMetaPlanLocal(
     descripcion: metaData.descripcion || '',
     categoria_vida: metaData.categoria_vida || 'DESARROLLO_ESTUDIO',
     tipo_meta: metaData.tipo_meta || 'CUANTITATIVA',
+    tipo_enfoque: metaData.tipo_enfoque === 'PLAN_PROGRESIVO' ? 'PLAN_PROGRESIVO' : 'META_FINITA',
     unidad_medida: metaData.unidad_medida || 'unidades',
     meta_objetivo_total: Number(metaData.meta_objetivo_total || 0),
     valor_acumulado_actual: Number(metaData.valor_acumulado_actual || 0),
@@ -241,21 +243,42 @@ export async function guardarMetaPlanLocal(
     sync_status: 'pending'
   };
 
-  // Preparar hitos
-  let contadorHito = 0;
+  // REQ-FIX-SYNC-3WAY-01 & R1: Leer hitos y vínculos previos antes de construir los finales
+  // para reutilizar UUIDs de vínculos existentes y obtener correlativo global único HIT-PLN-XXX.
+  const [hitosPrevios, vinculosPrevios, todosHitosGlobales] = await Promise.all([
+    db.planes_accion_hitos.where('meta_id').equals(metaId).toArray().catch(() => [] as HitoPlanRecord[]),
+    db.habitos_metas_vinculos.where('meta_id').equals(metaId).toArray().catch(() => [] as HabitoMetaVinculo[]),
+    db.planes_accion_hitos.toArray().catch(() => [] as HitoPlanRecord[])
+  ]);
+
+  let maxNumHitoGlobal = 0;
+  for (const hExist of todosHitosGlobales) {
+    const match = (hExist.codigo_legado || '').match(/^HIT-PLN-(\d+)$/i);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (num > maxNumHitoGlobal) maxNumHitoGlobal = num;
+    }
+  }
+
+  // Preparar hitos con código correlativo global único (B3)
+  let ordenHito = 0;
   const hitosFinales: HitoPlanRecord[] = [];
   for (const h of hitosData) {
-    contadorHito++;
+    ordenHito++;
     const hitoId = h.id || generateSafeUUID();
-    const codigoHito = h.codigo_legado || `HIT-PLN-${String(contadorHito).padStart(3, '0')}`;
+    let codigoHito = (h.codigo_legado || '').trim();
+    if (!codigoHito) {
+      maxNumHitoGlobal += 1;
+      codigoHito = `HIT-PLN-${String(maxNumHitoGlobal).padStart(3, '0')}`;
+    }
 
     hitosFinales.push({
       id: hitoId,
       user_id: userId,
       codigo_legado: codigoHito,
       meta_id: metaId,
-      titulo_hito: h.titulo_hito || `Hito ${contadorHito}`,
-      orden_secuencia: h.orden_secuencia ?? contadorHito,
+      titulo_hito: h.titulo_hito || `Hito ${ordenHito}`,
+      orden_secuencia: h.orden_secuencia ?? ordenHito,
       fecha_objetivo: h.fecha_objetivo,
       completado: Boolean(h.completado),
       fecha_completado: h.fecha_completado,
@@ -267,26 +290,27 @@ export async function guardarMetaPlanLocal(
     });
   }
 
-  // Preparar vínculos
-  const vinculosFinales: HabitoMetaVinculo[] = vinculosData.map((v) => ({
-    id: generateSafeUUID(),
-    user_id: userId,
-    habito_id: v.habito_id,
-    meta_id: metaId,
-    modo_computo: v.modo_computo || 'VOLUMEN_DIRECTO',
-    factor_conversion: Number(v.factor_conversion ?? 1.0),
-    peso_contribucion_pct: Number(v.peso_contribucion_pct ?? 100),
-    meta_volumen_esperada: Number(v.meta_volumen_esperada ?? 0),
-    created_at: nowIso,
-    updated_at: nowIso,
-    sync_status: 'pending'
-  }));
+  // Preparar vínculos reutilizando el UUID existente para pares (habito_id, meta_id) (R1)
+  const mapaVinculosPreviosPorHabito = new Map<string, HabitoMetaVinculo>(
+    vinculosPrevios.map((v) => [v.habito_id, v])
+  );
+  const vinculosFinales: HabitoMetaVinculo[] = vinculosData.map((v) => {
+    const previo = mapaVinculosPreviosPorHabito.get(v.habito_id);
+    return {
+      id: previo ? previo.id : generateSafeUUID(),
+      user_id: userId,
+      habito_id: v.habito_id,
+      meta_id: metaId,
+      modo_computo: v.modo_computo || 'VOLUMEN_DIRECTO',
+      factor_conversion: Number(v.factor_conversion ?? 1.0),
+      peso_contribucion_pct: Number(v.peso_contribucion_pct ?? 100),
+      meta_volumen_esperada: Number(v.meta_volumen_esperada ?? 0),
+      created_at: previo?.created_at || nowIso,
+      updated_at: nowIso,
+      sync_status: 'pending'
+    };
+  });
 
-  // REQ-FIX-SYNC-3WAY-01: Registrar tombstones individuales para hitos y vínculos eliminados al reemplazar
-  const [hitosPrevios, vinculosPrevios] = await Promise.all([
-    db.planes_accion_hitos.where('meta_id').equals(metaId).toArray().catch(() => []),
-    db.habitos_metas_vinculos.where('meta_id').equals(metaId).toArray().catch(() => [])
-  ]);
   const idsHitosNuevos = new Set(hitosFinales.map((h) => h.id));
   const idsVinculosNuevos = new Set(vinculosFinales.map((v) => v.id));
   for (const hPrev of hitosPrevios) {
@@ -409,19 +433,71 @@ export async function vincularHabitoAMetaLocal(
 }
 
 /**
- * Desvincula un hábito de una meta
+ * Registra un incremento de avance cuantitativo directamente sobre una Meta en `db.metas_planes`
+ * (REQ-HABITOS-02 — corrige B1/B2/R4/R5: suma única, incremento de version LWW y sync inmediato).
+ */
+export async function registrarAvanceMetaLocal(
+  metaId: string,
+  incremento: number
+): Promise<MetaPlanRecord | null> {
+  const meta = await db.metas_planes.get(metaId);
+  if (!meta) return null;
+
+  const incNum = Number(incremento);
+  const delta = Number.isFinite(incNum) ? incNum : 0;
+  const acumActual = Number(meta.valor_acumulado_actual || 0) || 0;
+  const nuevoAcumulado = Math.max(0, Number((acumActual + delta).toFixed(2)));
+  const nowIso = new Date().toISOString();
+  const nuevaVersion = Math.max(1, Number(meta.version || 0)) + 1;
+
+  await db.metas_planes.update(metaId, {
+    valor_acumulado_actual: nuevoAcumulado,
+    version: nuevaVersion,
+    updated_at: nowIso,
+    sync_status: 'pending'
+  });
+
+  await recalcularProgresoMetaLocal(metaId);
+
+  try {
+    syncManager.syncPendingRecords().catch(() => {});
+  } catch {
+    // Modo offline tolerado
+  }
+
+  return (
+    (await db.metas_planes.get(metaId)) ?? {
+      ...meta,
+      valor_acumulado_actual: nuevoAcumulado,
+      version: nuevaVersion,
+      updated_at: nowIso,
+      sync_status: 'pending'
+    }
+  );
+}
+
+/**
+ * Desvincula un hábito de una meta registrando tombstone y disparando sync (B4)
  */
 export async function desvincularHabitoLocal(vinculoId: string): Promise<boolean> {
   const vinculo = await db.habitos_metas_vinculos.get(vinculoId);
   if (!vinculo) return false;
 
+  await registrarTombstone('habitos_metas_vinculos', vinculoId);
   await db.habitos_metas_vinculos.delete(vinculoId);
   await recalcularProgresoMetaLocal(vinculo.meta_id);
+
+  try {
+    syncManager.syncPendingRecords().catch(() => {});
+  } catch {
+    // Modo offline tolerado
+  }
+
   return true;
 }
 
 /**
- * Recalcula y persiste el avance consolidado de una meta
+ * Recalcula y persiste el avance consolidado de una meta (update condicional — R3)
  */
 export async function recalcularProgresoMetaLocal(metaId: string): Promise<number> {
   const meta = await db.metas_planes.get(metaId);
@@ -447,12 +523,15 @@ export async function recalcularProgresoMetaLocal(metaId: string): Promise<numbe
     nuevoEstado = '02_En_Progreso';
   }
 
-  const nowIso = new Date().toISOString();
-  await db.metas_planes.update(metaId, {
-    estado: nuevoEstado,
-    updated_at: nowIso,
-    sync_status: 'pending'
-  });
+  if (nuevoEstado !== meta.estado) {
+    const nowIso = new Date().toISOString();
+    await db.metas_planes.update(metaId, {
+      estado: nuevoEstado,
+      version: Math.max(1, Number(meta.version || 0)) + 1,
+      updated_at: nowIso,
+      sync_status: 'pending'
+    });
+  }
 
   return progresoGlobalPct;
 }
@@ -654,10 +733,10 @@ export function calcularProyeccionMeta(
         mensajeBadge = 'En cronograma';
       } else if (desviacionDias <= 7) {
         estadoSalud = 'RIESGO';
-        mensajeBadge = `⚠️ Riesgo (+${desviacionDias}d)`;
+        mensajeBadge = `Riesgo (+${desviacionDias}d)`;
       } else {
         estadoSalud = 'CRITICO';
-        mensajeBadge = `🚨 Desviación (+${desviacionDias}d)`;
+        mensajeBadge = `Desviación (+${desviacionDias}d)`;
       }
     } else {
       // Sin fecha_fin definida pero con velocidad positiva
@@ -673,7 +752,7 @@ export function calcularProyeccionMeta(
   if (hitosAtrasados.length > 0) {
     const cant = hitosAtrasados.length;
     const sufijo = cant === 1 ? '1 hito vencido' : `${cant} hitos vencidos`;
-    mensajeBadge = `${mensajeBadge} · ⚠️ ${sufijo}`;
+    mensajeBadge = `${mensajeBadge} · ${sufijo}`;
   }
 
   return {
@@ -683,6 +762,115 @@ export function calcularProyeccionMeta(
     desviacionDias,
     estadoSalud,
     mensajeBadge
+  };
+}
+
+export interface RitmoMetaFinitaResult {
+  faltante: number;
+  diasRestantes: number | null;
+  ritmoDiarioRequerido: number | null;
+  etiquetaRitmo: string;
+}
+
+export interface ResumenPlanProgresivoResult {
+  hitosCompletados: number;
+  hitosTotal: number;
+  nivelActual: number;
+  acumuladoContinuo: number;
+  habitosMotoresActivos: number;
+}
+
+/**
+ * REQ-HABITOS-03: Resuelve el enfoque de una meta (retrocompatible con registros legacy)
+ */
+export function resolverEnfoqueMeta(
+  meta: Pick<MetaPlanRecord, 'tipo_enfoque'>
+): TipoEnfoqueMeta {
+  return meta.tipo_enfoque === 'PLAN_PROGRESIVO' ? 'PLAN_PROGRESIVO' : 'META_FINITA';
+}
+
+/**
+ * REQ-HABITOS-03: Calcula el ritmo diario requerido para alcanzar una META_FINITA antes de fecha_fin
+ */
+export function calcularRitmoMetaFinita(
+  meta: MetaPlanRecord,
+  hoyIso: string = formatFechaIsoLocal()
+): RitmoMetaFinitaResult {
+  const objetivo = Number(meta.meta_objetivo_total || 0);
+  const acumulado = Number(meta.valor_acumulado_actual || 0);
+  const faltante = Number(Math.max(0, objetivo - acumulado).toFixed(2));
+  const unidad = (meta.unidad_medida || 'u').trim() || 'u';
+
+  let diasRestantes: number | null = null;
+  if (meta.fecha_fin) {
+    const soloHoy = hoyIso.split('T')[0];
+    const soloFin = meta.fecha_fin.split('T')[0];
+    const [yH, mH, dH] = soloHoy.split('-').map(Number);
+    const [yF, mF, dF] = soloFin.split('-').map(Number);
+    if (!isNaN(yH) && !isNaN(mH) && !isNaN(dH) && !isNaN(yF) && !isNaN(mF) && !isNaN(dF)) {
+      const hoyUtc = Date.UTC(yH, mH - 1, dH);
+      const finUtc = Date.UTC(yF, mF - 1, dF);
+      diasRestantes = Math.round((finUtc - hoyUtc) / 86400000);
+    }
+  }
+
+  if (objetivo > 0 && faltante === 0) {
+    return {
+      faltante: 0,
+      diasRestantes,
+      ritmoDiarioRequerido: 0,
+      etiquetaRitmo: 'Meta alcanzada'
+    };
+  }
+
+  if (diasRestantes === null) {
+    return {
+      faltante,
+      diasRestantes: null,
+      ritmoDiarioRequerido: null,
+      etiquetaRitmo: 'Sin fecha límite'
+    };
+  }
+
+  if (diasRestantes < 0) {
+    return {
+      faltante,
+      diasRestantes,
+      ritmoDiarioRequerido: null,
+      etiquetaRitmo: 'Fecha vencida'
+    };
+  }
+
+  const ritmoDiarioRequerido = Number((faltante / Math.max(1, diasRestantes)).toFixed(2));
+  return {
+    faltante,
+    diasRestantes,
+    ritmoDiarioRequerido,
+    etiquetaRitmo: `Necesitas ${ritmoDiarioRequerido} ${unidad}/día`
+  };
+}
+
+/**
+ * REQ-HABITOS-03: Calcula métricas de nivel, hitos y consistencia para un PLAN_PROGRESIVO
+ */
+export function calcularResumenPlanProgresivo(
+  meta: MetaPlanRecord,
+  hitos: HitoPlanRecord[],
+  totalHabitosMotores: number
+): ResumenPlanProgresivoResult {
+  const listaHitos = hitos || [];
+  const hitosCompletados = listaHitos.filter((h) => h.completado).length;
+  const hitosTotal = listaHitos.length;
+  const nivelActual = hitosCompletados + 1;
+  const acumuladoContinuo = Number((meta.valor_acumulado_actual || 0).toFixed(2));
+  const habitosMotoresActivos = Math.max(0, totalHabitosMotores);
+
+  return {
+    hitosCompletados,
+    hitosTotal,
+    nivelActual,
+    acumuladoContinuo,
+    habitosMotoresActivos
   };
 }
 

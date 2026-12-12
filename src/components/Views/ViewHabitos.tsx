@@ -13,6 +13,15 @@ export const ViewHabitos: React.FC = () => {
   const [tabActiva, setTabActiva] = useState<SubtabHabitos>('tablero');
   const [, startTabTransition] = useTransition();
   const [modalActividadAbierto, setModalActividadAbierto] = useState(false);
+  const [solicitudCrearMetaTick, setSolicitudCrearMetaTick] = useState(0);
+
+  const handleAccionCrearContextual = () => {
+    if (tabActiva === 'metas') {
+      setSolicitudCrearMetaTick((prev) => prev + 1);
+      return;
+    }
+    setModalActividadAbierto(true);
+  };
 
   return (
     <div id="vista-habitos-wrapper" className="flex-1 flex flex-col h-full w-full overflow-hidden bg-[#040711]">
@@ -23,12 +32,12 @@ export const ViewHabitos: React.FC = () => {
         <div
           role="toolbar"
           aria-label="Barra de herramientas de Hábitos y Vida"
-          className="min-h-[44px] sm:h-12 px-3 sm:px-5 py-1.5 sm:py-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 overflow-visible relative"
+          className="h-12 px-2.5 sm:px-5 flex flex-nowrap items-center justify-between gap-1.5 sm:gap-2 overflow-visible relative"
         >
           {/* Zona Izquierda: Identidad Minimalista */}
-          <div className="flex items-center gap-2 min-w-0 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
             <Activity className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <h2 className="text-sm font-semibold tracking-tight text-slate-100 truncate">
+            <h2 className="hidden sm:block text-sm font-semibold tracking-tight text-slate-100 truncate">
               Hábitos & Vida
             </h2>
           </div>
@@ -84,18 +93,28 @@ export const ViewHabitos: React.FC = () => {
               className="w-px h-4 bg-white/[0.07] mx-0.5 shrink-0"
             />
 
-            {/* Acción Primaria Única (+ Nuevo Hábito en Cobalt) */}
+            {/* Acción Primaria Contextual (+ Hábito / + Meta / Plan en Cobalt) */}
             <button
               type="button"
               id="btn-nuevo-habito-header"
-              onClick={() => setModalActividadAbierto(true)}
-              className="h-7 px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
-              title="Registrar nuevo hábito o compromiso personal"
-              aria-label="Nuevo Hábito"
+              onClick={handleAccionCrearContextual}
+              className="h-8 sm:h-7 px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+              title={
+                tabActiva === 'metas'
+                  ? 'Crear nueva Meta o Plan Estratégico'
+                  : 'Registrar nuevo hábito o compromiso personal'
+              }
+              aria-label={tabActiva === 'metas' ? 'Nueva Meta o Plan' : 'Nuevo Hábito'}
             >
               <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span className="hidden sm:inline">Nuevo</span>
-              <span>Hábito</span>
+              {tabActiva === 'metas' ? (
+                <span>Meta / Plan</span>
+              ) : (
+                <>
+                  <span className="hidden sm:inline">Nuevo</span>
+                  <span>Hábito</span>
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -117,25 +136,16 @@ export const ViewHabitos: React.FC = () => {
             {tabActiva === 'tablero' ? (
               <TableroHabitos ocultarHeader={true} />
             ) : tabActiva === 'metas' ? (
-              <ViewMetasPlanes onCrearMeta={() => setModalActividadAbierto(true)} />
+              <ViewMetasPlanes
+                solicitudCrearMetaTick={solicitudCrearMetaTick}
+                onCrearMeta={() => setSolicitudCrearMetaTick((prev) => prev + 1)}
+              />
             ) : (
               <DashboardHabitos onCrearActividad={() => setModalActividadAbierto(true)} />
             )}
           </motion.div>
         </AnimatePresence>
       </div>
-
-      {/* FAB Flotante Cobalt Exclusivo Móvil (REQ-UX-HABITOS-04) */}
-      <button
-        type="button"
-        id="fab-nuevo-habito-movil"
-        onClick={() => setModalActividadAbierto(true)}
-        aria-label="Nuevo Hábito"
-        title="Registrar nuevo hábito o compromiso personal"
-        className="fixed bottom-20 right-4 z-30 w-11 h-11 rounded-full bg-sky-500/90 hover:bg-sky-400 text-white shadow-lg shadow-sky-500/25 flex items-center justify-center md:hidden transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/80"
-      >
-        <Plus className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
-      </button>
 
       {/* Modal Canónico ActividadFlow para creación directa */}
       {modalActividadAbierto && (

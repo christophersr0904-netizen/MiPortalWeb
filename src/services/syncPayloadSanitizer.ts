@@ -914,7 +914,7 @@ export function sanitizarSubtareaInbound(
 export function sanitizarGastoPayload(raw: GastoRecord, userId: string = DEFAULT_USER_ID) {
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: isUuid(raw.user_id) ? raw.user_id : userId,
+    user_id: resolverUserIdSeguro(raw.user_id, userId),
     codigo_legado: raw.codigo_legado,
     tipo_origen: raw.tipo_origen || 'PERSONAL',
     id_origen_vinculado: raw.id_origen_vinculado || null,
@@ -943,7 +943,7 @@ export function sanitizarGastoPayload(raw: GastoRecord, userId: string = DEFAULT
 export function sanitizarIngresoPayload(raw: IngresoRecord, userId: string = DEFAULT_USER_ID) {
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: isUuid(raw.user_id) ? raw.user_id : userId,
+    user_id: resolverUserIdSeguro(raw.user_id, userId),
     codigo_legado: raw.codigo_legado,
     tipo_origen: raw.tipo_origen || 'HONORARIO',
     id_origen_vinculado: raw.id_origen_vinculado || raw.id_proyecto || null,
@@ -971,7 +971,7 @@ export function sanitizarIngresoPayload(raw: IngresoRecord, userId: string = DEF
 export function sanitizarCuotaPayload(raw: CuotaRecord, userId: string = DEFAULT_USER_ID) {
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: isUuid(raw.user_id) ? raw.user_id : userId,
+    user_id: resolverUserIdSeguro(raw.user_id, userId),
     codigo_legado: raw.codigo_legado,
     id_credito_padre: raw.id_credito_padre || null,
     entidad_financiera: raw.entidad_financiera || 'Banco',

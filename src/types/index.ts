@@ -175,6 +175,7 @@ export const CATEGORIAS_VIDA_MAP: Record<CategoriaVida, CategoriaConfig> = {
 // ============================================================================
 
 export type TipoMeta = 'CUANTITATIVA' | 'CUALITATIVA' | 'PROYECTO_ASOCIADO';
+export type TipoEnfoqueMeta = 'META_FINITA' | 'PLAN_PROGRESIVO';
 
 export interface MetaPlanRecord {
   id: string; // UUID primary key
@@ -184,6 +185,7 @@ export interface MetaPlanRecord {
   descripcion?: string;
   categoria_vida: CategoriaVida;
   tipo_meta?: TipoMeta | string;
+  tipo_enfoque?: TipoEnfoqueMeta;
   unidad_medida?: string;
   meta_objetivo_total: number;
   valor_acumulado_actual: number;

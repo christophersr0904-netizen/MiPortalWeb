@@ -12619,3 +12619,22 @@ supabase functions deploy gcal-auth
 - **Verificación de Tipos:** `npx tsc --noEmit` $\rightarrow$ Exit Code 0 (0 errores).
 - **Batería de Tests Unitarios:** `npm test -- --run` $\rightarrow$ **39/39 suites aprobadas (430/430 tests en verde)**, incluyendo 2 nuevas pruebas unitarias en `src/services/__tests__/syncManager.test.ts`.
 - **Compilador de Producción:** `npm run build` $\rightarrow$ Exit Code 0 (`main-CCYyqEok.js` en **339.33 kB** / `gzip: 84.32 kB` < 500 kB).
+
+
+---
+
+### [REQ-FIX-FINANZAS-SYNC-PARIDAD-01: Purga Total de Semillas Financieras/Bridge con Tombstones + Tablas Canónicas `gastos`/`ingresos`/`cuotas` + Bootstrap Push-First Anti-Pérdida] (Fase 8.89)
+
+#### 1. Causas Raíz Corregidas
+- **Resurrección de ingresos/gastos fantasma en `localhost`:** `purgarRegistrosSemillaSinteticos()` en `src/db/db.ts` excluía `db.gastos`, `db.ingresos`, `db.cuotas`, `db.actividades_personales`, `db.metas_planes` y `db.ideas`; adicionalmente, `guardarSnapshotEnPuenteLocal()` y `cargarSnapshotDesdePuenteLocal()` en `src/services/syncManager.ts` no filtraban IDs sintéticos (`g0000...`, `i0000...`) ni cruzaban `db.tombstones`, provocando que `local_pmo_store.json` re-inyectara registros eliminados en cada ciclo.
+- **Desfase de entidades financieras entre Producción y `localhost`:** `syncFinanzasRemotoHabilitado` estaba desactivado por defecto (`false`) debido al desajuste histórico de nombres en SQL (`finanzas_gastos` / `finanzas_ingresos` vs. `gastos` / `ingresos` / `cuotas`), dejando Finanzas en modo exclusivamente local-only.
+
+#### 2. Intervenciones Aplicadas
+- **`src/db/db.ts`:** Extendido `purgarRegistrosSemillaSinteticos()` para cubrir también `db.gastos`, `db.ingresos`, `db.cuotas`, `db.actividades_personales`, `db.metas_planes` y `db.ideas`.
+- **`src/services/syncPayloadSanitizer.ts`:** Actualizados `sanitizarGastoPayload`, `sanitizarIngresoPayload` y `sanitizarCuotaPayload` para usar `resolverUserIdSeguro(raw.user_id, userId)` asegurando compatibilidad estricta con RLS (`auth.uid() = user_id`) en el primer push de registros creados offline.
+- **`supabase/migrations/20261211000006_finanzas_tablas_canonicas.sql`:** Migración idempotente que crea `public.gastos`, `public.ingresos` y `public.cuotas` con columnas 1:1 respecto a `syncPayloadSanitizer.ts`, índices por `user_id`/fecha, RLS por `auth.uid()` y alta en `supabase_realtime`.
+- **`src/services/syncManager.ts`:**
+  - Activado `syncFinanzasRemotoHabilitado = true` con auto-fallback ante `404/PGRST205`.
+  - Retirados `'gastos'` e `'ingresos'` del corte de 90 días en `tablasAltoVolumen` para garantizar paridad histórica completa entre dispositivos.
+  - Implementado **Bootstrap Push-First Anti-Pérdida** (`ejecutarBootstrapFinanzasPushFirst()`, bandera `pmo_finanzas_cloud_migrated_v1`) y candado extra en `descargarDatosDescendientes()` que impide `bulkDelete` sobre `gastos`/`ingresos`/`cuotas` mientras el bootstrap no haya cerrado o existan pendientes locales.
+  - Protegidos `guardarSnapshotEnPuenteLocal()` y `cargarSnapshotDesdePuenteLocal()` con filtro `!esIdSemillaSintetico()` y exclusión por `db.tombstones`.

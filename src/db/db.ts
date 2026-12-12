@@ -215,7 +215,13 @@ export async function purgarRegistrosSemillaSinteticos(): Promise<number> {
   const tablasObjetivo: Array<Table<{ id?: string }, string>> = [
     db.proyectos as unknown as Table<{ id?: string }, string>,
     db.hitos_wbs as unknown as Table<{ id?: string }, string>,
-    db.tareas as unknown as Table<{ id?: string }, string>
+    db.tareas as unknown as Table<{ id?: string }, string>,
+    db.gastos as unknown as Table<{ id?: string }, string>,
+    db.ingresos as unknown as Table<{ id?: string }, string>,
+    db.cuotas as unknown as Table<{ id?: string }, string>,
+    db.actividades_personales as unknown as Table<{ id?: string }, string>,
+    db.metas_planes as unknown as Table<{ id?: string }, string>,
+    db.ideas as unknown as Table<{ id?: string }, string>
   ];
 
   for (const tabla of tablasObjetivo) {

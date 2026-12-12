@@ -352,7 +352,7 @@ describe('Servicio de Metas y Planes (metasService)', () => {
 
       expect(resultado.desviacionDias).toBe(4);
       expect(resultado.estadoSalud).toBe('RIESGO');
-      expect(resultado.mensajeBadge).toBe('⚠️ Riesgo (+4d)');
+      expect(resultado.mensajeBadge).toBe('Riesgo (+4d)');
     });
 
     it('Asigna estado CRITICO cuando Delta t > 7', () => {
@@ -374,7 +374,7 @@ describe('Servicio de Metas y Planes (metasService)', () => {
 
       expect(resultado.desviacionDias).toBe(14);
       expect(resultado.estadoSalud).toBe('CRITICO');
-      expect(resultado.mensajeBadge).toBe('🚨 Desviación (+14d)');
+      expect(resultado.mensajeBadge).toBe('Desviación (+14d)');
     });
 
     it('Tolerancia ante metas sin registros previos o sin inercia (SIN_DATOS)', () => {

@@ -50,6 +50,9 @@ import { esActividadCompletadaHoy, type ModoResolucionMora } from '../../service
 import { formatFechaIsoLocal } from '../../utils/timeFormatters';
 import { evaluarOcurrenciaEnFecha } from '../../utils/recurrenceEngine';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
+import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
+import { triggerHaptic } from '../../utils/haptics';
+import { VistaMiDiaHabitosMovil } from './VistaMiDiaHabitosMovil';
 
 const EMPTY_ARRAY: never[] = [];
 
@@ -160,6 +163,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
   const [filtroCompromiso, setFiltroCompromiso] = useState<FiltroCompromiso>('TODOS');
   const [filtroTemporal, setFiltroTemporal] = useState<FiltroTemporal>('TODOS');
   const [modoOrden, setModoOrden] = useState<ModoOrden>('TIME');
+  const [modoVistaMovil, setModoVistaMovil] = useState<'MI_DIA' | 'PILARES'>('MI_DIA');
   const [filtrosPopoverAbierto, setFiltrosPopoverAbierto] = useState(false);
   const filtrosPopoverRef = useRef<HTMLDivElement>(null);
 
@@ -684,9 +688,23 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
     filtrosSecundariosActivosCount > 0;
 
   const totalVisiblesTablero = useMemo(
-    () => CATEGORIAS_CANONICAS.reduce((acc, cat) => acc + (actividadesPorCategoria[cat]?.total || 0), 0),
+    () =>
+      (['SIN_PILAR', ...CATEGORIAS_CANONICAS] as CategoriaColumnaTablero[]).reduce(
+        (acc, cat) => acc + (actividadesPorCategoria[cat]?.total || 0),
+        0
+      ),
     [actividadesPorCategoria]
   );
+
+  const actividadesVisiblesFlat = useMemo(() => {
+    const lista: ActividadPersonal[] = [];
+    for (const cat of ['SIN_PILAR', ...CATEGORIAS_CANONICAS] as CategoriaColumnaTablero[]) {
+      const col = actividadesPorCategoria[cat];
+      if (!col) continue;
+      lista.push(...col.pendientes, ...col.completadas);
+    }
+    return lista;
+  }, [actividadesPorCategoria]);
 
   return (
     <div
@@ -1150,37 +1168,82 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
         </div>
       </div>
 
-      {/* Selector de Categoría Móvil (Tabs Ergonómicos Canónicos) */}
-      <div
-        id="selector-categorias-habitos-movil"
-        className="md:hidden flex items-center gap-1.5 overflow-x-auto [&::-webkit-scrollbar]:hidden py-1 mb-2 shrink-0 select-none overscroll-contain"
-      >
-        {columnasVisiblesTablero.map((catKey) => {
-          const cfg = resolverConfigColumna(catKey);
-          const colData = actividadesPorCategoria[catKey] || { total: 0 };
-          const esActiva = categoriaMovilActiva === catKey;
-          const label = catKey === 'SIN_PILAR' ? 'Sin Pilar' : cfg.nombre.split(' ')[0];
-          return (
-            <button
-              key={catKey}
-              type="button"
-              onClick={() => setCategoriaMovilActiva(catKey)}
-              className={`h-9 px-3 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors duration-150 cursor-pointer ${esActiva
-                  ? 'bg-sky-950/40 text-sky-300 border border-sky-500/40 shadow-xs'
-                  : 'bg-slate-900/40 text-slate-400 hover:text-slate-200 border border-slate-800/60'
+      {/* Segmented Control Móvil (<768px): Mi Día | Pilares */}
+      <div className="md:hidden flex items-center justify-between gap-2 mb-2 shrink-0">
+        <div
+          role="tablist"
+          aria-label="Modo de vista móvil de hábitos"
+          className="inline-flex items-center p-0.5 rounded-xl bg-[#0D1526] border border-slate-800/70 w-full"
+        >
+          {(
+            [
+              { id: 'MI_DIA' as const, label: 'Mi Día' },
+              { id: 'PILARES' as const, label: 'Pilares' }
+            ] as const
+          ).map((op) => {
+            const activo = modoVistaMovil === op.id;
+            return (
+              <button
+                key={op.id}
+                type="button"
+                role="tab"
+                id={`btn-modo-movil-${op.id.toLowerCase()}`}
+                aria-selected={activo}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setModoVistaMovil(op.id);
+                }}
+                className={`relative flex-1 min-h-[38px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer select-none ${
+                  activo ? 'text-sky-200' : 'text-slate-400 hover:text-slate-200'
                 }`}
-            >
-              <span>{label}</span>
-              <span
-                className={`text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-full ${esActiva ? 'bg-sky-500/20 text-sky-200' : 'bg-slate-800/80 text-slate-400'
+              >
+                {activo && (
+                  <motion.div
+                    layoutId="habitos-modo-movil-pill"
+                    transition={SPRING_IOS_TIGHT}
+                    className="absolute inset-0 rounded-lg bg-sky-500/15 border border-sky-500/35"
+                  />
+                )}
+                <span className="relative z-10">{op.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Selector de Categoría Móvil (visible solo en modo PILARES <768px) */}
+      {modoVistaMovil === 'PILARES' && (
+        <div
+          id="selector-categorias-habitos-movil"
+          className="md:hidden flex items-center gap-1.5 overflow-x-auto [&::-webkit-scrollbar]:hidden py-1 mb-2 shrink-0 select-none overscroll-contain"
+        >
+          {columnasVisiblesTablero.map((catKey) => {
+            const cfg = resolverConfigColumna(catKey);
+            const colData = actividadesPorCategoria[catKey] || { total: 0 };
+            const esActiva = categoriaMovilActiva === catKey;
+            const label = catKey === 'SIN_PILAR' ? 'Sin Pilar' : cfg.nombre.split(' ')[0];
+            return (
+              <button
+                key={catKey}
+                type="button"
+                onClick={() => setCategoriaMovilActiva(catKey)}
+                className={`h-9 px-3 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors duration-150 cursor-pointer ${esActiva
+                    ? 'bg-sky-950/40 text-sky-300 border border-sky-500/40 shadow-xs'
+                    : 'bg-slate-900/40 text-slate-400 hover:text-slate-200 border border-slate-800/60'
                   }`}
               >
-                {colData.total}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+                <span>{label}</span>
+                <span
+                  className={`text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-full ${esActiva ? 'bg-sky-500/20 text-sky-200' : 'bg-slate-800/80 text-slate-400'
+                    }`}
+                >
+                  {colData.total}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* ================================================================= */}
       {/* TABLERO KANBAN HORIZONTAL DE 6 COLUMNAS CANÓNICAS (HÁBITOS & VIDA) */}
@@ -1225,7 +1288,34 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
           </div>
         </div>
       ) : (
-        <div className="w-full flex-1 overflow-x-hidden md:overflow-x-auto overscroll-contain pb-24 md:pb-8 flex flex-col md:flex-row md:gap-5 min-h-0 h-full custom-scrollbar items-stretch">
+        <>
+          {modoVistaMovil === 'MI_DIA' && (
+            <VistaMiDiaHabitosMovil
+              actividades={actividadesVisiblesFlat}
+              optimisticCompletados={optimisticCompletados}
+              renderTarjeta={(act) => (
+                <TarjetaHabito
+                  actividad={act}
+                  subtareas={subtareasPorPadre.get(act.codigo_legado) || subtareasPorPadre.get(act.id) || EMPTY_ARRAY}
+                  metaVinculada={metasPorHabitoId.get(String(act.id)) || (act.codigo_legado ? metasPorHabitoId.get(String(act.codigo_legado)) : undefined) || act.metaVinculada}
+                  actividadesVinculadas={actividadesPorHabitoId?.get(String(act.id)) || (act.codigo_legado ? actividadesPorHabitoId?.get(String(act.codigo_legado)) : undefined) || (act as unknown as { actividadesVinculadas?: ActividadesVinculadasProp }).actividadesVinculadas || EMPTY_ARRAY}
+                  optimisticCompletado={optimisticCompletados[act.id]}
+                  onToggleCompletar={handleToggleCompletar}
+                  onAbrirAvance={handleAbrirAvance}
+                  onToggleSubtarea={toggleSubtarea}
+                  onEditar={handleEditarActividad}
+                  onEliminar={handleSolicitarEliminarActividad}
+                  onAbrirMeta360={handleAbrirMeta360}
+                />
+              )}
+            />
+          )}
+
+          <div
+            className={`w-full flex-1 overflow-x-hidden md:overflow-x-auto overscroll-contain pb-24 md:pb-8 ${
+              modoVistaMovil === 'MI_DIA' ? 'hidden md:flex' : 'flex'
+            } flex-col md:flex-row md:gap-5 min-h-0 h-full custom-scrollbar items-stretch`}
+          >
           {columnasVisiblesTablero.map((catKey) => {
             const cfg = resolverConfigColumna(catKey);
             const colData = actividadesPorCategoria[catKey] || {
@@ -1433,7 +1523,8 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
               </div>
             );
           })}
-        </div>
+          </div>
+        </>
       )}
 
       {/* Modal Canónico ActividadFlow */}

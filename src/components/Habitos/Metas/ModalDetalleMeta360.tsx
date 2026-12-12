@@ -27,7 +27,8 @@ import {
   type HitoPlanRecord,
   type HabitoMetaVinculo,
   type ActividadPersonal,
-  type HabitoLogRecord
+  type HabitoLogRecord,
+  type TipoEnfoqueMeta
 } from '../../../types';
 import {
   type MetaConDetalle,
@@ -36,7 +37,11 @@ import {
   vincularHabitoAMetaLocal,
   desvincularHabitoLocal,
   recalcularProgresoMetaLocal,
-  generarSiguienteCodigoHitoPlan
+  registrarAvanceMetaLocal,
+  generarSiguienteCodigoHitoPlan,
+  resolverEnfoqueMeta,
+  calcularRitmoMetaFinita,
+  calcularResumenPlanProgresivo
 } from '../../../services/metasService';
 import {
   completarActividadPersonalLocal,
@@ -46,6 +51,7 @@ import {
 import { db, registrarTombstone } from '../../../db/db';
 import { syncManager } from '../../../services/syncManager';
 import { mostrarToastCobalt } from '../../../utils/toastCobalt';
+import { generateSafeUUID } from '../../../utils/uuidGenerator';
 import { HistogramaSeguimientoTemporal } from '../HistogramaSeguimientoTemporal';
 
 export interface ModalDetalleMeta360Props {
@@ -68,6 +74,7 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
   const [nombreMeta, setNombreMeta] = useState(meta.nombre_meta || '');
   const [categoriaVida, setCategoriaVida] = useState<CategoriaVida>(meta.categoria_vida);
   const [estadoMeta, setEstadoMeta] = useState<string>(meta.estado || '02_En_Progreso');
+  const [tipoEnfoque, setTipoEnfoque] = useState<TipoEnfoqueMeta>(() => resolverEnfoqueMeta(meta));
   const [unidadMedida, setUnidadMedida] = useState(meta.unidad_medida || 'unidades');
   const [metaObjetivoTotal, setMetaObjetivoTotal] = useState<number>(Number(meta.meta_objetivo_total || 0));
   const [valorAcumuladoActual, setValorAcumuladoActual] = useState<number>(Number(meta.valor_acumulado_actual || 0));
@@ -94,6 +101,7 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
     setNombreMeta(meta.nombre_meta || '');
     setCategoriaVida(meta.categoria_vida);
     setEstadoMeta(meta.estado || '02_En_Progreso');
+    setTipoEnfoque(resolverEnfoqueMeta(meta));
     setUnidadMedida(meta.unidad_medida || 'unidades');
     setMetaObjetivoTotal(Number(meta.meta_objetivo_total || 0));
     setValorAcumuladoActual(Number(meta.valor_acumulado_actual || 0));
@@ -178,6 +186,7 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
         nombre_meta: nombreMeta.trim() || meta.nombre_meta,
         categoria_vida: categoriaVida,
         estado: estadoMeta,
+        tipo_enfoque: tipoEnfoque,
         unidad_medida: unidadMedida.trim() || 'unidades',
         meta_objetivo_total: Number(metaObjetivoTotal || 0),
         valor_acumulado_actual: Number(valorAcumuladoActual || 0),
@@ -187,11 +196,12 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
         fecha_inicio: fechaInicio || undefined,
         fecha_fin: fechaFin || undefined,
         descripcion: descripcion.trim(),
+        version: Math.max(1, Number(meta.version || 0)) + 1,
         updated_at: nowIso,
         sync_status: 'pending'
       });
       await recalcularProgresoMetaLocal(meta.id);
-      syncManager.syncPendingRecords();
+      syncManager.syncPendingRecords().catch(() => {});
       mostrarToastCobalt('Parámetros de la meta actualizados', 'success');
     } catch (err) {
       console.error('Error al actualizar meta:', err);
@@ -202,15 +212,10 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
   };
 
   const handleSumarVolumenDirectoMeta = async (incremento: number) => {
-    const nuevoAcum = Math.max(0, Number(meta.valor_acumulado_actual || 0) + incremento);
-    setValorAcumuladoActual(nuevoAcum);
-    await db.metas_planes.update(meta.id, {
-      valor_acumulado_actual: nuevoAcum,
-      updated_at: new Date().toISOString(),
-      sync_status: 'pending'
-    });
-    await recalcularProgresoMetaLocal(meta.id);
-    syncManager.syncPendingRecords();
+    const actualizada = await registrarAvanceMetaLocal(meta.id, incremento);
+    if (actualizada) {
+      setValorAcumuladoActual(Number(actualizada.valor_acumulado_actual || 0));
+    }
     mostrarToastCobalt(`+${incremento} ${meta.unidad_medida || 'unid'} registrados en la meta`, 'success');
   };
 
@@ -221,7 +226,7 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
     const codigoHito = await generarSiguienteCodigoHitoPlan();
     const nowIso = new Date().toISOString();
     const nuevoHito: HitoPlanRecord = {
-      id: crypto.randomUUID(),
+      id: generateSafeUUID(),
       user_id: meta.user_id || '00000000-0000-0000-0000-000000000001',
       codigo_legado: codigoHito,
       meta_id: meta.id,
@@ -270,16 +275,13 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
   };
 
   const handleRegistrarAvanceHabitoVinculado = async (habito: ActividadPersonal, incremento: number) => {
-    const nuevoValor = Number(habito.valor_acumulado_actual || 0) + incremento;
-    await registrarAvanceCuantitativoLocal(habito, nuevoValor);
-    // Sincronizar también el acumulado de la meta
-    const nuevoTotalMeta = Number(meta.valor_acumulado_actual || 0) + incremento;
-    await db.metas_planes.update(meta.id, {
-      valor_acumulado_actual: nuevoTotalMeta,
-      updated_at: new Date().toISOString(),
-      sync_status: 'pending'
-    });
-    await recalcularProgresoMetaLocal(meta.id);
+    // B1 & R4/R5: Pasar únicamente el incremento aditivo al hábito y a la meta (con version++ y sync)
+    await registrarAvanceCuantitativoLocal(habito, incremento);
+    const metaActualizada = await registrarAvanceMetaLocal(meta.id, incremento);
+    if (metaActualizada) {
+      setValorAcumuladoActual(Number(metaActualizada.valor_acumulado_actual || 0));
+    }
+    syncManager.syncPendingRecords().catch(() => {});
     mostrarToastCobalt(`+${incremento} ${habito.unidad_medida || meta.unidad_medida || 'unid'} en ${habito.nombre_actividad}`, 'success');
   };
 
@@ -301,21 +303,39 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
         className="max-w-7xl mx-auto p-4 lg:p-6 space-y-6 will-change-[transform,opacity]"
       >
         {/* ================================================================= */}
-        {/* 1. CABECERA TÁCTICA (TÍTULO, CATEGORÍA, CÓDIGO, ESTADO, CIERRE)   */}
+        {/* 1. CABECERA TÁCTICA STICKY (TÍTULO, ENFOQUE, CÓDIGO, CIERRE)      */}
         {/* ================================================================= */}
         <div
-          className="portal-surface bg-[#0D1526] p-4 lg:p-5 rounded-2xl border border-slate-800/40 flex flex-col md:flex-row md:items-center justify-between gap-4"
+          className="sticky top-0 z-20 portal-surface bg-[#0D1526]/95 backdrop-blur-md p-4 lg:p-5 rounded-2xl border border-slate-800/40 flex flex-col md:flex-row md:items-center justify-between gap-4"
           style={{
             boxShadow: '0 10px 25px -5px rgba(2, 6, 23, 0.8), 0 8px 10px -6px rgba(30, 58, 138, 0.18)'
           }}
         >
           <div className="flex items-start gap-3.5 min-w-0 flex-1">
             <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-teal-600 via-emerald-600 to-sky-600 flex items-center justify-center text-white shrink-0 shadow-md shadow-teal-900/30 ring-1 ring-white/20">
-              <Target className="w-5 h-5" strokeWidth={1.75} />
+              {resolverEnfoqueMeta(meta) === 'PLAN_PROGRESIVO' ? (
+                <Layers className="w-5 h-5" strokeWidth={1.75} />
+              ) : (
+                <Target className="w-5 h-5" strokeWidth={1.75} />
+              )}
             </div>
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap mb-1">
+                <span
+                  className={`text-[10.5px] font-mono tabular-nums font-bold px-2 py-0.5 rounded-md border inline-flex items-center gap-1 ${
+                    resolverEnfoqueMeta(meta) === 'PLAN_PROGRESIVO'
+                      ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35'
+                      : 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                  }`}
+                >
+                  {resolverEnfoqueMeta(meta) === 'PLAN_PROGRESIVO' ? (
+                    <Layers className="w-3 h-3" strokeWidth={1.75} />
+                  ) : (
+                    <Target className="w-3 h-3" strokeWidth={1.75} />
+                  )}
+                  <span>{resolverEnfoqueMeta(meta) === 'PLAN_PROGRESIVO' ? 'PLAN' : 'META'}</span>
+                </span>
                 <span className="font-mono tabular-nums text-[11px] font-black px-2 py-0.5 rounded-md bg-slate-900 text-sky-300 border border-slate-800">
                   {meta.codigo_legado}
                 </span>
@@ -352,7 +372,7 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
               type="button"
               id="btn-cerrar-meta-360"
               onClick={onClose}
-              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-rose-950/60 text-slate-300 hover:text-rose-300 border border-slate-800 hover:border-rose-800/60 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              className="min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-rose-950/60 text-slate-300 hover:text-rose-300 border border-slate-800 hover:border-rose-800/60 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
               title="Cerrar Vista Detallada 360° (Esc)"
             >
               <X className="w-4 h-4" strokeWidth={1.75} />
@@ -473,17 +493,43 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
             </div>
 
             <div>
-              <div className="flex items-baseline justify-between">
-                <span className="text-lg font-black font-mono tabular-nums text-sky-300">
-                  {metricas360.hitosCompletados}/{metricas360.totalHitos} Hitos
-                </span>
-                <span className="text-xs font-mono tabular-nums text-emerald-400 font-bold">
-                  {meta.vinculos.length} Hábitos
-                </span>
-              </div>
-              <p className="text-[11px] font-mono tabular-nums text-slate-400 mt-1">
-                Cierre est.: <b className="text-slate-200">{metricas360.proyeccion.fechaProyectada || 'En evaluación'}</b>
-              </p>
+              {(() => {
+                const enfoqueActual = resolverEnfoqueMeta(meta);
+                if (enfoqueActual === 'PLAN_PROGRESIVO') {
+                  const resumenPlan = calcularResumenPlanProgresivo(meta, meta.hitos, meta.vinculos.length);
+                  return (
+                    <>
+                      <div className="flex items-baseline justify-between">
+                        <span className="text-lg font-black font-mono tabular-nums text-indigo-300">
+                          Nivel {resumenPlan.nivelActual}
+                        </span>
+                        <span className="text-xs font-mono tabular-nums text-emerald-400 font-bold">
+                          {resumenPlan.habitosMotoresActivos} Hábitos
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-mono tabular-nums text-slate-400 mt-1">
+                        Hitos: <b className="text-slate-200">{resumenPlan.hitosCompletados}/{resumenPlan.hitosTotal}</b> · Consistencia continua
+                      </p>
+                    </>
+                  );
+                }
+                const ritmoFinito = calcularRitmoMetaFinita(meta);
+                return (
+                  <>
+                    <div className="flex items-baseline justify-between">
+                      <span className="text-lg font-black font-mono tabular-nums text-sky-300">
+                        {metricas360.hitosCompletados}/{metricas360.totalHitos} Hitos
+                      </span>
+                      <span className="text-xs font-mono tabular-nums text-emerald-400 font-bold">
+                        {meta.vinculos.length} Hábitos
+                      </span>
+                    </div>
+                    <p className="text-[11px] font-mono tabular-nums text-sky-300 mt-1 font-semibold">
+                      {ritmoFinito.etiquetaRitmo}
+                    </p>
+                  </>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -865,7 +911,39 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                    Enfoque Estratégico
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTipoEnfoque('META_FINITA')}
+                      className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                        tipoEnfoque === 'META_FINITA'
+                          ? 'bg-sky-500/15 border-sky-500/50 text-sky-300'
+                          : 'bg-[#040711] border-slate-800 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Target className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>Meta Finita</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTipoEnfoque('PLAN_PROGRESIVO')}
+                      className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                        tipoEnfoque === 'PLAN_PROGRESIVO'
+                          ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-300'
+                          : 'bg-[#040711] border-slate-800 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>Plan Progresivo</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-400 mb-1">
                       Unidad Medida
@@ -908,7 +986,7 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-400 mb-1">
                       Rescate Mín.

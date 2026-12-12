@@ -367,7 +367,7 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
                   type="button"
                   onClick={handleSolicitarEditar}
                   aria-label="Editar hábito"
-                  className="p-1 rounded-md text-slate-400 hover:text-sky-300 hover:bg-slate-800/70 flex items-center justify-center transition-colors active:scale-95 cursor-pointer"
+                  className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] p-1 rounded-md text-slate-400 hover:text-sky-300 hover:bg-slate-800/70 flex items-center justify-center transition-colors active:scale-95 cursor-pointer"
                   title="Editar hábito"
                 >
                   <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -378,7 +378,7 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
                   type="button"
                   onClick={handleSolicitarEliminar}
                   aria-label="Eliminar hábito"
-                  className="p-1 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition-colors active:scale-95 cursor-pointer"
+                  className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] p-1 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition-colors active:scale-95 cursor-pointer"
                   title="Eliminar hábito"
                 >
                   <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -397,21 +397,24 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
           disabled={toggleInFlight}
           aria-busy={toggleInFlight}
           aria-label={esCompletada ? 'Marcar como pendiente' : 'Completar avance diario'}
-          className={`motion-ios-tactile group/chk w-5 h-5 min-w-[20px] min-h-[20px] rounded-md flex items-center justify-center mt-[1px] shrink-0 border transition-[transform,background-color,border-color,box-shadow] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${toggleInFlight ? 'opacity-60 cursor-wait' : 'cursor-pointer'
-            } ${esCompletada
-              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.22)]'
-              : 'bg-[#040711]/60 border-slate-700 hover:border-sky-400 text-slate-300'
-            }`}
+          className={`motion-ios-tactile group/chk min-w-[44px] min-h-[44px] -m-3 p-3 sm:min-w-[28px] sm:min-h-[28px] sm:-m-1 sm:p-1 flex items-center justify-center shrink-0 ${toggleInFlight ? 'opacity-60 cursor-wait' : 'cursor-pointer'}`}
           title={esCompletada ? 'Completado hoy (clic para desmarcar)' : 'Marcar como completado hoy'}
         >
-          <motion.span
-            initial={false}
-            animate={{ scale: esCompletada ? 1 : 0.72, opacity: esCompletada ? 1 : 0 }}
-            transition={SPRING_IOS_TIGHT}
-            className="flex items-center justify-center will-change-[transform,opacity]"
+          <span
+            className={`w-5 h-5 rounded-md flex items-center justify-center border transition-[transform,background-color,border-color,box-shadow] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${esCompletada
+              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.22)]'
+              : 'bg-[#040711]/60 border-slate-700 group-hover/chk:border-sky-400 text-slate-300'
+            }`}
           >
-            <Check className="w-3 h-3 text-emerald-300" strokeWidth={2.2} />
-          </motion.span>
+            <motion.span
+              initial={false}
+              animate={{ scale: esCompletada ? 1 : 0.72, opacity: esCompletada ? 1 : 0 }}
+              transition={SPRING_IOS_TIGHT}
+              className="flex items-center justify-center will-change-[transform,opacity]"
+            >
+              <Check className="w-3 h-3 text-emerald-300" strokeWidth={2.2} />
+            </motion.span>
+          </span>
         </button>
 
         <h4
@@ -506,7 +509,7 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
                     type="button"
                     onClick={handleAbrirAvanceModal}
                     aria-label="Registrar avance"
-                    className="ml-auto w-7 h-7 rounded-lg border border-sky-500/30 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 inline-flex items-center justify-center transition active:scale-95 cursor-pointer shrink-0"
+                    className="ml-auto min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] rounded-lg border border-sky-500/30 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 inline-flex items-center justify-center transition active:scale-95 cursor-pointer shrink-0"
                     title="Registrar avance"
                   >
                     <TrendingUp className="w-3.5 h-3.5" strokeWidth={1.75} />

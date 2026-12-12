@@ -162,20 +162,20 @@ describe('REQ-SYS-009: Data Lifecycle, Tombstones y Garbage Collection', () => {
       ]);
     });
 
-    it('aplica filtro temporal .gte("created_at", ...) para tablas de alto volumen (gastos/ingresos)', async () => {
+    it('descarga historial completo de gastos e ingresos sin recorte de 90 días (paridad multi-dispositivo)', async () => {
       vi.spyOn(db.tombstones, 'toArray').mockResolvedValue([]);
 
       const gteSpy = vi.fn().mockResolvedValue({ data: [], error: null });
-      const selectSpy = vi.fn().mockReturnValue({ gte: gteSpy });
+      const selectSpy = vi.fn().mockReturnValue({ gte: gteSpy, then: (resolve: (v: unknown) => void) => resolve({ data: [], error: null }) });
       const fromSpy = vi.fn().mockReturnValue({ select: selectSpy });
 
-      (syncManager as any).supabase = { from: fromSpy };
+      (syncManager as unknown as { supabase: unknown }).supabase = { from: fromSpy };
 
       await syncManager.descargarDatosDescendientes(['gastos', 'ingresos']);
 
       expect(fromSpy).toHaveBeenCalledWith('gastos');
       expect(fromSpy).toHaveBeenCalledWith('ingresos');
-      expect(gteSpy).toHaveBeenCalledWith('created_at', expect.any(String));
+      expect(gteSpy).not.toHaveBeenCalled();
     });
   });
 

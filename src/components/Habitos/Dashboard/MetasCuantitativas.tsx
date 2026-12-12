@@ -3,6 +3,7 @@ import type { ActividadPersonal, CategoriaVida, MetaPlanRecord } from '../../../
 import { CATEGORIAS_VIDA_MAP } from '../../../types';
 import { Target, Plus, ShieldCheck, ChevronRight, Compass } from 'lucide-react';
 import { ModalRegistroAvanceHabito } from '../../Modals/ModalRegistroAvanceHabito';
+import { registrarAvanceMetaLocal } from '../../../services/metasService';
 
 interface MetasCuantitativasProps {
   actividades: ActividadPersonal[];
@@ -14,6 +15,7 @@ interface MetasCuantitativasProps {
 
 interface ItemMetaCuantitativa {
   id: string;
+  esMetaPlan: boolean;
   nombre: string;
   categoria_vida: CategoriaVida | string;
   meta_macro_nombre?: string;
@@ -55,6 +57,7 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
   const itemsMetas: ItemMetaCuantitativa[] = (metas && metas.length > 0)
     ? metas.map((m) => ({
         id: m.id,
+        esMetaPlan: true,
         nombre: resolverNombreMeta(m),
         categoria_vida: m.categoria_vida,
         meta_macro_nombre: m.descripcion,
@@ -70,6 +73,7 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
         )
         .map((a) => ({
           id: a.id,
+          esMetaPlan: false,
           nombre: resolverNombreMeta(a),
           categoria_vida: a.categoria_vida,
           meta_macro_nombre: a.meta_macro_nombre,
@@ -83,9 +87,13 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
   const handleSumarAvance = async (item: ItemMetaCuantitativa, incremento: number) => {
     try {
       setLoadingId(item.id);
-      const actual = item.valor_acumulado_actual;
-      const nuevoTotal = actual + incremento;
-      await onRegistrarAvance(item.targetRef as ActividadPersonal, nuevoTotal);
+      if (item.esMetaPlan) {
+        // B2 & B1: Actualizar estrictamente db.metas_planes pasando solo el incremento
+        await registrarAvanceMetaLocal(item.id, incremento);
+      } else {
+        // B1: Pasar solo el incremento aditivo a registrarAvanceCuantitativoLocal
+        await onRegistrarAvance(item.targetRef as ActividadPersonal, incremento);
+      }
     } finally {
       setLoadingId(null);
     }

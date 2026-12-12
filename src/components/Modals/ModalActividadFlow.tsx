@@ -11,7 +11,7 @@
  * ============================================================================
  */
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { SelectIconicoCobalt } from '../UI/SelectIconicoCobalt';
@@ -87,6 +87,14 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
   const { isOpen, onClose } = props;
   useBodyScrollLock(isOpen);
 
+  const [tabMovil, setTabMovil] = useState<'ACTIVIDAD' | 'CONFIGURACION'>('ACTIVIDAD');
+
+  useEffect(() => {
+    if (isOpen) {
+      setTabMovil('ACTIVIDAD');
+    }
+  }, [isOpen]);
+
   const {
     actividadEditar,
     esModoDetalle,
@@ -157,6 +165,8 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
     setMetaTotal,
     valorAcumulado,
     setValorAcumulado,
+    metaDiaria,
+    setMetaDiaria,
     rescateMinimo,
     setRescateMinimo,
     copiado,
@@ -192,7 +202,7 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
       id="modal-actividad-flow"
       cardId="modal-actividad-flow-card"
       backdropClassName="fixed inset-0 z-[10000] bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      cardClassName="portal-surface elevation-3 w-full max-w-5xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-2xl border border-slate-800/80 bg-[#0D1526] shadow-2xl overflow-hidden relative"
+      cardClassName="portal-surface elevation-3 w-full max-w-5xl max-h-[95dvh] sm:max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border border-slate-800/80 bg-[#0D1526] shadow-2xl overflow-hidden relative"
       portalSiblings={
         mostrarModalAlcance && actividadEditar ? (
           <ModalAlcanceRecurrencia
@@ -358,10 +368,46 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
           </div>
         </div>
 
+        {/* BARRA DE PESTAÑAS MÓVIL (<768px) — ELIMINA DOBLE SCROLL */}
+        <div
+          role="tablist"
+          aria-label="Secciones del formulario de actividad"
+          className="flex md:hidden border-b border-slate-800/60 bg-[#0D1526] shrink-0"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="tab-movil-actividad-pasos"
+            aria-selected={tabMovil === 'ACTIVIDAD'}
+            onClick={() => setTabMovil('ACTIVIDAD')}
+            className={`min-h-[44px] flex-1 px-3 text-xs font-semibold transition-colors cursor-pointer border-b-2 ${
+              tabMovil === 'ACTIVIDAD'
+                ? 'border-sky-400 text-sky-300 bg-sky-950/25'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Actividad y Pasos
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-movil-horario-meta-costo"
+            aria-selected={tabMovil === 'CONFIGURACION'}
+            onClick={() => setTabMovil('CONFIGURACION')}
+            className={`min-h-[44px] flex-1 px-3 text-xs font-semibold transition-colors cursor-pointer border-b-2 ${
+              tabMovil === 'CONFIGURACION'
+                ? 'border-sky-400 text-sky-300 bg-sky-950/25'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Horario, Meta y Costo
+          </button>
+        </div>
+
         {/* 2. CUERPO DE CONTENIDO CON SCROLL — LINEAR SPLIT 2 COLUMNAS */}
         <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
           {/* COLUMNA IZQUIERDA: LIENZO DE TRABAJO */}
-          <div className="flex-1 min-w-0 overflow-y-auto p-5 sm:p-6 space-y-5 custom-scrollbar">
+          <div className={`${tabMovil === 'ACTIVIDAD' ? 'flex' : 'hidden'} md:flex flex-1 min-w-0 min-h-0 flex-col overflow-y-auto p-5 sm:p-6 space-y-5 custom-scrollbar`}>
             {errorLocal && (
               <div className="flex items-center gap-2 p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-medium">
                 <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
@@ -497,7 +543,7 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
           </div>
 
           {/* COLUMNA DERECHA: INSPECTOR DE PROPIEDADES */}
-          <div className="w-full md:w-[350px] lg:w-[380px] shrink-0 bg-[#080E1C]/80 border-t md:border-t-0 md:border-l border-slate-800/80 overflow-y-auto p-4 sm:p-5 space-y-4 custom-scrollbar text-xs">
+          <div className={`${tabMovil === 'CONFIGURACION' ? 'flex' : 'hidden'} md:flex w-full md:w-[350px] lg:w-[380px] flex-1 md:flex-none md:shrink-0 min-h-0 flex-col bg-[#080E1C]/80 border-t md:border-t-0 md:border-l border-slate-800/80 overflow-y-auto p-4 sm:p-5 space-y-4 custom-scrollbar text-xs`}>
             {/* 1. Categoría / Pilar de Vida (Editable en creación y edición; solo lectura en modo detalle) */}
             <div className="space-y-1.5">
               <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
@@ -1021,6 +1067,22 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                     />
                   </div>
                 </div>
+
+                <div>
+                  <label htmlFor="input-meta-diaria-estandar" className="text-[10px] text-slate-400 block mb-0.5">
+                    Meta Diaria Estándar (opcional)
+                  </label>
+                  <input
+                    id="input-meta-diaria-estandar"
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="Ej. 5"
+                    value={metaDiaria}
+                    onChange={(e) => setMetaDiaria(e.target.value)}
+                    className="w-full bg-[#040711] px-2 py-1.5 rounded-lg border border-slate-800 text-xs font-mono tabular-nums font-bold text-slate-200 outline-none focus:border-sky-500/50 placeholder:text-slate-600 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                </div>
               </div>
             </div>
 
@@ -1240,7 +1302,7 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                 type="button"
                 id="act-flow-btn-eliminar"
                 onClick={handleEliminar}
-                className="px-2.5 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+                className="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
                 title="Eliminar esta actividad permanentemente"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -1258,7 +1320,7 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition cursor-pointer"
+              className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition cursor-pointer"
             >
               Cancelar
             </button>
@@ -1267,7 +1329,7 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
               id="btn-submit-flow-actividad"
               disabled={isSaving}
               onClick={() => handleGuardar()}
-              className="h-10 px-5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 shadow-[0_0_20px_rgba(56,189,248,0.25)] hover:shadow-[0_0_25px_rgba(56,189,248,0.4)] active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed disabled:active:scale-100 transition-[transform,box-shadow,opacity] duration-150 flex items-center justify-center cursor-pointer"
+              className="min-h-[44px] sm:min-h-[40px] px-5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 shadow-[0_0_20px_rgba(56,189,248,0.25)] hover:shadow-[0_0_25px_rgba(56,189,248,0.4)] active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed disabled:active:scale-100 transition-[transform,box-shadow,opacity] duration-150 flex items-center justify-center cursor-pointer"
             >
               {isSaving ? (
                 <>

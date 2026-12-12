@@ -388,10 +388,93 @@ class SyncManager {
     }
   }
 
-  // Bandera de seguridad para suprimir consultas a tablas inexistentes en Supabase (REQ-WEB-01)
-  // Por defecto se omiten 'gastos', 'ingresos' y 'cuotas' para neutralizar 404 (Could not find table in schema cache).
-  public syncFinanzasRemotoHabilitado: boolean = false;
-  private tablasInexistentesSupabase: Set<string> = new Set<string>(['gastos', 'ingresos', 'cuotas']);
+  // Bandera de seguridad para tablas financieras en Supabase (REQ-FIX-FINANZAS-SYNC-PARIDAD-01)
+  // Activa por defecto con auto-fallback ante HTTP 404 / PGRST205 si la migración SQL aún no se aplicó.
+  public static readonly LS_FINANZAS_CLOUD_MIGRATED_KEY = 'pmo_finanzas_cloud_migrated_v1';
+  public syncFinanzasRemotoHabilitado: boolean = true;
+  private tablasInexistentesSupabase: Set<string> = new Set<string>();
+
+  public estaBootstrapFinanzasCompletado(): boolean {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        return window.localStorage.getItem(SyncManager.LS_FINANZAS_CLOUD_MIGRATED_KEY) === 'true';
+      }
+    } catch {
+      // Entorno sin localStorage
+    }
+    return false;
+  }
+
+  public marcarBootstrapFinanzasCompletado(valor: boolean = true): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        if (valor) {
+          window.localStorage.setItem(SyncManager.LS_FINANZAS_CLOUD_MIGRATED_KEY, 'true');
+        } else {
+          window.localStorage.removeItem(SyncManager.LS_FINANZAS_CLOUD_MIGRATED_KEY);
+        }
+      }
+    } catch {
+      // Entorno sin localStorage
+    }
+  }
+
+  /**
+   * REQ-FIX-FINANZAS-SYNC-PARIDAD-01: Bootstrap Push-First Anti-Pérdida.
+   * Antes del primer pull de Finanzas, purga semillas sintéticas, marca los registros reales
+   * locales como 'pending' y los sube a Supabase para evitar cualquier pérdida al recibir 0 filas.
+   */
+  public async ejecutarBootstrapFinanzasPushFirst(): Promise<boolean> {
+    if (this.estaBootstrapFinanzasCompletado()) return true;
+    if (!this.syncFinanzasRemotoHabilitado || !this.supabase) return false;
+
+    await purgarRegistrosSemillaSinteticos().catch(() => 0);
+
+    const tablasFinanzas: Array<Table<{ id?: string; sync_status?: string }, string>> = [
+      db.gastos as unknown as Table<{ id?: string; sync_status?: string }, string>,
+      db.ingresos as unknown as Table<{ id?: string; sync_status?: string }, string>,
+      db.cuotas as unknown as Table<{ id?: string; sync_status?: string }, string>
+    ];
+
+    for (const tablaRef of tablasFinanzas) {
+      try {
+        if (!tablaRef || typeof tablaRef.toArray !== 'function' || typeof tablaRef.update !== 'function') continue;
+        const registros = await tablaRef.toArray();
+        if (!Array.isArray(registros) || registros.length === 0) continue;
+
+        for (const reg of registros) {
+          if (!reg?.id || esIdSemillaSintetico(reg.id)) continue;
+          if (reg.sync_status !== 'pending') {
+            await tablaRef.update(String(reg.id), { sync_status: 'pending' });
+          }
+        }
+      } catch {
+        // Tolerancia en entornos mock/test
+      }
+    }
+
+    const resGastos = await this.sincronizarGastos();
+    const resIngresos = await this.sincronizarIngresos();
+    const resCuotas = await this.sincronizarCuotas();
+
+    const tablasDisponibles =
+      this.syncFinanzasRemotoHabilitado &&
+      !this.esTablaInexistenteSupabase('gastos') &&
+      !this.esTablaInexistenteSupabase('ingresos') &&
+      !this.esTablaInexistenteSupabase('cuotas');
+
+    const sinErrores =
+      resGastos.failed === 0 &&
+      resIngresos.failed === 0 &&
+      resCuotas.failed === 0;
+
+    if (tablasDisponibles && sinErrores) {
+      this.marcarBootstrapFinanzasCompletado(true);
+      return true;
+    }
+
+    return false;
+  }
 
   public habilitarSyncFinanzasRemoto(habilitar: boolean = true): void {
     this.syncFinanzasRemotoHabilitado = habilitar;
@@ -3134,7 +3217,9 @@ class SyncManager {
         let data: (Record<string, unknown> & { id?: string; codigo_legado?: string; created_at?: string; fecha_gasto?: string; fecha_ingreso?: string; updated_at?: string })[] = [];
         let descargaCompleta = true;
 
-        const tablasAltoVolumen = ['gastos', 'ingresos', 'habitos_registros', 'habito_cumplimiento_logs'];
+        // REQ-FIX-FINANZAS-SYNC-PARIDAD-01: Retirar 'gastos' e 'ingresos' del recorte de 90 días
+        // para garantizar paridad histórica completa entre Producción, localhost y móvil.
+        const tablasAltoVolumen = ['habitos_registros', 'habito_cumplimiento_logs'];
         const cutoffIso = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
 
         while (hasMore) {
@@ -3268,7 +3353,13 @@ class SyncManager {
         // REQ-BUGFIX-74-EXEC: Diffing de eliminaciones remotas (Hard-Deletes en Dispositivo B - Sprint 1)
         // Si un registro local está 'synced' pero ya no existe en el catálogo remoto de Supabase,
         // fue eliminado en la nube (ej. desde Dispositivo A) y debe eliminarse de Dexie localmente.
-        if (descargaCompleta && Array.isArray(actuales) && actuales.length > 0) {
+        // REQ-FIX-FINANZAS-SYNC-PARIDAD-01: Candado extra para Finanzas — jamás borrar registros locales
+        // si el bootstrap Push-First no ha cerrado o aún quedan registros locales en 'pending'.
+        const esTablaFinanciera = tabla === 'gastos' || tabla === 'ingresos' || tabla === 'cuotas';
+        const permitirDiffDeleteLocal =
+          !esTablaFinanciera || (this.estaBootstrapFinanzasCompletado() && idsPendientesLocales.size === 0);
+
+        if (descargaCompleta && permitirDiffDeleteLocal && Array.isArray(actuales) && actuales.length > 0) {
           const idsRemotosDescargados = new Set<string>();
           const codigosRemotosDescargados = new Set<string>();
           for (const item of data) {
@@ -3464,6 +3555,11 @@ class SyncManager {
   public async sincronizarTodo(): Promise<void> {
     await this.resolverUsuarioActivo().catch(() => { });
 
+    // REQ-FIX-FINANZAS-SYNC-PARIDAD-01: Bootstrap Push-First antes del primer pull financiero
+    if (!this.estaBootstrapFinanzasCompletado()) {
+      await this.ejecutarBootstrapFinanzasPushFirst().catch(() => false);
+    }
+
     const pullResult = await this.descargarDatosDescendientes();
     if (pullResult.fallidos > 0) {
       console.warn(`[SyncManager] Pull remoto registró ${pullResult.fallidos} tabla(s) fallida(s). Continuando hacia ciclo push.`);
@@ -3506,16 +3602,16 @@ class SyncManager {
         timestamp: Date.now(),
         data: {
           tareas: tareas.filter((t) => !esIdSemillaSintetico(t?.id)),
-          actividades,
-          gastos,
-          ingresos,
-          cuotas,
+          actividades: actividades.filter((a) => !esIdSemillaSintetico(a?.id)),
+          gastos: gastos.filter((g) => !esIdSemillaSintetico(g?.id)),
+          ingresos: ingresos.filter((i) => !esIdSemillaSintetico(i?.id)),
+          cuotas: cuotas.filter((c) => !esIdSemillaSintetico(c?.id)),
           proyectos: proyectos.filter((p) => !esIdSemillaSintetico(p?.id)),
           hitos: hitos.filter((h) => !esIdSemillaSintetico(h?.id)),
-          metas,
+          metas: metas.filter((m) => !esIdSemillaSintetico(m?.id)),
           hitosPlan,
           vinculosMeta,
-          ideas
+          ideas: ideas.filter((idRec) => !esIdSemillaSintetico(idRec?.id))
         }
       };
 
@@ -3562,6 +3658,31 @@ class SyncManager {
 
       const { tareas, actividades, gastos, ingresos, cuotas, proyectos, hitos, metas, hitosPlan, vinculosMeta, ideas } = json.data;
 
+      // REQ-FIX-FINANZAS-SYNC-PARIDAD-01: Cargar tombstones locales por tabla para impedir resurrecciones desde el puente local
+      const tombstonesPorTabla = new Map<string, Set<string>>();
+      try {
+        if (db.tombstones && typeof db.tombstones.toArray === 'function') {
+          const allTombstones = await db.tombstones.toArray();
+          for (const tb of allTombstones || []) {
+            if (!tb?.id || !tb?.tabla) continue;
+            const setTabla = tombstonesPorTabla.get(tb.tabla) || new Set<string>();
+            setTabla.add(String(tb.id));
+            setTabla.add(String(tb.id).toLowerCase());
+            tombstonesPorTabla.set(tb.tabla, setTabla);
+          }
+        }
+      } catch {
+        // Tolerancia en entornos mock/test
+      }
+
+      const esBloqueadoPorTombstone = (tabla: string, id: unknown): boolean => {
+        if (!id) return false;
+        const setTabla = tombstonesPorTabla.get(tabla);
+        if (!setTabla) return false;
+        const idStr = String(id);
+        return setTabla.has(idStr) || setTabla.has(idStr.toLowerCase());
+      };
+
       const obtenerKeysPendientes = async (table: Table<unknown, string> | { where: (col: string) => { anyOf?: (v: string[]) => { primaryKeys: () => Promise<unknown[]> }; equals?: (v: string) => { primaryKeys: () => Promise<unknown[]> } } }) => {
         try {
           const w = table.where('sync_status');
@@ -3590,62 +3711,78 @@ class SyncManager {
         if (Array.isArray(tareas) && tareas.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.tareas);
           const toPut = tareas.filter(
-            (t) => t.id && !esIdSemillaSintetico(t.id) && !pendingIds.has(String(t.id))
+            (t) => t.id && !esIdSemillaSintetico(t.id) && !esBloqueadoPorTombstone('tareas', t.id) && !pendingIds.has(String(t.id))
           );
           if (toPut.length > 0) await db.tareas.bulkPut(toPut);
         }
         if (Array.isArray(actividades) && actividades.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.actividades_personales);
-          const toPut = actividades.filter((a) => a.id && !pendingIds.has(String(a.id)));
+          const toPut = actividades.filter(
+            (a) => a.id && !esIdSemillaSintetico(a.id) && !esBloqueadoPorTombstone('actividades_personales', a.id) && !pendingIds.has(String(a.id))
+          );
           if (toPut.length > 0) await db.actividades_personales.bulkPut(toPut);
         }
         if (Array.isArray(gastos) && gastos.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.gastos);
-          const toPut = gastos.filter((g) => g.id && !pendingIds.has(String(g.id)));
+          const toPut = gastos.filter(
+            (g) => g.id && !esIdSemillaSintetico(g.id) && !esBloqueadoPorTombstone('gastos', g.id) && !pendingIds.has(String(g.id))
+          );
           if (toPut.length > 0) await db.gastos.bulkPut(toPut);
         }
         if (Array.isArray(ingresos) && ingresos.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.ingresos);
-          const toPut = ingresos.filter((i) => i.id && !pendingIds.has(String(i.id)));
+          const toPut = ingresos.filter(
+            (i) => i.id && !esIdSemillaSintetico(i.id) && !esBloqueadoPorTombstone('ingresos', i.id) && !pendingIds.has(String(i.id))
+          );
           if (toPut.length > 0) await db.ingresos.bulkPut(toPut);
         }
         if (Array.isArray(cuotas) && cuotas.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.cuotas);
-          const toPut = cuotas.filter((c) => c.id && !pendingIds.has(String(c.id)));
+          const toPut = cuotas.filter(
+            (c) => c.id && !esIdSemillaSintetico(c.id) && !esBloqueadoPorTombstone('cuotas', c.id) && !pendingIds.has(String(c.id))
+          );
           if (toPut.length > 0) await db.cuotas.bulkPut(toPut);
         }
         if (Array.isArray(proyectos) && proyectos.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.proyectos);
           const toPut = proyectos.filter(
-            (p) => p.id && !esIdSemillaSintetico(p.id) && !pendingIds.has(String(p.id))
+            (p) => p.id && !esIdSemillaSintetico(p.id) && !esBloqueadoPorTombstone('proyectos', p.id) && !pendingIds.has(String(p.id))
           );
           if (toPut.length > 0) await db.proyectos.bulkPut(toPut);
         }
         if (Array.isArray(hitos) && hitos.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.hitos_wbs);
           const toPut = hitos.filter(
-            (h) => h.id && !esIdSemillaSintetico(h.id) && !pendingIds.has(String(h.id))
+            (h) => h.id && !esIdSemillaSintetico(h.id) && !esBloqueadoPorTombstone('hitos_wbs', h.id) && !pendingIds.has(String(h.id))
           );
           if (toPut.length > 0) await db.hitos_wbs.bulkPut(toPut);
         }
         if (Array.isArray(metas) && metas.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.metas_planes);
-          const toPut = metas.filter((m) => m.id && !pendingIds.has(String(m.id)));
+          const toPut = metas.filter(
+            (m) => m.id && !esIdSemillaSintetico(m.id) && !esBloqueadoPorTombstone('metas_planes', m.id) && !pendingIds.has(String(m.id))
+          );
           if (toPut.length > 0) await db.metas_planes.bulkPut(toPut);
         }
         if (Array.isArray(hitosPlan) && hitosPlan.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.planes_accion_hitos);
-          const toPut = hitosPlan.filter((hp) => hp.id && !pendingIds.has(String(hp.id)));
+          const toPut = hitosPlan.filter(
+            (hp) => hp.id && !esBloqueadoPorTombstone('planes_accion_hitos', hp.id) && !pendingIds.has(String(hp.id))
+          );
           if (toPut.length > 0) await db.planes_accion_hitos.bulkPut(toPut);
         }
         if (Array.isArray(vinculosMeta) && vinculosMeta.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.habitos_metas_vinculos);
-          const toPut = vinculosMeta.filter((vm) => vm.id && !pendingIds.has(String(vm.id)));
+          const toPut = vinculosMeta.filter(
+            (vm) => vm.id && !esBloqueadoPorTombstone('habitos_metas_vinculos', vm.id) && !pendingIds.has(String(vm.id))
+          );
           if (toPut.length > 0) await db.habitos_metas_vinculos.bulkPut(toPut);
         }
         if (Array.isArray(ideas) && ideas.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.ideas);
-          const toPut = ideas.filter((i) => i.id && !pendingIds.has(String(i.id)));
+          const toPut = ideas.filter(
+            (i) => i.id && !esIdSemillaSintetico(i.id) && !esBloqueadoPorTombstone('ideas', i.id) && !pendingIds.has(String(i.id))
+          );
           if (toPut.length > 0) await db.ideas.bulkPut(toPut);
         }
       });

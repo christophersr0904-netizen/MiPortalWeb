@@ -31,7 +31,10 @@ import type {
   NotaRecord,
   ActividadPersonal,
   SubtareaPaso,
-  IdeaRecord
+  IdeaRecord,
+  GastoRecord,
+  IngresoRecord,
+  TombstoneRecord
 } from '../../types';
 
 describe('REQ-SYNC-02: syncPayloadSanitizer (Sanitización Pura de Payloads)', () => {
@@ -889,20 +892,24 @@ describe('REQ-SYNC-02: SyncManager (Replicación y Despacho Topológico)', () =>
       select: vi.fn().mockResolvedValue({ data: [], error: null })
     }));
 
-    (syncManager as any).supabase = { from: fromSpy };
-    syncManager.syncFinanzasRemotoHabilitado = false;
+    (syncManager as unknown as { supabase: unknown }).supabase = { from: fromSpy };
+    syncManager.habilitarSyncFinanzasRemoto(false);
 
-    await syncManager.descargarDatosDescendientes();
+    try {
+      await syncManager.descargarDatosDescendientes();
 
-    // No debe consultar gastos, ingresos ni cuotas
-    expect(fromSpy).not.toHaveBeenCalledWith('gastos');
-    expect(fromSpy).not.toHaveBeenCalledWith('ingresos');
-    expect(fromSpy).not.toHaveBeenCalledWith('cuotas');
+      // No debe consultar gastos, ingresos ni cuotas
+      expect(fromSpy).not.toHaveBeenCalledWith('gastos');
+      expect(fromSpy).not.toHaveBeenCalledWith('ingresos');
+      expect(fromSpy).not.toHaveBeenCalledWith('cuotas');
 
-    // Debe seguir consultando tablas existentes
-    expect(fromSpy).toHaveBeenCalledWith('proyectos');
-    expect(fromSpy).toHaveBeenCalledWith('tareas');
-    expect(fromSpy).toHaveBeenCalledWith('notas');
+      // Debe seguir consultando tablas existentes
+      expect(fromSpy).toHaveBeenCalledWith('proyectos');
+      expect(fromSpy).toHaveBeenCalledWith('tareas');
+      expect(fromSpy).toHaveBeenCalledWith('notas');
+    } finally {
+      syncManager.habilitarSyncFinanzasRemoto(true);
+    }
   });
 
   it('REQ-WEB-01: permite descargar tablas financieras si se especifican en tablasFiltro o se habilita la bandera', async () => {
@@ -2291,6 +2298,198 @@ describe('REQ-SYNC-02: SyncManager (Replicación y Despacho Topológico)', () =>
         expect(bulkPutTarSpy).not.toHaveBeenCalled();
         expect(bulkDelProySpy).toHaveBeenCalledWith(['p0000000-0000-0000-0000-000000000001']);
         expect(bulkDelTarSpy).toHaveBeenCalledWith(['t0000000-0000-0000-0000-000000000001']);
+      } finally {
+        Object.defineProperty(globalThis, 'window', {
+          configurable: true,
+          writable: true,
+          value: originalWindow
+        });
+      }
+    });
+  });
+
+  describe('REQ-FIX-FINANZAS-SYNC-PARIDAD-01: Purga Financiera, Puente con Tombstones y Bootstrap Push-First', () => {
+    it('purgarRegistrosSemillaSinteticos elimina g0000... e i0000... conservando UUIDs reales', async () => {
+      const uuidGastoReal = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+      const uuidIngresoReal = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+      vi.spyOn(db.proyectos, 'toArray').mockResolvedValue([]);
+      vi.spyOn(db.hitos_wbs, 'toArray').mockResolvedValue([]);
+      vi.spyOn(db.tareas, 'toArray').mockResolvedValue([]);
+      vi.spyOn(db.cuotas, 'toArray').mockResolvedValue([]);
+      vi.spyOn(db.actividades_personales, 'toArray').mockResolvedValue([]);
+      vi.spyOn(db.metas_planes, 'toArray').mockResolvedValue([]);
+      vi.spyOn(db.ideas, 'toArray').mockResolvedValue([]);
+      vi.spyOn(db.gastos, 'toArray').mockResolvedValue([
+        { id: 'g0000000-0000-0000-0000-000000000001' } as GastoRecord,
+        { id: uuidGastoReal } as GastoRecord
+      ]);
+      vi.spyOn(db.ingresos, 'toArray').mockResolvedValue([
+        { id: 'i0000000-0000-0000-0000-000000000001' } as IngresoRecord,
+        { id: uuidIngresoReal } as IngresoRecord
+      ]);
+
+      const delGastosSpy = vi.spyOn(db.gastos, 'bulkDelete').mockResolvedValue(undefined);
+      const delIngresosSpy = vi.spyOn(db.ingresos, 'bulkDelete').mockResolvedValue(undefined);
+
+      const total = await purgarRegistrosSemillaSinteticos();
+
+      expect(total).toBe(2);
+      expect(delGastosSpy).toHaveBeenCalledWith(['g0000000-0000-0000-0000-000000000001']);
+      expect(delIngresosSpy).toHaveBeenCalledWith(['i0000000-0000-0000-0000-000000000001']);
+    });
+
+    it('cargarSnapshotDesdePuenteLocal ignora ingresos sintéticos y cualquier ingreso en db.tombstones', async () => {
+      const originalWindow = globalThis.window;
+      const originalFetch = globalThis.fetch;
+
+      const uuidTombstoned = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+      const uuidValido = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: {
+          ...(originalWindow || {}),
+          location: { hostname: 'localhost', protocol: 'http:' }
+        }
+      });
+
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          data: {
+            ingresos: [
+              { id: 'i0000000-0000-0000-0000-000000000001', codigo_legado: 'ING-032' },
+              { id: uuidTombstoned, codigo_legado: 'ING-099' },
+              { id: uuidValido, codigo_legado: 'ING-100' }
+            ]
+          }
+        })
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      try {
+        vi.spyOn(db.tombstones, 'toArray').mockResolvedValue([
+          {
+            id: uuidTombstoned,
+            tabla: 'ingresos',
+            deleted_at: '2026-12-11T00:00:00.000Z',
+            sync_status: 'pending'
+          } as TombstoneRecord
+        ]);
+        vi.spyOn(db, 'transaction').mockImplementation(
+          (async (...args: unknown[]) => {
+            const fn = args[args.length - 1] as () => Promise<void>;
+            await fn();
+          }) as unknown as typeof db.transaction
+        );
+        vi.spyOn(db.ingresos, 'where').mockReturnValue({
+          anyOf: () => ({ primaryKeys: async () => [] }),
+          equals: () => ({ primaryKeys: async () => [] })
+        } as unknown as ReturnType<typeof db.ingresos.where>);
+        const bulkPutIngresosSpy = vi.spyOn(db.ingresos, 'bulkPut').mockResolvedValue('' as never);
+
+        const ok = await syncManager.cargarSnapshotDesdePuenteLocal();
+
+        expect(ok).toBe(true);
+        expect(bulkPutIngresosSpy).toHaveBeenCalledTimes(1);
+        expect(bulkPutIngresosSpy).toHaveBeenCalledWith([
+          { id: uuidValido, codigo_legado: 'ING-100' }
+        ]);
+      } finally {
+        globalThis.fetch = originalFetch;
+        Object.defineProperty(globalThis, 'window', {
+          configurable: true,
+          writable: true,
+          value: originalWindow
+        });
+      }
+    });
+
+    it('Bootstrap Push-First: marca pending registros reales locales, los sube primero y no los borra si Supabase devuelve 0 filas', async () => {
+      const storageMock = new Map<string, string>();
+      const originalWindow = globalThis.window;
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: {
+          ...(originalWindow || {}),
+          localStorage: {
+            getItem: (k: string) => storageMock.get(k) ?? null,
+            setItem: (k: string, v: string) => {
+              storageMock.set(k, v);
+            },
+            removeItem: (k: string) => {
+              storageMock.delete(k);
+            }
+          }
+        }
+      });
+
+      const gastoReal: GastoRecord = {
+        id: '11111111-1111-4111-8111-111111111111',
+        user_id: '22222222-2222-4222-8222-222222222222',
+        codigo_legado: 'GAS-083',
+        tipo_origen: 'PERSONAL',
+        categoria_gasto: 'General',
+        fecha_gasto: '2026-12-10',
+        descripcion_gasto: 'Gasto real producción',
+        moneda_original: 'PEN',
+        monto_original: 120,
+        tipo_cambio: 1,
+        monto_pen: 120,
+        modalidad: 'CONTADO',
+        metodo_pago: 'EFECTIVO',
+        estado_pago: 'PAGADO',
+        updated_at: '2026-12-10T10:00:00.000Z',
+        sync_status: 'synced'
+      };
+
+      try {
+        syncManager.habilitarSyncFinanzasRemoto(true);
+        (syncManager as unknown as { supabase: unknown }).supabase = {
+          from: vi.fn().mockReturnValue({
+            select: vi.fn().mockResolvedValue({ data: [], error: null })
+          })
+        };
+
+        vi.spyOn(db.proyectos, 'toArray').mockResolvedValue([]);
+        vi.spyOn(db.hitos_wbs, 'toArray').mockResolvedValue([]);
+        vi.spyOn(db.tareas, 'toArray').mockResolvedValue([]);
+        vi.spyOn(db.actividades_personales, 'toArray').mockResolvedValue([]);
+        vi.spyOn(db.metas_planes, 'toArray').mockResolvedValue([]);
+        vi.spyOn(db.ideas, 'toArray').mockResolvedValue([]);
+        vi.spyOn(db.gastos, 'toArray').mockResolvedValue([gastoReal]);
+        vi.spyOn(db.ingresos, 'toArray').mockResolvedValue([]);
+        vi.spyOn(db.cuotas, 'toArray').mockResolvedValue([]);
+        vi.spyOn(db.tombstones, 'toArray').mockResolvedValue([]);
+
+        const updateGastoSpy = vi.spyOn(db.gastos, 'update').mockResolvedValue(1);
+        const bulkDeleteGastosSpy = vi.spyOn(db.gastos, 'bulkDelete').mockResolvedValue(undefined);
+
+        const pushGastosSpy = vi
+          .spyOn(syncManager, 'sincronizarGastos')
+          .mockResolvedValue({ success: 1, failed: 0 });
+        const pushIngresosSpy = vi
+          .spyOn(syncManager, 'sincronizarIngresos')
+          .mockResolvedValue({ success: 0, failed: 0 });
+        const pushCuotasSpy = vi
+          .spyOn(syncManager, 'sincronizarCuotas')
+          .mockResolvedValue({ success: 0, failed: 0 });
+
+        // 1. Antes del bootstrap, un pull con 0 filas remotas JAMÁS borra el gasto real local
+        await syncManager.descargarDatosDescendientes(['gastos']);
+        expect(bulkDeleteGastosSpy).not.toHaveBeenCalled();
+
+        // 2. Ejecutar Bootstrap Push-First: marca pending, sube primero y persiste flag de migración
+        const migrado = await syncManager.ejecutarBootstrapFinanzasPushFirst();
+        expect(migrado).toBe(true);
+        expect(updateGastoSpy).toHaveBeenCalledWith(gastoReal.id, { sync_status: 'pending' });
+        expect(pushGastosSpy).toHaveBeenCalledTimes(1);
+        expect(pushIngresosSpy).toHaveBeenCalledTimes(1);
+        expect(pushCuotasSpy).toHaveBeenCalledTimes(1);
+        expect(storageMock.get('pmo_finanzas_cloud_migrated_v1')).toBe('true');
       } finally {
         Object.defineProperty(globalThis, 'window', {
           configurable: true,

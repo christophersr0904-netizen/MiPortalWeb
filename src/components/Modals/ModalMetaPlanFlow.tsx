@@ -21,9 +21,11 @@ import {
   CATEGORIAS_VIDA_MAP,
   type CategoriaVida,
   type MetaPlanRecord,
-  type ModoComputoVinculo
+  type ModoComputoVinculo,
+  type TipoEnfoqueMeta,
+  type TipoMeta
 } from '../../types';
-import { guardarMetaPlanLocal } from '../../services/metasService';
+import { guardarMetaPlanLocal, resolverEnfoqueMeta } from '../../services/metasService';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import { InputFechaCobalt } from '../UI/InputFechaCobalt';
 
@@ -67,7 +69,8 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
   const [nombreMeta, setNombreMeta] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [categoriaVida, setCategoriaVida] = useState<CategoriaVida>('DESARROLLO_ESTUDIO');
-  const [tipoMeta, setTipoMeta] = useState<'CUANTITATIVA' | 'CUALITATIVA' | 'PROYECTO_ASOCIADO'>('CUANTITATIVA');
+  const [tipoMeta, setTipoMeta] = useState<TipoMeta>('CUANTITATIVA');
+  const [tipoEnfoque, setTipoEnfoque] = useState<TipoEnfoqueMeta>('META_FINITA');
   const [unidadMedida, setUnidadMedida] = useState('unidades');
   const [metaObjetivoTotal, setMetaObjetivoTotal] = useState<number>(100);
   const [valorAcumuladoActual, setValorAcumuladoActual] = useState<number>(0);
@@ -101,7 +104,12 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
       setNombreMeta(metaParaEditar.nombre_meta || '');
       setDescripcion(metaParaEditar.descripcion || '');
       setCategoriaVida(metaParaEditar.categoria_vida || 'DESARROLLO_ESTUDIO');
-      setTipoMeta((metaParaEditar.tipo_meta as any) || 'CUANTITATIVA');
+      const tipoValido: TipoMeta =
+        metaParaEditar.tipo_meta === 'CUALITATIVA' || metaParaEditar.tipo_meta === 'PROYECTO_ASOCIADO'
+          ? metaParaEditar.tipo_meta
+          : 'CUANTITATIVA';
+      setTipoMeta(tipoValido);
+      setTipoEnfoque(resolverEnfoqueMeta(metaParaEditar));
       setUnidadMedida(metaParaEditar.unidad_medida || 'unidades');
       setMetaObjetivoTotal(metaParaEditar.meta_objetivo_total || 0);
       setValorAcumuladoActual(metaParaEditar.valor_acumulado_actual || 0);
@@ -153,6 +161,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
       setDescripcion('');
       setCategoriaVida('DESARROLLO_ESTUDIO');
       setTipoMeta('CUANTITATIVA');
+      setTipoEnfoque('META_FINITA');
       setUnidadMedida('unidades');
       setMetaObjetivoTotal(100);
       setValorAcumuladoActual(0);
@@ -251,8 +260,9 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
           descripcion: descripcion.trim(),
           categoria_vida: categoriaVida,
           tipo_meta: tipoMeta,
+          tipo_enfoque: tipoEnfoque,
           unidad_medida: unidadMedida.trim() || 'unidades',
-          meta_objetivo_total: metaObjetivoTotal,
+          meta_objetivo_total: Number.isFinite(metaObjetivoTotal) ? metaObjetivoTotal : 0,
           valor_acumulado_actual: valorAcumuladoActual,
           nivel_rescate_minimo: nivelRescateMinimo,
           peso_hitos_pct: pesoHitosPct,
@@ -374,6 +384,52 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
           {/* TAB 1: DATOS GENERALES */}
           {tabActiva === 'datos' && (
             <div className="space-y-4 transform-gpu transition-opacity duration-150">
+              {/* Selector Dual de Enfoque (META_FINITA vs PLAN_PROGRESIVO) */}
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                  Enfoque Estratégico
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    id="btn-enfoque-meta-finita"
+                    onClick={() => setTipoEnfoque('META_FINITA')}
+                    className={`min-h-[44px] p-3 rounded-xl border text-left transition flex items-start gap-2.5 cursor-pointer ${
+                      tipoEnfoque === 'META_FINITA'
+                        ? 'bg-sky-950/40 border-sky-500/60 text-sky-200 ring-1 ring-sky-500/30'
+                        : 'bg-slate-900/40 border-slate-800/80 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                    }`}
+                  >
+                    <Target className="w-4 h-4 mt-0.5 shrink-0 text-sky-400" strokeWidth={1.75} />
+                    <div className="min-w-0">
+                      <span className="block text-xs font-bold text-white">Meta Finita</span>
+                      <span className="block text-[11px] text-slate-400 leading-snug mt-0.5">
+                        Resultado medible con valor objetivo y fecha límite.
+                      </span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    id="btn-enfoque-plan-progresivo"
+                    onClick={() => setTipoEnfoque('PLAN_PROGRESIVO')}
+                    className={`min-h-[44px] p-3 rounded-xl border text-left transition flex items-start gap-2.5 cursor-pointer ${
+                      tipoEnfoque === 'PLAN_PROGRESIVO'
+                        ? 'bg-indigo-950/40 border-indigo-500/60 text-indigo-200 ring-1 ring-indigo-500/30'
+                        : 'bg-slate-900/40 border-slate-800/80 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                    }`}
+                  >
+                    <Layers className="w-4 h-4 mt-0.5 shrink-0 text-indigo-400" strokeWidth={1.75} />
+                    <div className="min-w-0">
+                      <span className="block text-xs font-bold text-white">Plan Progresivo</span>
+                      <span className="block text-[11px] text-slate-400 leading-snug mt-0.5">
+                        Sistema continuo por niveles/hitos y hábitos motores, sin techo obligatorio.
+                      </span>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
               {/* Título de la Meta */}
               <div>
                 <label className="block text-xs font-bold text-slate-300 mb-1">
@@ -453,12 +509,14 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
 
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                      Meta Objetivo Total
+                      {tipoEnfoque === 'PLAN_PROGRESIVO' ? 'Acumulado Base / Techo (opcional)' : 'Meta Objetivo Total'}
                     </label>
                     <input
                       type="number"
+                      min={0}
                       value={metaObjetivoTotal}
                       onChange={(e) => setMetaObjetivoTotal(Number(e.target.value))}
+                      placeholder={tipoEnfoque === 'PLAN_PROGRESIVO' ? '0 (sin techo)' : '100'}
                       className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono tabular-nums text-white"
                     />
                   </div>
@@ -512,7 +570,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
 
                 <div>
                   <InputFechaCobalt
-                    label="Fecha Límite / Cierre"
+                    label={tipoEnfoque === 'PLAN_PROGRESIVO' ? 'Fecha Límite (opcional)' : 'Fecha Límite / Cierre'}
                     value={fechaFin}
                     onChange={setFechaFin}
                     className="rounded-xl px-3 py-1.5 text-xs"
