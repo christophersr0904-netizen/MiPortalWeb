@@ -12,6 +12,7 @@ import {
   FolderKanban,
   CheckSquare,
   Flame,
+  Target,
   DollarSign,
   Lightbulb,
   Check
@@ -31,7 +32,7 @@ interface ModalVincularEntidadesProps {
   notaId?: string;
 }
 
-type TabEntidad = 'PROYECTO' | 'TAREA' | 'HABITO' | 'GASTO' | 'INGRESO' | 'IDEA';
+type TabEntidad = 'PROYECTO' | 'TAREA' | 'HABITO' | 'META' | 'GASTO' | 'INGRESO' | 'IDEA';
 
 export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
   isOpen,
@@ -59,6 +60,7 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
   const proyectosRaw = useLiveQuery(() => db.proyectos.toArray(), []) ?? [];
   const tareasRaw = useLiveQuery(() => db.tareas.toArray(), []) ?? [];
   const actividadesRaw = useLiveQuery(() => db.actividades_personales.toArray(), []) ?? [];
+  const metasRaw = useLiveQuery(() => db.metas_planes.toArray(), []) ?? [];
   const gastosRaw = useLiveQuery(() => db.gastos.toArray(), []) ?? [];
   const ingresosRaw = useLiveQuery(() => db.ingresos.toArray(), []) ?? [];
   const ideasRaw = useLiveQuery(() => db.ideas.toArray(), []) ?? [];
@@ -327,6 +329,7 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
                 [
                   { id: 'TAREA', label: 'Tareas', icon: CheckSquare },
                   { id: 'HABITO', label: 'Hábitos', icon: Flame },
+                  { id: 'META', label: 'Meta / Plan', icon: Target },
                   { id: 'PROYECTO', label: 'Proyectos', icon: FolderKanban },
                   { id: 'GASTO', label: 'Gastos', icon: DollarSign },
                   { id: 'INGRESO', label: 'Ingresos', icon: DollarSign },
@@ -384,11 +387,18 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
                     titulo: a.nombre_actividad || 'Hábito sin nombre',
                     id_entidad: a.id
                   }));
+                } else if (tabActiva === 'META') {
+                  items = metasRaw.map((m) => ({
+                    tipo: 'META',
+                    codigo: m.codigo_legado,
+                    titulo: m.nombre_meta || 'Meta sin nombre',
+                    id_entidad: m.id
+                  }));
                 } else if (tabActiva === 'PROYECTO') {
                   items = proyectosRaw.map((p) => ({
                     tipo: 'PROYECTO',
                     codigo: p.codigo_legado,
-                    titulo: p.nombre_proyecto || (p as any).nombre || 'Proyecto sin nombre',
+                    titulo: p.nombre_proyecto || 'Proyecto sin nombre',
                     id_entidad: p.id
                   }));
                 } else if (tabActiva === 'GASTO') {

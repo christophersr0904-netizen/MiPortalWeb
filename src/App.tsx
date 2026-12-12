@@ -458,6 +458,7 @@ export const App: React.FC = () => {
   const [calendarioDeepLink, setCalendarioDeepLink] = useState<{ fecha: string; tareaId?: string } | null>(null);
   const [hitoCodigoDetalleInicial, setHitoCodigoDetalleInicial] = useState<string | null>(null);
   const [proyectoCodigoKanbanInicial, setProyectoCodigoKanbanInicial] = useState<string | null>(null);
+  const [subtabHabitosInicial, setSubtabHabitosInicial] = useState<'tablero' | 'metas' | 'dashboard' | null>(null);
 
   const handleNavegarACalendarioConFecha = (fecha: string, tareaId?: string) => {
     const fechaLimpia = String(fecha || '').split('T')[0].trim();
@@ -668,11 +669,13 @@ export const App: React.FC = () => {
         } else {
           handleCambiarVista('habitos');
         }
+      } else if (t === 'META' || v.codigo.trim().toUpperCase().startsWith('MET-')) {
+        setSubtabHabitosInicial('metas');
+        handleCambiarVista('habitos');
       } else if (t === 'PROYECTO') {
-        const proy = await db.proyectos
-          .where('codigo_legado')
-          .equals(v.codigo.trim())
-          .first();
+        const proy =
+          (v.id_entidad ? await db.proyectos.get(v.id_entidad) : undefined) ||
+          (await db.proyectos.where('codigo_legado').equals(v.codigo.trim()).first());
         if (proy) {
           setProyectoSeleccionadoId(proy.id);
           handleCambiarVista('detalle');
@@ -861,7 +864,10 @@ export const App: React.FC = () => {
 
                     {vistaActiva === 'habitos' && (
                       <ViewErrorBoundary vistaNombre="Hábitos y Rutinas">
-                        <ViewHabitos />
+                        <ViewHabitos
+                          subtabInicial={subtabHabitosInicial}
+                          onSubtabInicialConsumido={() => setSubtabHabitosInicial(null)}
+                        />
                       </ViewErrorBoundary>
                     )}
 

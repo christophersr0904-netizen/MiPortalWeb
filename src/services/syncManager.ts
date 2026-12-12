@@ -25,6 +25,8 @@ import {
   sanitizarMetaPlanPayload,
   sanitizarHitoPlanPayload,
   sanitizarVinculoPayload,
+  sanitizarHabitoLogPayload,
+  sanitizarHabitoLogInbound,
   sanitizarActividadInbound,
   sanitizarSubtareaInbound,
   sanitizarHitoInbound,
@@ -45,6 +47,7 @@ import type {
   MetaPlanRecord,
   HitoPlanRecord,
   HabitoMetaVinculo,
+  HabitoLogRecord,
   NotaRecord,
   ConfiguracionUsuarioRecord,
   DecisionTradeOffRecord,
@@ -730,6 +733,7 @@ class SyncManager {
         'metas_planes',
         'planes_accion_hitos',
         'habitos_metas_vinculos',
+        'habito_cumplimiento_logs',
         'gastos',
         'ingresos',
         'cuotas',
@@ -1892,6 +1896,87 @@ class SyncManager {
   }
 
   /**
+   * 8b. Sincroniza logs de cumplimiento de hábitos (REQ-HABITOS-06)
+   */
+  public async sincronizarLogsHabito(actividadMap: Map<string, string>): Promise<SyncResult> {
+    const result: SyncResult = { success: 0, failed: 0 };
+    if (this.debeOmitirTablaRemota('habito_cumplimiento_logs')) return result;
+    if (!db.habito_cumplimiento_logs) return result;
+
+    const pending = await this.obtenerRegistrosPendientes<HabitoLogRecord>(db.habito_cumplimiento_logs);
+    if (pending.length === 0) return result;
+
+    if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
+      await Promise.all(
+        pending.map((l) => db.habito_cumplimiento_logs.update(l.id, { sync_status: 'synced' }))
+      );
+      result.success = pending.length;
+      return result;
+    }
+
+    const activeUserId = await this.resolverUsuarioActivo();
+
+    for (const log of pending) {
+      if (this.registrosFkCuarentena.has(log.id)) continue;
+
+      try {
+        const habitoIdRemoto =
+          actividadMap.get(log.habito_id) ||
+          actividadMap.get(String(log.habito_id).toUpperCase()) ||
+          (isUuid(log.habito_id) ? log.habito_id : '');
+
+        if (!habitoIdRemoto || !isUuid(habitoIdRemoto)) {
+          await db.habito_cumplimiento_logs.update(log.id, { sync_status: 'quarantined' });
+          result.failed++;
+          continue;
+        }
+
+        const payload = sanitizarHabitoLogPayload(log, habitoIdRemoto, activeUserId);
+        const { error } = await this.supabase
+          .from('habito_cumplimiento_logs')
+          .upsert(payload, { onConflict: 'id' });
+
+        if (error) {
+          if (this.esErrorTablaInexistente(error)) {
+            this.registrarTablaInexistente('habito_cumplimiento_logs');
+            break;
+          }
+          if (this.esErrorFkNoRecuperable(error)) {
+            await this.gestionarFkError('habito_cumplimiento_logs', log.id, log.id, error);
+          } else {
+            console.error('[SyncManager] Error al sincronizar log de hábito:', log.id, error);
+            await db.habito_cumplimiento_logs.update(log.id, { sync_status: 'error' });
+          }
+          this.registrarFalloRegistro(log.id, 'habito_cumplimiento_logs', error);
+          result.failed++;
+        } else {
+          this.registrarExitoRegistro(log.id);
+          await db.habito_cumplimiento_logs.update(log.id, {
+            sync_status: 'synced',
+            updated_at: new Date().toISOString()
+          });
+          result.success++;
+        }
+      } catch (err: unknown) {
+        if (this.esErrorTablaInexistente(err)) {
+          this.registrarTablaInexistente('habito_cumplimiento_logs');
+          break;
+        }
+        if (this.esErrorFkNoRecuperable(err)) {
+          await this.gestionarFkError('habito_cumplimiento_logs', log.id, log.id, err);
+        } else {
+          console.error('[SyncManager] Excepción al sincronizar log de hábito:', log.id, err);
+          await db.habito_cumplimiento_logs.update(log.id, { sync_status: 'error' });
+        }
+        this.registrarFalloRegistro(log.id, 'habito_cumplimiento_logs', err);
+        result.failed++;
+      }
+    }
+
+    return result;
+  }
+
+  /**
    * Helper compartido para tablas financieras opcionales ('gastos', 'ingresos', 'cuotas')
    * con aislamiento automático ante 404 / PGRST205 y preservación local-first en Dexie.
    */
@@ -2904,6 +2989,9 @@ class SyncManager {
         this.contarPendientes(db.metas_planes),
         this.contarPendientes(db.planes_accion_hitos),
         this.contarPendientes(db.habitos_metas_vinculos),
+        db.habito_cumplimiento_logs && !this.debeOmitirTablaRemota('habito_cumplimiento_logs')
+          ? this.contarPendientes(db.habito_cumplimiento_logs)
+          : Promise.resolve(0),
         this.debeOmitirTablaRemota('gastos') ? Promise.resolve(0) : this.contarPendientes(db.gastos),
         this.debeOmitirTablaRemota('ingresos') ? Promise.resolve(0) : this.contarPendientes(db.ingresos),
         this.debeOmitirTablaRemota('cuotas') ? Promise.resolve(0) : this.contarPendientes(db.cuotas),
@@ -2988,6 +3076,7 @@ class SyncManager {
 
       const resSub = await this.sincronizarSubtareas(tareaMap, actividadMap);
       const resVin = await this.sincronizarVinculosMeta(actividadMap, metaMap);
+      const resLogsHab = await this.sincronizarLogsHabito(actividadMap);
       const resGas = await this.sincronizarGastos();
       const resIng = await this.sincronizarIngresos();
       const resCuo = await this.sincronizarCuotas();
@@ -3008,6 +3097,7 @@ class SyncManager {
         resMet.failed +
         resHitPln.failed +
         resVin.failed +
+        resLogsHab.failed +
         resGas.failed +
         resIng.failed +
         resCuo.failed +
@@ -3173,6 +3263,9 @@ class SyncManager {
       { tabla: 'metas_planes', refDexie: db.metas_planes },
       { tabla: 'planes_accion_hitos', refDexie: db.planes_accion_hitos },
       { tabla: 'habitos_metas_vinculos', refDexie: db.habitos_metas_vinculos },
+      ...(db.habito_cumplimiento_logs
+        ? [{ tabla: 'habito_cumplimiento_logs', refDexie: db.habito_cumplimiento_logs }]
+        : []),
       { tabla: 'gastos', refDexie: db.gastos },
       { tabla: 'ingresos', refDexie: db.ingresos },
       { tabla: 'cuotas', refDexie: db.cuotas },
@@ -3436,6 +3529,18 @@ class SyncManager {
 
           if (tabla === 'actividades_personales') {
             registroFinal = sanitizarActividadInbound(item, localPrevio);
+          } else if (tabla === 'metas_planes') {
+            const enfoqueRemoto =
+              item.tipo_enfoque === 'PLAN_PROGRESIVO' || localPrevio?.tipo_enfoque === 'PLAN_PROGRESIVO'
+                ? 'PLAN_PROGRESIVO'
+                : 'META_FINITA';
+            registroFinal = {
+              ...item,
+              tipo_enfoque: enfoqueRemoto,
+              sync_status: 'synced' as const
+            };
+          } else if (tabla === 'habito_cumplimiento_logs') {
+            registroFinal = sanitizarHabitoLogInbound(item, localPrevio);
           } else if (tabla === 'subtareas_pasos') {
             registroFinal = sanitizarSubtareaInbound(item, localPrevio, tareaUuidToCod, actividadUuidToCod);
           } else if (tabla === 'hitos_wbs') {

@@ -11,7 +11,10 @@ import { MetasCuantitativas } from './MetasCuantitativas';
 import { TablaRendimiento } from './TablaRendimiento';
 import { HistogramaSeguimientoTemporal } from '../HistogramaSeguimientoTemporal';
 import { GraficoDesfaseEsfuerzo } from './GraficoDesfaseEsfuerzo';
+import { ResumenSemanalAccionable } from './ResumenSemanalAccionable';
 import { ModalDetalleMeta360 } from '../Metas/ModalDetalleMeta360';
+import { ModalActividadFlow } from '../../Modals/ModalActividadFlow';
+import type { ActividadPersonal } from '../../../types';
 
 interface DashboardHabitosProps {
   onCrearActividad?: () => void;
@@ -20,6 +23,7 @@ interface DashboardHabitosProps {
 export const DashboardHabitos: React.FC<DashboardHabitosProps> = ({ onCrearActividad }) => {
   const { actividades, todasLasActividades, metasPlanes, kpis, registrarAvance, vinculos } = useHabitos();
   const [meta360Id, setMeta360Id] = useState<string | null>(null);
+  const [actividadAjustar, setActividadAjustar] = useState<ActividadPersonal | null>(null);
 
   const hitosRaw = useLiveQuery(() => db.planes_accion_hitos.toArray(), []) || [];
   const hitos = React.useMemo(() => deduplicarHitosPlan(hitosRaw), [hitosRaw]);
@@ -50,6 +54,13 @@ export const DashboardHabitos: React.FC<DashboardHabitosProps> = ({ onCrearActiv
       id="dashboard-habitos-container"
       className="flex-1 flex flex-col min-h-0 overflow-y-auto overscroll-contain p-4 lg:p-6 pb-24 md:pb-8 bg-[#040711] transition-colors duration-200 space-y-4 lg:space-y-5 scrollbar-thin scrollbar-thumb-slate-800"
     >
+      {/* 0. BLOQUE HERO ACCIONABLE: RESUMEN SEMANAL DE HÁBITOS (REQ-HABITOS-05) */}
+      <ResumenSemanalAccionable
+        actividades={todasLasActividades}
+        logs={logs}
+        onAjustarHabito={(act) => setActividadAjustar(act)}
+      />
+
       {/* 1. HERO BENTO CARDS (4 KPIS DE ALTO RENDIMIENTO) */}
       <BentoMetricasHero kpis={kpis} actividades={actividades} />
 
@@ -103,6 +114,15 @@ export const DashboardHabitos: React.FC<DashboardHabitosProps> = ({ onCrearActiv
           todosLosVinculos={vinculos}
           logs={logs}
           onClose={() => setMeta360Id(null)}
+        />
+      )}
+
+      {/* 7. MODAL DE AJUSTE RÁPIDO DE HÁBITO EN RIESGO */}
+      {actividadAjustar && (
+        <ModalActividadFlow
+          isOpen={Boolean(actividadAjustar)}
+          actividadEditar={actividadAjustar}
+          onClose={() => setActividadAjustar(null)}
         />
       )}
     </div>

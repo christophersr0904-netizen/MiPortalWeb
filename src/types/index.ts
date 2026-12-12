@@ -373,6 +373,7 @@ export type TipoEntidadVinculable =
   | 'TAREA'
   | 'ACTIVIDAD'
   | 'HABITO'
+  | 'META'
   | 'GASTO'
   | 'INGRESO'
   | 'IDEA'

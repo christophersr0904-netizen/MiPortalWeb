@@ -1,7 +1,8 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { ActividadPersonal } from '../../../types';
 import { Calendar, Flame } from 'lucide-react';
 import { formatFechaIsoLocal } from '../../../utils/timeFormatters';
+import { triggerHaptic } from '../../../utils/haptics';
 
 interface HeatmapConsistenciaProps {
   actividades: ActividadPersonal[];
@@ -10,6 +11,12 @@ interface HeatmapConsistenciaProps {
 const DIAS_SEMANA_CORTO = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
 
 const HeatmapConsistenciaComponent: React.FC<HeatmapConsistenciaProps> = ({ actividades }) => {
+  const [diaInspeccionado, setDiaInspeccionado] = useState<{
+    fecha: string;
+    count: number;
+    esHoy: boolean;
+  } | null>(null);
+
   // Generar la matriz de 16 semanas (112 días) finalizando el próximo domingo
   const { matrizSemanas, conteoFechas } = useMemo(() => {
     const mapaConteo: Record<string, number> = {};
@@ -170,26 +177,59 @@ const HeatmapConsistenciaComponent: React.FC<HeatmapConsistenciaProps> = ({ acti
           <div className="flex gap-1.5 flex-1">
             {matrizSemanas.map((semana, wIdx) => (
               <div key={wIdx} className="flex flex-col gap-1.5 flex-1">
-                {semana.map((dia) => (
-                  <div
-                    key={dia.fecha}
-                    title={`${formatearFechaTooltip(dia.fecha)}${dia.esHoy ? ' (Hoy)' : ''} · ${
-                      dia.count === 0
-                        ? 'Sin actividades completadas'
-                        : `${dia.count} actividad${dia.count > 1 ? 'es' : ''} completada${dia.count > 1 ? 's' : ''}`
-                    }`}
-                    className={`h-3 w-full rounded-[3px] transition-[border-color,transform] duration-150 cursor-pointer hover:scale-110 ${getIntensidadClase(
-                      dia.count,
-                      dia.enFuturo,
-                      dia.esHoy
-                    )}`}
-                  />
-                ))}
+                {semana.map((dia) => {
+                  const seleccionado = diaInspeccionado?.fecha === dia.fecha;
+                  return (
+                    <button
+                      type="button"
+                      key={dia.fecha}
+                      disabled={dia.enFuturo}
+                      onClick={() => {
+                        if (dia.enFuturo) return;
+                        triggerHaptic('light');
+                        setDiaInspeccionado((prev) =>
+                          prev?.fecha === dia.fecha
+                            ? null
+                            : { fecha: dia.fecha, count: dia.count, esHoy: dia.esHoy }
+                        );
+                      }}
+                      aria-label={`${formatearFechaTooltip(dia.fecha)}: ${dia.count} completados`}
+                      title={`${formatearFechaTooltip(dia.fecha)}${dia.esHoy ? ' (Hoy)' : ''} · ${
+                        dia.count === 0
+                          ? 'Sin actividades completadas'
+                          : `${dia.count} actividad${dia.count > 1 ? 'es' : ''} completada${dia.count > 1 ? 's' : ''}`
+                      }`}
+                      className={`h-3 w-full rounded-[3px] transition-[border-color,transform] duration-150 ${
+                        dia.enFuturo ? 'cursor-default' : 'cursor-pointer hover:scale-110'
+                      } ${
+                        seleccionado ? 'ring-2 ring-sky-400 ring-offset-1 ring-offset-[#040711] scale-110' : ''
+                      } ${getIntensidadClase(dia.count, dia.enFuturo, dia.esHoy)}`}
+                    />
+                  );
+                })}
               </div>
             ))}
           </div>
         </div>
       </div>
+
+      {/* BARRA TÁCTIL TAP-TO-INSPECT (MÓVIL Y DESKTOP) */}
+      {diaInspeccionado && (
+        <div
+          id="heatmap-dia-inspeccionado"
+          className="mt-2.5 px-3 py-2 rounded-xl bg-[#040711]/85 border border-sky-500/30 flex items-center justify-between gap-2 text-xs"
+        >
+          <span className="font-medium text-slate-200 truncate">
+            {formatearFechaTooltip(diaInspeccionado.fecha)}
+            {diaInspeccionado.esHoy ? ' (Hoy)' : ''}
+          </span>
+          <span className="font-mono tabular-nums font-bold text-sky-300 shrink-0">
+            {diaInspeccionado.count === 0
+              ? '0 check-ins'
+              : `${diaInspeccionado.count} check-in${diaInspeccionado.count > 1 ? 's' : ''}`}
+          </span>
+        </div>
+      )}
 
       {/* LEYENDA INFERIOR DE INTENSIDAD */}
       <div className="flex items-center justify-between pt-3 border-t border-slate-800/80 mt-3 text-[10.5px] text-slate-400 font-medium">

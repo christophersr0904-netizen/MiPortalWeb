@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { motion } from 'motion/react';
 import { EASE_IOS, SPRING_IOS_SHEET } from '../../../constants/motionPresets';
 import {
@@ -18,7 +19,9 @@ import {
   GitFork,
   TrendingUp,
   Clock,
-  Link2
+  Link2,
+  FolderKanban,
+  ExternalLink
 } from 'lucide-react';
 import {
   CATEGORIAS_VIDA_MAP,
@@ -53,6 +56,7 @@ import { syncManager } from '../../../services/syncManager';
 import { mostrarToastCobalt } from '../../../utils/toastCobalt';
 import { generateSafeUUID } from '../../../utils/uuidGenerator';
 import { HistogramaSeguimientoTemporal } from '../HistogramaSeguimientoTemporal';
+import { SeccionNotasVinculadasModal } from '../../Notas/SeccionNotasVinculadasModal';
 
 export interface ModalDetalleMeta360Props {
   meta: MetaConDetalle;
@@ -84,7 +88,19 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
   const [fechaInicio, setFechaInicio] = useState(meta.fecha_inicio || '');
   const [fechaFin, setFechaFin] = useState(meta.fecha_fin || '');
   const [descripcion, setDescripcion] = useState(meta.descripcion || '');
+  const [proyectoId, setProyectoId] = useState<string>(meta.proyecto_id || '');
   const [guardandoEdicion, setGuardandoEdicion] = useState(false);
+
+  const proyectosActivos = useLiveQuery(
+    () => db.proyectos.toArray().then((list) => list.filter((p) => p.estado_proyecto !== '05_Archivado')),
+    [],
+    []
+  );
+
+  const proyectoVinculadoActual = useMemo(
+    () => (proyectosActivos || []).find((p) => p.id === (proyectoId || meta.proyecto_id)) ?? null,
+    [proyectosActivos, proyectoId, meta.proyecto_id]
+  );
 
   // Estado para agregar nuevo hito rápido en la EDT de la meta
   const [nuevoHitoTitulo, setNuevoHitoTitulo] = useState('');
@@ -111,6 +127,7 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
     setFechaInicio(meta.fecha_inicio || '');
     setFechaFin(meta.fecha_fin || '');
     setDescripcion(meta.descripcion || '');
+    setProyectoId(meta.proyecto_id || '');
   }, [meta]);
 
   // Cierre directo con Escape respetando gobernanza unificada
@@ -196,6 +213,7 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
         fecha_inicio: fechaInicio || undefined,
         fecha_fin: fechaFin || undefined,
         descripcion: descripcion.trim(),
+        proyecto_id: proyectoId || null,
         version: Math.max(1, Number(meta.version || 0)) + 1,
         updated_at: nowIso,
         sync_status: 'pending'
@@ -1087,6 +1105,96 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                 <span>{guardandoEdicion ? 'Guardando cambios...' : 'Guardar Parámetros de la Meta'}</span>
               </button>
             </form>
+          </div>
+        </div>
+
+        {/* ================================================================= */}
+        {/* 5. INTEGRACIONES LIFE OS: PROYECTO VINCULADO & NOTAS VINCULADAS   */}
+        {/* ================================================================= */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Bloque A: Proyecto Ejecutor Vinculado */}
+          <div className="portal-surface bg-[#0D1526] p-4 lg:p-5 rounded-2xl border border-slate-800/40 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FolderKanban className="w-4 h-4 text-sky-400" strokeWidth={1.75} />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                  Proyecto Vinculado
+                </h3>
+              </div>
+              {proyectoVinculadoActual && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.dispatchEvent(
+                      new CustomEvent('pmo:abrir-entidad', {
+                        detail: {
+                          tipo: 'PROYECTO',
+                          codigo: proyectoVinculadoActual.codigo_legado,
+                          titulo: proyectoVinculadoActual.nombre_proyecto,
+                          id_entidad: proyectoVinculadoActual.id
+                        }
+                      })
+                    );
+                    onClose();
+                  }}
+                  className="min-h-[36px] px-3 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Abrir 360°</span>
+                </button>
+              )}
+            </div>
+
+            <select
+              aria-label="Vincular proyecto a esta meta"
+              value={proyectoId}
+              onChange={async (e) => {
+                const nuevoProyectoId = e.target.value;
+                setProyectoId(nuevoProyectoId);
+                try {
+                  const nowIso = new Date().toISOString();
+                  await db.metas_planes.update(meta.id, {
+                    proyecto_id: nuevoProyectoId || null,
+                    version: Math.max(1, Number(meta.version || 0)) + 1,
+                    updated_at: nowIso,
+                    sync_status: 'pending'
+                  });
+                  syncManager.syncPendingRecords().catch(() => {});
+                  mostrarToastCobalt(
+                    nuevoProyectoId ? 'Proyecto vinculado a la meta' : 'Proyecto desvinculado de la meta',
+                    'success'
+                  );
+                } catch (err) {
+                  console.error('[ModalDetalleMeta360] Error vinculando proyecto:', err);
+                  mostrarToastCobalt('No se pudo actualizar el vínculo con el proyecto', 'error');
+                }
+              }}
+              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#040711] border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+            >
+              <option value="">Sin proyecto vinculado</option>
+              {(proyectosActivos || []).map((proy) => (
+                <option key={proy.id} value={proy.id}>
+                  {proy.codigo_legado ? `${proy.codigo_legado} · ` : ''}
+                  {proy.nombre_proyecto}
+                </option>
+              ))}
+            </select>
+
+            {proyectoVinculadoActual && (
+              <p className="text-[11px] font-mono tabular-nums text-slate-400">
+                Código: <strong className="text-sky-300">{proyectoVinculadoActual.codigo_legado}</strong> · Estado:{' '}
+                <strong className="text-slate-200">{String(proyectoVinculadoActual.estado_proyecto || '').replace(/^\d+_/, '').replace(/_/g, ' ')}</strong>
+              </p>
+            )}
+          </div>
+
+          {/* Bloque B: Bitácora y Notas Vinculadas */}
+          <div className="portal-surface bg-[#0D1526] p-4 lg:p-5 rounded-2xl border border-slate-800/40">
+            <SeccionNotasVinculadasModal
+              codigoEntidad={meta.codigo_legado}
+              tipoEntidad="META"
+              tituloEntidad={meta.nombre_meta}
+            />
           </div>
         </div>
       </motion.div>

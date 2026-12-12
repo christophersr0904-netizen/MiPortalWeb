@@ -17,7 +17,8 @@ import {
   Square,
   ShieldCheck,
   Compass,
-  RotateCcw
+  RotateCcw,
+  FolderKanban
 } from 'lucide-react';
 import {
   deduplicarPorCodigoCanonico,
@@ -34,7 +35,8 @@ import {
   type HitoPlanRecord,
   type HabitoMetaVinculo,
   type ActividadPersonal,
-  type HabitoLogRecord
+  type HabitoLogRecord,
+  type ProyectoRecord
 } from '../../../types';
 import {
   conmutarHitoPlanLocal,
@@ -47,6 +49,7 @@ import {
   type MetaConDetalle
 } from '../../../services/metasService';
 import { ModalMetaPlanFlow } from '../../Modals/ModalMetaPlanFlow';
+import { BadgeNotasVinculadas } from '../../Notas/BadgeNotasVinculadas';
 import { useUndoDelete } from '../../../hooks/useUndoDelete';
 
 interface ViewMetasPlanesProps {
@@ -74,7 +77,13 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
   const rawTodosLosHitos = useLiveQuery(() => db.planes_accion_hitos.toArray(), [], [] as HitoPlanRecord[]);
   const rawTodosLosVinculos = useLiveQuery(() => db.habitos_metas_vinculos.toArray(), [], [] as HabitoMetaVinculo[]);
   const rawTodasLasActividades = useLiveQuery(() => db.actividades_personales.toArray(), [], [] as ActividadPersonal[]);
+  const rawTodosLosProyectos = useLiveQuery(() => db.proyectos.toArray(), [], [] as ProyectoRecord[]);
   const logs = useLiveQuery(() => db.habito_cumplimiento_logs.toArray(), []) || [];
+
+  const proyectosPorId = useMemo(
+    () => new Map<string, ProyectoRecord>(rawTodosLosProyectos.map((p) => [p.id, p])),
+    [rawTodosLosProyectos]
+  );
 
   const todasLasMetas = useMemo(() => deduplicarMetasPlanes(rawTodasLasMetas), [rawTodasLasMetas]);
   const todosLosHitos = useMemo(() => deduplicarHitosPlan(rawTodosLosHitos), [rawTodosLosHitos]);
@@ -402,6 +411,7 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
             const ritmoFinito = calcularRitmoMetaFinita(meta);
             const resumenPlan = calcularResumenPlanProgresivo(meta, meta.hitos, meta.vinculos.length);
             const proximoHitoPendiente = meta.hitos.find((h) => !h.completado) ?? null;
+            const proyectoVinculado = meta.proyecto_id ? proyectosPorId.get(meta.proyecto_id) : undefined;
 
             const barraLateralMeta =
               proyeccion.estadoSalud === 'CRITICO'
@@ -445,6 +455,15 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
                       {meta.codigo_legado && (
                         <span className="text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30 shrink-0">
                           {meta.codigo_legado}
+                        </span>
+                      )}
+                      {proyectoVinculado && (
+                        <span
+                          className="text-[10px] font-mono tabular-nums font-semibold px-2 py-0.5 rounded-md bg-sky-500/10 text-sky-300 border border-sky-500/30 inline-flex items-center gap-1 shrink-0"
+                          title={`Proyecto vinculado: ${proyectoVinculado.nombre_proyecto}`}
+                        >
+                          <FolderKanban className="w-3 h-3" strokeWidth={1.75} />
+                          <span>{proyectoVinculado.codigo_legado}</span>
                         </span>
                       )}
                       {cfg && (
@@ -717,7 +736,7 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
                   )}
                 </div>
 
-                {/* Footer de Tarjeta con Fechas en Sub-Chips y Acceso Directo a Vista 360° */}
+                {/* Footer de Tarjeta con Fechas en Sub-Chips, Notas Vinculadas y Acceso Directo a Vista 360° */}
                 <div className="pt-3 border-t border-slate-800/80 mt-3 flex items-center justify-between flex-wrap gap-2 text-[10.5px] font-mono tabular-nums">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="px-2 py-0.5 rounded-md bg-[#040711]/70 border border-slate-800/80 text-slate-400">
@@ -726,6 +745,15 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
                     <span className="px-2 py-0.5 rounded-md bg-[#040711]/70 border border-slate-800/80 text-slate-300">
                       Límite: {meta.fecha_fin || 'Sin límite'}
                     </span>
+                    {meta.codigo_legado && (
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <BadgeNotasVinculadas
+                          codigo={meta.codigo_legado}
+                          tipo="META"
+                          tituloEntidad={meta.nombre_meta}
+                        />
+                      </div>
+                    )}
                   </div>
                   <button
                     type="button"

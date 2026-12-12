@@ -53,6 +53,7 @@ import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
 import { triggerHaptic } from '../../utils/haptics';
 import { VistaMiDiaHabitosMovil } from './VistaMiDiaHabitosMovil';
+import { usePomodoroGlobal } from '../../context/PomodoroGlobalContext';
 
 const EMPTY_ARRAY: never[] = [];
 
@@ -142,6 +143,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
   } = useHabitos();
 
   const { programarEliminacion, estaOculto, hiddenIdsSet } = useUndoDelete();
+  const { tareaActivaId, entidadActiva, enEjecucion, iniciarPomodoroParaTarea } = usePomodoroGlobal();
 
   // UI Optimista de check-in (0ms de latencia)
   const [optimisticCompletados, setOptimisticCompletados] = useState<Record<string, boolean>>({});
@@ -676,6 +678,61 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
     }
     return res;
   }, [modalAvance, registrarAvance, metasPorHabitoId]);
+
+  const handleAvanceRapidoInline = useCallback(
+    async (act: ActividadPersonal, incremento: number, esRescate: boolean = false) => {
+      if (!(incremento > 0)) return;
+      try {
+        await registrarAvance(act, incremento);
+        const metaAsociada =
+          metasPorHabitoId.get(String(act.id)) ||
+          (act.codigo_legado ? metasPorHabitoId.get(String(act.codigo_legado)) : undefined);
+        if (metaAsociada?.id) {
+          recalcularProgresoMetaLocal(metaAsociada.id).catch(() => {});
+        }
+        const uMed = act.unidad_medida || 'u';
+        mostrarToastCobalt(
+          esRescate
+            ? `Rescate registrado (+${incremento} ${uMed})`
+            : `Avance registrado (+${incremento} ${uMed})`,
+          'success'
+        );
+      } catch (err) {
+        console.error('[TableroHabitos] Error en avance rápido inline:', err);
+        mostrarToastCobalt('No se pudo registrar el avance', 'error');
+      }
+    },
+    [registrarAvance, metasPorHabitoId]
+  );
+
+  const handleRescateMinimoDesdeMora = useCallback(() => {
+    if (!actividadMoraModal) return;
+    const act = actividadMoraModal;
+    const rescate = Number(act.nivel_rescate_minimo || 0);
+    setActividadMoraModal(null);
+    if (rescate > 0) {
+      void handleAvanceRapidoInline(act, rescate, true);
+    } else {
+      void handleConfirmarModoMora('SALTO_A_HOY');
+    }
+  }, [actividadMoraModal, handleAvanceRapidoInline, handleConfirmarModoMora]);
+
+  const handleIniciarPomodoroHabito = useCallback(
+    (act: ActividadPersonal) => {
+      const horas = Number(act.duracion_horas || 0);
+      const minutosDerivados =
+        horas > 0 ? Math.min(180, Math.max(5, Math.round(horas * 60))) : 25;
+      const titulo = act.nombre_actividad || 'Hábito en foco';
+      iniciarPomodoroParaTarea({
+        tareaId: act.id,
+        titulo,
+        duracionMinutos: minutosDerivados,
+        entidad: 'HABITO'
+      });
+      mostrarToastCobalt(`Pomodoro iniciado (${minutosDerivados} min): ${titulo}`, 'info');
+    },
+    [iniciarPomodoroParaTarea]
+  );
 
   const filtrosSecundariosActivosCount =
     (filtroCompromiso !== 'TODOS' ? 1 : 0) +
@@ -1301,11 +1358,14 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
                   actividadesVinculadas={actividadesPorHabitoId?.get(String(act.id)) || (act.codigo_legado ? actividadesPorHabitoId?.get(String(act.codigo_legado)) : undefined) || (act as unknown as { actividadesVinculadas?: ActividadesVinculadasProp }).actividadesVinculadas || EMPTY_ARRAY}
                   optimisticCompletado={optimisticCompletados[act.id]}
                   onToggleCompletar={handleToggleCompletar}
+                  onAvanceRapidoInline={handleAvanceRapidoInline}
                   onAbrirAvance={handleAbrirAvance}
                   onToggleSubtarea={toggleSubtarea}
                   onEditar={handleEditarActividad}
                   onEliminar={handleSolicitarEliminarActividad}
                   onAbrirMeta360={handleAbrirMeta360}
+                  onIniciarPomodoro={handleIniciarPomodoroHabito}
+                  pomodoroActivo={enEjecucion && entidadActiva === 'HABITO' && tareaActivaId === act.id}
                 />
               )}
             />
@@ -1470,11 +1530,14 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
                                   actividadesVinculadas={actividadesPorHabitoId?.get(String(act.id)) || (act.codigo_legado ? actividadesPorHabitoId?.get(String(act.codigo_legado)) : undefined) || (act as unknown as { actividadesVinculadas?: ActividadesVinculadasProp }).actividadesVinculadas || EMPTY_ARRAY}
                                   optimisticCompletado={optimisticCompletados[act.id]}
                                   onToggleCompletar={handleToggleCompletar}
+                                  onAvanceRapidoInline={handleAvanceRapidoInline}
                                   onAbrirAvance={handleAbrirAvance}
                                   onToggleSubtarea={toggleSubtarea}
                                   onEditar={handleEditarActividad}
                                   onEliminar={handleSolicitarEliminarActividad}
                                   onAbrirMeta360={handleAbrirMeta360}
+                                  onIniciarPomodoro={handleIniciarPomodoroHabito}
+                                  pomodoroActivo={enEjecucion && entidadActiva === 'HABITO' && tareaActivaId === act.id}
                                 />
                               </motion.div>
                             ))}
@@ -1506,11 +1569,14 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
                                   actividadesVinculadas={actividadesPorHabitoId?.get(String(act.id)) || (act.codigo_legado ? actividadesPorHabitoId?.get(String(act.codigo_legado)) : undefined) || (act as unknown as { actividadesVinculadas?: ActividadesVinculadasProp }).actividadesVinculadas || EMPTY_ARRAY}
                                   optimisticCompletado={optimisticCompletados[act.id]}
                                   onToggleCompletar={handleToggleCompletar}
+                                  onAvanceRapidoInline={handleAvanceRapidoInline}
                                   onAbrirAvance={handleAbrirAvance}
                                   onToggleSubtarea={toggleSubtarea}
                                   onEditar={handleEditarActividad}
                                   onEliminar={handleSolicitarEliminarActividad}
                                   onAbrirMeta360={handleAbrirMeta360}
+                                  onIniciarPomodoro={handleIniciarPomodoroHabito}
+                                  pomodoroActivo={enEjecucion && entidadActiva === 'HABITO' && tareaActivaId === act.id}
                                 />
                               </motion.div>
                             ))}
@@ -1539,12 +1605,13 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
         alcanceEdicion={alcanceEdicion}
       />
 
-      {/* Modal Elevado de Decisión de Mora (Salto a Hoy vs Avanzar 1 Paso) */}
+      {/* Modal Elevado de Decisión de Mora (Salto a Hoy vs Rescate vs Avanzar 1 Paso) */}
       <ModalDecisionMoraHabito
         isOpen={Boolean(actividadMoraModal)}
         onClose={() => setActividadMoraModal(null)}
         actividad={actividadMoraModal}
         onElegirModo={handleConfirmarModoMora}
+        onRescateMinimo={handleRescateMinimoDesdeMora}
       />
 
       {/* Modal Elevado de Alcance de Recurrencia (Single Instance Pattern) */}

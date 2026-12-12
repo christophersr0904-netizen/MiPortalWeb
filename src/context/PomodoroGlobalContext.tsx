@@ -20,19 +20,24 @@ import React, {
   useState
 } from 'react';
 import { acreditarHorasFocoEnTareaPorId } from '../hooks/useCockpitPomodoro';
+import { acreditarHorasFocoEnHabitoPorId } from '../services/habitosService';
 import { mostrarToastCobalt } from '../utils/toastCobalt';
 
 export const PMO_HUD_BUS_CHANNEL = 'pmo_hud_bus';
 const DEFAULT_POMODORO_MINUTOS = 25;
 
+export type EntidadPomodoro = 'TAREA' | 'HABITO';
+
 export interface IniciarPomodoroParams {
   tareaId: string;
   titulo: string;
   duracionMinutos?: number;
+  entidad?: EntidadPomodoro;
 }
 
 export interface PomodoroGlobalContextValue {
   tareaActivaId: string | null;
+  entidadActiva: EntidadPomodoro;
   tituloActivo: string;
   segundosRestantes: number;
   enEjecucion: boolean;
@@ -67,6 +72,7 @@ function leerDuracionDefaultMinutos(): number {
 
 const DEFAULT_CONTEXT_VALUE: PomodoroGlobalContextValue = {
   tareaActivaId: null,
+  entidadActiva: 'TAREA',
   tituloActivo: '',
   segundosRestantes: DEFAULT_POMODORO_MINUTOS * 60,
   enEjecucion: false,
@@ -82,6 +88,7 @@ const PomodoroGlobalContext = createContext<PomodoroGlobalContextValue>(DEFAULT_
 export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [duracionMinutos, setDuracionMinutos] = useState<number>(() => leerDuracionDefaultMinutos());
   const [tareaActivaId, setTareaActivaId] = useState<string | null>(null);
+  const [entidadActiva, setEntidadActiva] = useState<EntidadPomodoro>('TAREA');
   const [tituloActivo, setTituloActivo] = useState<string>('');
   const [segundosRestantes, setSegundosRestantes] = useState<number>(
     () => leerDuracionDefaultMinutos() * 60
@@ -89,6 +96,7 @@ export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = (
   const [enEjecucion, setEnEjecucion] = useState<boolean>(false);
 
   const tareaActivaIdRef = useRef<string | null>(null);
+  const entidadActivaRef = useRef<EntidadPomodoro>('TAREA');
   const enEjecucionRef = useRef<boolean>(false);
   const segundosRestantesRef = useRef<number>(segundosRestantes);
   const duracionMinutosRef = useRef<number>(duracionMinutos);
@@ -98,6 +106,7 @@ export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = (
   const channelRef = useRef<BroadcastChannel | null>(null);
 
   tareaActivaIdRef.current = tareaActivaId;
+  entidadActivaRef.current = entidadActiva;
   enEjecucionRef.current = enEjecucion;
   segundosRestantesRef.current = segundosRestantes;
   duracionMinutosRef.current = duracionMinutos;
@@ -111,6 +120,7 @@ export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = (
 
   const acreditarSegmentoActual = useCallback(async (): Promise<number | null> => {
     const tareaId = tareaActivaIdRef.current;
+    const entidad = entidadActivaRef.current;
     const inicioSeg = segmentStartTimestampRef.current;
     segmentStartTimestampRef.current = null;
 
@@ -118,28 +128,34 @@ export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = (
     const transcurridoSeg = Math.max(0, Math.round((Date.now() - inicioSeg) / 1000));
     if (transcurridoSeg <= 0) return null;
 
+    if (entidad === 'HABITO') {
+      return acreditarHorasFocoEnHabitoPorId(tareaId, transcurridoSeg);
+    }
     return acreditarHorasFocoEnTareaPorId(tareaId, transcurridoSeg);
   }, []);
 
-  const emitirInicioAHud = useCallback((tareaId: string, titulo: string) => {
-    if (typeof BroadcastChannel === 'undefined') return;
-    try {
-      if (!channelRef.current) {
-        channelRef.current = new BroadcastChannel(PMO_HUD_BUS_CHANNEL);
+  const emitirInicioAHud = useCallback(
+    (tareaId: string, titulo: string, entidad: EntidadPomodoro) => {
+      if (typeof BroadcastChannel === 'undefined') return;
+      try {
+        if (!channelRef.current) {
+          channelRef.current = new BroadcastChannel(PMO_HUD_BUS_CHANNEL);
+        }
+        channelRef.current.postMessage({
+          type: 'START_POMODORO_FROM_KANBAN',
+          sourceId: tareaId,
+          entidad,
+          titulo
+        });
+      } catch {
+        // Silencioso en entornos sin soporte BroadcastChannel
       }
-      channelRef.current.postMessage({
-        type: 'START_POMODORO_FROM_KANBAN',
-        sourceId: tareaId,
-        entidad: 'TAREA',
-        titulo
-      });
-    } catch {
-      // Silencioso en entornos sin soporte BroadcastChannel
-    }
-  }, []);
+    },
+    []
+  );
 
   const iniciarPomodoroParaTarea = useCallback(
-    ({ tareaId, titulo, duracionMinutos: minParam }: IniciarPomodoroParams) => {
+    ({ tareaId, titulo, duracionMinutos: minParam, entidad = 'TAREA' }: IniciarPomodoroParams) => {
       const idLimpio = String(tareaId || '').trim();
       if (!idLimpio) return;
 
@@ -159,6 +175,7 @@ export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = (
 
       duracionMinutosRef.current = minBase;
       tareaActivaIdRef.current = idLimpio;
+      entidadActivaRef.current = entidad;
       segundosRestantesRef.current = totalSeg;
       enEjecucionRef.current = true;
       targetEndTimestampRef.current = ahora + totalSeg * 1000;
@@ -166,11 +183,16 @@ export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = (
 
       setDuracionMinutos(minBase);
       setTareaActivaId(idLimpio);
-      setTituloActivo(titulo || 'Tarea en foco');
+      setEntidadActiva(entidad);
+      setTituloActivo(titulo || (entidad === 'HABITO' ? 'Hábito en foco' : 'Tarea en foco'));
       setSegundosRestantes(totalSeg);
       setEnEjecucion(true);
 
-      emitirInicioAHud(idLimpio, titulo || 'Tarea en foco');
+      emitirInicioAHud(
+        idLimpio,
+        titulo || (entidad === 'HABITO' ? 'Hábito en foco' : 'Tarea en foco'),
+        entidad
+      );
     },
     [acreditarSegmentoActual, emitirInicioAHud, limpiarIntervalo]
   );
@@ -281,6 +303,7 @@ export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = (
   const value = useMemo<PomodoroGlobalContextValue>(
     () => ({
       tareaActivaId,
+      entidadActiva,
       tituloActivo,
       segundosRestantes,
       enEjecucion,
@@ -292,6 +315,7 @@ export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = (
     }),
     [
       tareaActivaId,
+      entidadActiva,
       tituloActivo,
       segundosRestantes,
       enEjecucion,

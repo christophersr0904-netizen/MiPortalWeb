@@ -15,7 +15,8 @@ import {
   ArrowRight,
   ArrowLeft,
   Save,
-  CheckSquare
+  CheckSquare,
+  FolderKanban
 } from 'lucide-react';
 import {
   CATEGORIAS_VIDA_MAP,
@@ -80,6 +81,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
   const [fechaInicio, setFechaInicio] = useState(new Date().toISOString().split('T')[0]);
   const [fechaFin, setFechaFin] = useState('');
   const [estado, setEstado] = useState('02_En_Progreso');
+  const [proyectoId, setProyectoId] = useState('');
 
   // Estado de Hitos - Tab 2
   const [hitos, setHitos] = useState<HitoLocalState[]>([]);
@@ -95,8 +97,13 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
   const [metaVolumenSel, setMetaVolumenSel] = useState<number>(50);
   const [pesoContribSel, setPesoContribSel] = useState<number>(100);
 
-  // Hábitos disponibles en Dexie
+  // Hábitos y Proyectos disponibles en Dexie
   const actividadesDisponibles = useLiveQuery(() => db.actividades_personales.toArray(), [], []);
+  const proyectosDisponibles = useLiveQuery(
+    () => db.proyectos.toArray().then((list) => list.filter((p) => p.estado_proyecto !== '05_Archivado')),
+    [],
+    []
+  );
 
   // Cargar datos si se recibe metaParaEditar
   useEffect(() => {
@@ -119,6 +126,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
       setFechaInicio(metaParaEditar.fecha_inicio || new Date().toISOString().split('T')[0]);
       setFechaFin(metaParaEditar.fecha_fin || '');
       setEstado(metaParaEditar.estado || '02_En_Progreso');
+      setProyectoId(metaParaEditar.proyecto_id || '');
 
       // Cargar hitos y vínculos existentes
       db.planes_accion_hitos
@@ -171,6 +179,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
       setFechaInicio(new Date().toISOString().split('T')[0]);
       setFechaFin('');
       setEstado('02_En_Progreso');
+      setProyectoId('');
       setHitos([]);
       setVinculos([]);
     }
@@ -269,7 +278,8 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
           peso_habitos_pct: pesoHabitosPct,
           fecha_inicio: fechaInicio,
           fecha_fin: fechaFin || undefined,
-          estado: estado
+          estado: estado,
+          proyecto_id: proyectoId || null
         },
         hitos,
         vinculos
@@ -470,6 +480,31 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Selector Opcional: Proyecto Ejecutor Vinculado (UUID) */}
+              <div>
+                <label
+                  htmlFor="select-meta-proyecto-vinculado"
+                  className="text-xs font-bold text-slate-300 mb-1 flex items-center gap-1.5"
+                >
+                  <FolderKanban className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
+                  <span>Proyecto ejecutor vinculado (opcional)</span>
+                </label>
+                <select
+                  id="select-meta-proyecto-vinculado"
+                  value={proyectoId}
+                  onChange={(e) => setProyectoId(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-900/80 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-500"
+                >
+                  <option value="">Sin proyecto vinculado</option>
+                  {(proyectosDisponibles || []).map((proy) => (
+                    <option key={proy.id} value={proy.id}>
+                      {proy.codigo_legado ? `${proy.codigo_legado} · ` : ''}
+                      {proy.nombre_proyecto}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               {/* Descripción / Macro objetivo */}

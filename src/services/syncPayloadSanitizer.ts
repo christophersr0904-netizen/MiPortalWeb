@@ -1014,6 +1014,7 @@ export function sanitizarMetaPlanPayload(raw: MetaPlanRecord, userId: string = D
     descripcion: raw.descripcion?.trim() || null,
     categoria_vida: raw.categoria_vida || 'SALUD_DEPORTE',
     tipo_meta: raw.tipo_meta || 'CUANTITATIVA',
+    tipo_enfoque: raw.tipo_enfoque === 'PLAN_PROGRESIVO' ? 'PLAN_PROGRESIVO' : 'META_FINITA',
     unidad_medida: raw.unidad_medida?.trim() || 'unidades',
     meta_objetivo_total: Math.max(0, Number(raw.meta_objetivo_total) || 0),
     valor_acumulado_actual: Math.max(0, Number(raw.valor_acumulado_actual) || 0),
@@ -1106,28 +1107,42 @@ export function sanitizarVinculoPayload(
 // 13. SANITIZADOR DE LOGS DE CUMPLIMIENTO DE HÁBITOS
 // ============================================================================
 
-export function sanitizarHabitoLogPayload(raw: HabitoLogRecord, userId: string = DEFAULT_USER_ID) {
+export function sanitizarHabitoLogPayload(
+  raw: HabitoLogRecord,
+  habitoIdRemoto?: string,
+  userId: string = DEFAULT_USER_ID
+) {
+  const numFinito = (val: unknown, fallback: number | null = null): number | null => {
+    if (val === undefined || val === null || val === '') return fallback;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const habitoIdFinal =
+    habitoIdRemoto && isUuid(habitoIdRemoto)
+      ? habitoIdRemoto
+      : isUuid(raw.habito_id)
+        ? raw.habito_id
+        : habitoIdRemoto || raw.habito_id;
+  const valorSumado = numFinito(raw.valor_cuantitativo_sumado, 0) ?? 0;
+  const durEst = numFinito(raw.duracion_estimada_horas, null);
+  const durReal = numFinito(raw.duracion_real_horas, null);
+  const desfase = numFinito(raw.dias_desfase, null);
+
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: isUuid(raw.user_id) ? raw.user_id : userId,
-    habito_id: isUuid(raw.habito_id) ? raw.habito_id : raw.habito_id,
+    user_id: resolverUserIdSeguro(raw.user_id, userId),
+    habito_id: habitoIdFinal,
     fecha_registro: sanitizeDate(raw.fecha_registro) || new Date().toISOString().split('T')[0],
     hora_registro: raw.hora_registro?.trim() || null,
     completado: Boolean(raw.completado),
-    valor_cuantitativo_sumado: Number(raw.valor_cuantitativo_sumado) || 0,
+    valor_cuantitativo_sumado: Math.max(0, valorSumado),
     es_rescate: Boolean(raw.es_rescate),
+    es_rescate_minimo: Boolean(raw.es_rescate),
     nota_contexto: raw.nota_contexto?.trim() || null,
     fecha_programada_original: sanitizeDate(raw.fecha_programada_original) || null,
-    dias_desfase: raw.dias_desfase !== undefined && raw.dias_desfase !== null && !isNaN(Number(raw.dias_desfase))
-      ? Number(raw.dias_desfase)
-      : null,
-    duracion_estimada_horas: raw.duracion_estimada_horas !== undefined && raw.duracion_estimada_horas !== null
-      ? Math.max(0, Number(raw.duracion_estimada_horas) || 0)
-      : null,
-    duracion_real_horas: raw.duracion_real_horas !== undefined && raw.duracion_real_horas !== null
-      ? Math.max(0, Number(raw.duracion_real_horas) || 0)
-      : null,
-    sync_status: 'synced',
+    dias_desfase: desfase !== null ? Math.round(desfase) : null,
+    duracion_estimada_horas: durEst !== null ? Math.max(0, durEst) : null,
+    duracion_real_horas: durReal !== null ? Math.max(0, durReal) : null,
     updated_at: sanitizeTimestamp(raw.updated_at) || new Date().toISOString()
   };
 }

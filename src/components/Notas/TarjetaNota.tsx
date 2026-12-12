@@ -19,6 +19,7 @@ import {
   BookOpen,
   Activity,
   Briefcase,
+  Target,
   Copy,
   Check,
   Clock,
@@ -499,6 +500,8 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
                 ? 'bg-sky-500/10 text-sky-300 border-sky-500/30 hover:bg-sky-500/20 hover:border-sky-400'
                 : t === 'HABITO' || t === 'ACTIVIDAD'
                 ? 'bg-pink-500/10 text-pink-300 border-pink-500/30 hover:bg-pink-500/20 hover:border-pink-400'
+                : t === 'META'
+                ? 'bg-teal-500/10 text-teal-300 border-teal-500/30 hover:bg-teal-500/20 hover:border-teal-400'
                 : t === 'PROYECTO'
                 ? 'bg-indigo-500/10 text-indigo-300 border-indigo-500/30 hover:bg-indigo-500/20 hover:border-indigo-400'
                 : t === 'GASTO' || t === 'INGRESO' || t === 'FINANZAS'
@@ -508,6 +511,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
             const renderIcono = () => {
               if (t === 'TAREA') return <CheckSquare className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
               if (t === 'HABITO' || t === 'ACTIVIDAD') return <Activity className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
+              if (t === 'META') return <Target className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
               if (t === 'PROYECTO') return <Briefcase className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
               if (t === 'GASTO' || t === 'INGRESO' || t === 'FINANZAS') return <DollarSign className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
               return <Link2 className="w-3 h-3 shrink-0" strokeWidth={1.75} />;

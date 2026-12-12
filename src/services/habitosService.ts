@@ -312,13 +312,14 @@ export async function completarActividadPersonalLocal(
       };
       await db.habito_cumplimiento_logs.put(logPayload);
     } else {
-      // Reversión: limpiar logs de cumplimiento registrados hoy para este hábito
+      // Reversión (R2): registrar tombstone antes de eliminar logs de hoy para evitar resurrección en Pull
       const logsDeHoy = await db.habito_cumplimiento_logs
         .where('habito_id')
         .equals(actividadBase.id)
         .filter((l) => l.fecha_registro === hoyStr)
         .toArray();
       for (const l of logsDeHoy) {
+        await registrarTombstone('habito_cumplimiento_logs', l.id);
         await db.habito_cumplimiento_logs.delete(l.id);
       }
     }
@@ -415,11 +416,142 @@ export async function registrarAvanceCuantitativoLocal(
 
   await db.actividades_personales.put(actividadActualizada);
 
+  // REQ-HABITOS-06 (R4): Registrar o acumular avance cuantitativo en habito_cumplimiento_logs
+  try {
+    if (valorNum > 0 && db.habito_cumplimiento_logs) {
+      const logsDeHoy = await db.habito_cumplimiento_logs
+        .where('habito_id')
+        .equals(actividadBase.id)
+        .filter((l) => l.fecha_registro === hoyStr)
+        .toArray();
+
+      if (logsDeHoy.length > 0) {
+        const logExistente = logsDeHoy[0];
+        const nuevoValorLog = Number(
+          ((Number(logExistente.valor_cuantitativo_sumado) || 0) + valorNum).toFixed(2)
+        );
+        await db.habito_cumplimiento_logs.update(logExistente.id, {
+          completado: true,
+          valor_cuantitativo_sumado: nuevoValorLog,
+          es_rescate: Boolean(logExistente.es_rescate || rachaRescatada),
+          updated_at: nowIso,
+          sync_status: 'pending'
+        });
+      } else {
+        const ahoraD = new Date();
+        const horaActual = `${String(ahoraD.getHours()).padStart(2, '0')}:${String(ahoraD.getMinutes()).padStart(2, '0')}`;
+        const fProgLimpia = (actividadBase.fecha_programada || '').split(/[\sT]/)[0];
+        const duracionEst = Number(actividadBase.duracion_horas) || 0;
+        const nuevoLog: HabitoLogRecord = {
+          id: generateSafeUUID(),
+          user_id: actividadBase.user_id || '00000000-0000-0000-0000-000000000001',
+          habito_id: actividadBase.id,
+          fecha_registro: hoyStr,
+          hora_registro: horaActual,
+          completado: true,
+          valor_cuantitativo_sumado: Number(valorNum.toFixed(2)),
+          es_rescate: rachaRescatada,
+          fecha_programada_original: fProgLimpia || undefined,
+          dias_desfase: calcularDesfaseDias(fProgLimpia, hoyStr) ?? 0,
+          duracion_estimada_horas: duracionEst,
+          duracion_real_horas: duracionEst,
+          created_at: nowIso,
+          updated_at: nowIso,
+          sync_status: 'pending'
+        };
+        await db.habito_cumplimiento_logs.put(nuevoLog);
+      }
+    }
+  } catch (errLog) {
+    console.warn('[habitosService] Error registrando avance cuantitativo en habito_cumplimiento_logs:', errLog);
+  }
+
+  try {
+    syncManager.syncPendingRecords().catch(() => {});
+  } catch {
+    // Modo offline tolerado
+  }
+
   return {
     actividadActualizada,
     rachaRescatada,
     metaCompletada
   };
+}
+
+/**
+ * REQ-HABITOS-06: Acredita esfuerzo real (en segundos) de una sesión Pomodoro en
+ * `db.habito_cumplimiento_logs` para el hábito indicado.
+ * Ignora sesiones menores a 10 segundos para evitar ruido accidental.
+ */
+export async function acreditarHorasFocoEnHabitoPorId(
+  habitoId: string,
+  duracionSegundos: number
+): Promise<number | null> {
+  if (!habitoId || !Number.isFinite(duracionSegundos) || duracionSegundos < 10) {
+    return null;
+  }
+
+  const horasAcreditadas = Number((duracionSegundos / 3600).toFixed(4));
+  if (horasAcreditadas <= 0) return null;
+
+  const hoyStr = formatFechaIsoLocal();
+  const nowIso = new Date().toISOString();
+  const actividad = await db.actividades_personales.get(habitoId).catch(() => undefined);
+  const duracionEstimada = Number(actividad?.duracion_horas || 0);
+
+  const logsDeHoy = await db.habito_cumplimiento_logs
+    .where('habito_id')
+    .equals(habitoId)
+    .filter((l) => l.fecha_registro === hoyStr)
+    .toArray();
+
+  let horasTotalesDia = horasAcreditadas;
+
+  if (logsDeHoy.length > 0) {
+    const logExistente = logsDeHoy[0];
+    const baseReal = Number(logExistente.duracion_real_horas || 0);
+    horasTotalesDia = Number((baseReal + horasAcreditadas).toFixed(4));
+    await db.habito_cumplimiento_logs.update(logExistente.id, {
+      duracion_real_horas: horasTotalesDia,
+      duracion_estimada_horas:
+        logExistente.duracion_estimada_horas !== undefined
+          ? logExistente.duracion_estimada_horas
+          : duracionEstimada,
+      updated_at: nowIso,
+      sync_status: 'pending'
+    });
+  } else {
+    const ahoraD = new Date();
+    const horaActual = `${String(ahoraD.getHours()).padStart(2, '0')}:${String(ahoraD.getMinutes()).padStart(2, '0')}`;
+    const fProgLimpia = (actividad?.fecha_programada || '').split(/[\sT]/)[0];
+    const nuevoLog: HabitoLogRecord = {
+      id: generateSafeUUID(),
+      user_id: actividad?.user_id || '00000000-0000-0000-0000-000000000001',
+      habito_id: habitoId,
+      fecha_registro: hoyStr,
+      hora_registro: horaActual,
+      completado: false,
+      valor_cuantitativo_sumado: 0,
+      es_rescate: false,
+      fecha_programada_original: fProgLimpia || undefined,
+      dias_desfase: calcularDesfaseDias(fProgLimpia, hoyStr) ?? 0,
+      duracion_estimada_horas: duracionEstimada,
+      duracion_real_horas: horasTotalesDia,
+      created_at: nowIso,
+      updated_at: nowIso,
+      sync_status: 'pending'
+    };
+    await db.habito_cumplimiento_logs.put(nuevoLog);
+  }
+
+  try {
+    syncManager.syncPendingRecords().catch(() => {});
+  } catch {
+    // Modo offline tolerado
+  }
+
+  return Number(horasTotalesDia.toFixed(2));
 }
 
 /**

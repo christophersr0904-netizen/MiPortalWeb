@@ -8,7 +8,7 @@ import { ListaSubtareas } from '../Subtareas/ListaSubtareas';
 import {
   Check, Flame, Calendar, Clock, Trash2, Edit3,
   HeartPulse, BookOpen, Briefcase, Wallet, Users, Coffee, AlertTriangle,
-  Target, ListTodo, Repeat, TrendingUp, CalendarCheck2
+  Target, ListTodo, Repeat, TrendingUp, CalendarCheck2, ShieldCheck, Play, Timer
 } from 'lucide-react';
 import { BadgeNotasVinculadas } from '../Notas/BadgeNotasVinculadas';
 import { formatFechaIsoLocal, formatearFechaDdMmYyyy, formatearFechaDdMm } from '../../utils/timeFormatters';
@@ -83,12 +83,15 @@ export interface TarjetaHabitoProps {
   optimisticCompletado?: boolean;
   onToggleCompletar: (actividad: ActividadPersonal, completadoDeseado: boolean) => Promise<{ actividadActualizada: ActividadPersonal; esRepetida: boolean; nuevaRacha: number }>;
   onRegistrarAvance?: (actividad: ActividadPersonal, valor: number) => Promise<{ actividadActualizada: ActividadPersonal; rachaRescatada: boolean; metaCompletada: boolean }>;
+  onAvanceRapidoInline?: (actividad: ActividadPersonal, incremento: number, esRescate?: boolean) => void;
   onAbrirAvance?: (actividad: ActividadPersonal) => void;
   onToggleSubtarea: (idSubtarea: string, deseado?: boolean) => Promise<{ success: boolean; error?: string }>;
   onEditar?: (actividad: ActividadPersonal, alcance?: AlcanceRecurrencia) => void;
   onVerDetalle?: (actividad: ActividadPersonal) => void;
   onEliminar?: (actividad: ActividadPersonal, alcance?: AlcanceRecurrencia) => void;
   onAbrirMeta360?: (meta: MetaPlanRecord) => void;
+  onIniciarPomodoro?: (actividad: ActividadPersonal) => void;
+  pomodoroActivo?: boolean;
 }
 
 const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
@@ -98,12 +101,15 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
   actividadesVinculadas,
   optimisticCompletado,
   onToggleCompletar,
+  onAvanceRapidoInline,
   onAbrirAvance,
   onToggleSubtarea,
   onEditar,
   onVerDetalle,
   onEliminar,
-  onAbrirMeta360
+  onAbrirMeta360,
+  onIniciarPomodoro,
+  pomodoroActivo = false
 }) => {
   // FIX-HABITOS-CARD-TITLE-RENDER-106: Resolución defensiva del título y código del hábito
   const tituloHabito =
@@ -516,6 +522,56 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
                   </button>
                 )}
               </div>
+
+              {/* REQ-HABITOS-05: Micro-barra táctil de Check-in Cuantitativo Inline (+1, +5, Rescate) */}
+              {onAvanceRapidoInline &&
+                !esCompletada &&
+                (metaTotal > 0 || (actividad.meta_diaria_estandar || 0) > 0) && (
+                  <div
+                    className="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-slate-800/60"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        triggerHaptic('light');
+                        onAvanceRapidoInline(actividad, 1, false);
+                      }}
+                      className="min-h-[36px] px-2.5 rounded-lg bg-[#0D1526] hover:bg-sky-500/20 border border-slate-700/80 hover:border-sky-500/40 text-sky-300 text-xs font-mono tabular-nums font-bold inline-flex items-center justify-center transition active:scale-95 cursor-pointer"
+                      title={`Sumar +1 ${uMed}`}
+                    >
+                      +1
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        triggerHaptic('light');
+                        onAvanceRapidoInline(actividad, 5, false);
+                      }}
+                      className="min-h-[36px] px-2.5 rounded-lg bg-[#0D1526] hover:bg-sky-500/20 border border-slate-700/80 hover:border-sky-500/40 text-sky-300 text-xs font-mono tabular-nums font-bold inline-flex items-center justify-center transition active:scale-95 cursor-pointer"
+                      title={`Sumar +5 ${uMed}`}
+                    >
+                      +5
+                    </button>
+                    {rescateMin > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          triggerHaptic('medium');
+                          onAvanceRapidoInline(actividad, rescateMin, true);
+                        }}
+                        className="min-h-[36px] px-2.5 rounded-lg bg-amber-950/35 hover:bg-amber-900/40 border border-amber-500/35 text-amber-300 text-[11px] font-mono tabular-nums font-semibold inline-flex items-center gap-1 transition active:scale-95 cursor-pointer"
+                        title={`Registrar nivel de rescate mínimo (+${rescateMin} ${uMed})`}
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                        <span>Rescate (+{rescateMin})</span>
+                      </button>
+                    )}
+                  </div>
+                )}
             </div>
           )}
         </div>
@@ -623,9 +679,40 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
         )}
 
         {typeof actividad.monto_gasto_asociado === 'number' && actividad.monto_gasto_asociado > 0 && (
-          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 font-semibold text-[11px] ml-auto">
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 font-semibold text-[11px]">
             S/ {actividad.monto_gasto_asociado.toFixed(2)}
           </span>
+        )}
+
+        {/* REQ-HABITOS-06: Botón Play Pomodoro (Esfuerzo Real en Hábitos) */}
+        {onIniciarPomodoro && !esCompletada && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              triggerHaptic('medium');
+              onIniciarPomodoro(actividad);
+            }}
+            aria-label={pomodoroActivo ? `Hábito en foco: ${tituloHabito}` : `Iniciar Pomodoro para ${tituloHabito}`}
+            title={pomodoroActivo ? 'Sesión Pomodoro activa' : 'Iniciar sesión de enfoque Pomodoro'}
+            className={`ml-auto min-h-[36px] sm:min-h-[30px] px-2 rounded-lg border font-sans text-[11px] font-semibold inline-flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0 ${
+              pomodoroActivo
+                ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+                : 'border-slate-700/80 bg-[#040711]/70 text-slate-300 hover:border-sky-500/40 hover:text-sky-300'
+            }`}
+          >
+            {pomodoroActivo ? (
+              <>
+                <Timer className="w-3.5 h-3.5 text-sky-300 shrink-0" strokeWidth={1.75} />
+                <span>En foco</span>
+              </>
+            ) : (
+              <>
+                <Play className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} />
+                <span>Foco</span>
+              </>
+            )}
+          </button>
         )}
       </div>
     </motion.div>
@@ -645,6 +732,7 @@ export const areHabitoPropsEqual = (prev: TarjetaHabitoProps, next: TarjetaHabit
     leerValorExtra(prev.actividad, 'id_evento_calendar') === leerValorExtra(next.actividad, 'id_evento_calendar') &&
     prev.actividad.ultima_fecha_completado === next.actividad.ultima_fecha_completado &&
     prev.optimisticCompletado === next.optimisticCompletado &&
+    prev.pomodoroActivo === next.pomodoroActivo &&
     prev.subtareas?.length === next.subtareas?.length &&
     prev.metaVinculada?.id === next.metaVinculada?.id &&
     (prev.metaVinculada?.valor_acumulado_actual ?? leerNumeroExtra(prev.metaVinculada, 'valor_acumulado')) ===

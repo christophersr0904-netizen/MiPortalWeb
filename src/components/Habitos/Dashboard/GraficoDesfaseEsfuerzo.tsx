@@ -352,11 +352,11 @@ export const GraficoDesfaseEsfuerzo: React.FC<GraficoDesfaseEsfuerzoProps> = ({
               return (
                 <div
                   key={log.id}
-                  className="group relative flex items-center gap-2 p-1.5 rounded-lg bg-[#080D1A]/70 hover:bg-[#0D1526] border border-slate-800/50 hover:border-slate-700/80 transition-colors text-xs"
+                  className="group relative flex flex-col sm:flex-row sm:items-center gap-2 p-2 sm:p-1.5 rounded-lg bg-[#080D1A]/70 hover:bg-[#0D1526] border border-slate-800/50 hover:border-slate-700/80 transition-colors text-xs"
                 >
                   {/* Fecha y Título */}
-                  <div className="w-36 sm:w-48 shrink-0 min-w-0">
-                    <span className="text-[10px] font-mono text-slate-500 block truncate">
+                  <div className="w-full sm:w-48 shrink-0 min-w-0 flex sm:block items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono tabular-nums text-slate-500 block truncate">
                       {log.fecha_registro}
                     </span>
                     <span
@@ -368,7 +368,7 @@ export const GraficoDesfaseEsfuerzo: React.FC<GraficoDesfaseEsfuerzoProps> = ({
                   </div>
 
                   {/* Canvas SVG Divergente */}
-                  <div className="flex-1 h-5 relative flex items-center">
+                  <div className="w-full sm:flex-1 h-5 relative flex items-center">
                     {/* Eje central en 50% */}
                     <div className="absolute left-1/2 top-0 bottom-0 w-[1.5px] bg-slate-700/80 -translate-x-1/2 z-10" />
 
@@ -400,7 +400,7 @@ export const GraficoDesfaseEsfuerzo: React.FC<GraficoDesfaseEsfuerzoProps> = ({
                   </div>
 
                   {/* Badge numérico de desfase y esfuerzo */}
-                  <div className="w-24 shrink-0 text-right font-mono tabular-nums text-[10.5px]">
+                  <div className="w-full sm:w-24 shrink-0 flex sm:block items-center justify-between sm:text-right font-mono tabular-nums text-[10.5px]">
                     <span
                       className={`inline-block font-bold ${
                         dias < 0

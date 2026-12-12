@@ -152,8 +152,74 @@ const TablaRendimientoComponent: React.FC<TablaRendimientoProps> = ({ actividade
         </div>
       </div>
 
-      {/* TABLA DE RENDIMIENTO */}
-      <div className="w-full overflow-x-auto rounded-xl bg-[#040711]/60 border border-slate-800/80">
+      {/* VISTA DE TARJETAS APILADAS MÓVIL (<640px — Cero Scroll Horizontal) */}
+      <div className="block sm:hidden space-y-2.5">
+        {actividadesFiltradas.length === 0 ? (
+          <div className="py-8 text-center text-slate-400 text-xs rounded-xl bg-[#040711]/60 border border-slate-800/60">
+            No se encontraron hábitos con los criterios de búsqueda.
+          </div>
+        ) : (
+          actividadesFiltradas.map((a) => {
+            const titulo = resolverTituloHabito(a);
+            const cfg = a.categoria_vida ? CATEGORIAS_VIDA_MAP[a.categoria_vida] : undefined;
+            const racha = a.racha_actual || 0;
+            const completadaHoy =
+              a.estado === '04_Completado' ||
+              a.ultima_fecha_completado === hoyStr ||
+              (a.tipo_compromiso === 'HABITUAL' && a.fecha_programada > hoyStr && racha > 0);
+            const metaTotal = Number(a.meta_objetivo_total || 0);
+            const valorAcum = Number(a.valor_acumulado_actual || 0);
+            const pctCumplimiento =
+              metaTotal > 0 ? Math.min(100, Math.round((valorAcum / metaTotal) * 100)) : completadaHoy ? 100 : 0;
+
+            return (
+              <div
+                key={a.id}
+                className="bg-[#0D1526] border border-slate-800/40 rounded-xl p-3 space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-slate-100 truncate">{titulo}</p>
+                    {cfg && (
+                      <span
+                        className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border ${cfg.badgeClase}`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${cfg.colorBarra}`} />
+                        <span>{cfg.nombre.split(' ')[0]}</span>
+                      </span>
+                    )}
+                  </div>
+                  {completadaHoy ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold shrink-0">
+                      <CheckCircle2 className="w-3 h-3" strokeWidth={1.75} />
+                      <span>Cumplido</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700/60 text-[10px] font-medium shrink-0">
+                      Pendiente
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/50 text-[11px] font-mono tabular-nums text-slate-300">
+                  <span className="inline-flex items-center gap-1 font-bold text-amber-400">
+                    <Flame className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>{racha}d</span>
+                  </span>
+                  <span className="text-sky-300 font-semibold">{pctCumplimiento}%</span>
+                  <span className="inline-flex items-center gap-1 text-slate-400">
+                    <Clock className="w-3 h-3" strokeWidth={1.75} />
+                    <span>{Number(a.duracion_horas || 0)}h</span>
+                  </span>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* TABLA DE RENDIMIENTO DESKTOP (>=640px) */}
+      <div className="hidden sm:block w-full overflow-x-auto rounded-xl bg-[#040711]/60 border border-slate-800/80">
         <table className="w-full text-left border-collapse min-w-[620px]">
           <thead>
             <tr className="border-b border-slate-800/80 text-[10.5px] uppercase font-bold text-slate-400">

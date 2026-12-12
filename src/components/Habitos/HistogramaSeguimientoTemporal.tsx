@@ -556,7 +556,7 @@ export const HistogramaSeguimientoTemporal: React.FC<HistogramaSeguimientoTempor
       </div>
 
       {/* RESUMEN RÁPIDO DEL PERÍODO SELECCIONADO */}
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
         <div className="p-2.5 rounded-xl bg-[#040711]/70 border border-slate-800/40 flex items-center justify-between">
           <span className="text-[11px] text-slate-400 font-medium">Volumen del Período</span>
           <span className="text-xs sm:text-sm font-black font-mono tabular-nums text-emerald-400">

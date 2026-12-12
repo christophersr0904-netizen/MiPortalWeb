@@ -1,4 +1,4 @@
-import React, { useState, useTransition } from 'react';
+import React, { useState, useTransition, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { SPRING_SNAPPY } from '../../constants/motionPresets';
 import { TableroHabitos } from '../Habitos/TableroHabitos';
@@ -9,11 +9,26 @@ import { Activity, LayoutGrid, Plus, Target } from 'lucide-react';
 
 type SubtabHabitos = 'tablero' | 'metas' | 'dashboard';
 
-export const ViewHabitos: React.FC = () => {
-  const [tabActiva, setTabActiva] = useState<SubtabHabitos>('tablero');
+interface ViewHabitosProps {
+  subtabInicial?: SubtabHabitos | null;
+  onSubtabInicialConsumido?: () => void;
+}
+
+export const ViewHabitos: React.FC<ViewHabitosProps> = ({
+  subtabInicial = null,
+  onSubtabInicialConsumido
+}) => {
+  const [tabActiva, setTabActiva] = useState<SubtabHabitos>(subtabInicial || 'tablero');
   const [, startTabTransition] = useTransition();
   const [modalActividadAbierto, setModalActividadAbierto] = useState(false);
   const [solicitudCrearMetaTick, setSolicitudCrearMetaTick] = useState(0);
+
+  useEffect(() => {
+    if (subtabInicial) {
+      setTabActiva(subtabInicial);
+      onSubtabInicialConsumido?.();
+    }
+  }, [subtabInicial, onSubtabInicialConsumido]);
 
   const handleAccionCrearContextual = () => {
     if (tabActiva === 'metas') {
