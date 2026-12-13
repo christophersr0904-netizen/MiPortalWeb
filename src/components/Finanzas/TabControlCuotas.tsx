@@ -9,28 +9,52 @@
  */
 
 import React, { memo, useMemo } from 'react';
-import { Building, Wrench, Check, CreditCard, Calendar, Plus } from 'lucide-react';
+import { Building, Wrench, Check, CreditCard, Calendar, Plus, Pencil, Trash2 } from 'lucide-react';
 import { formatearFechaDdMmYyyy } from '../../utils/timeFormatters';
-import type { CuotaRecord } from '../../types';
+import { convertirAPen } from '../../utils/finanzasHelpers';
+import { PanelCuentasTarjetas } from './PanelCuentasTarjetas';
+import type {
+  CuotaRecord,
+  CuentaFinancieraRecord,
+  TransferenciaFinancieraRecord,
+  GastoRecord,
+  IngresoRecord
+} from '../../types';
 
 export interface TabControlCuotasProps {
   cuotasRaw: CuotaRecord[];
+  cuentasRaw?: CuentaFinancieraRecord[];
+  transferenciasRaw?: TransferenciaFinancieraRecord[];
+  gastosRaw?: GastoRecord[];
+  ingresosRaw?: IngresoRecord[];
   montoCuotasPendientes: number;
+  tipoCambioUsd?: number;
+  tipoCambioEur?: number;
   optimisticConciliados?: Record<string, boolean>;
   onSanearCuotas: () => void;
   onAbrirModalNuevaCuota: () => void;
   onToggleConciliarCuota: (cuotaId: string, estadoActual: string) => void;
+  onEditarCuota?: (cuota: CuotaRecord) => void;
+  onEliminarCuota?: (cuota: CuotaRecord) => void;
 }
 
 const TabControlCuotasComponent: React.FC<TabControlCuotasProps> = ({
   cuotasRaw,
+  cuentasRaw = [],
+  transferenciasRaw = [],
+  gastosRaw = [],
+  ingresosRaw = [],
   montoCuotasPendientes,
+  tipoCambioUsd = 3.75,
+  tipoCambioEur = 4.10,
   optimisticConciliados = {},
   onSanearCuotas,
   onAbrirModalNuevaCuota,
-  onToggleConciliarCuota
+  onToggleConciliarCuota,
+  onEditarCuota,
+  onEliminarCuota
 }) => {
-  // Acumulación O(N) única en lugar de doble filter-reduce inline en JSX
+  // Acumulación O(N) única convirtiendo USD/EUR a PEN antes de sumar
   const kpisCuotas = useMemo(() => {
     let amortizado = 0;
     let deuda = 0;
@@ -40,17 +64,17 @@ const TabControlCuotasComponent: React.FC<TabControlCuotasProps> = ({
       const esPagado = optimisticConciliados[c.id] !== undefined
         ? optimisticConciliados[c.id]
         : estadoReal;
-      const monto = Number(c.monto_cuota || 0);
+      const montoPen = convertirAPen(Number(c.monto_cuota || 0), c.moneda, tipoCambioUsd, tipoCambioEur);
 
       if (esPagado) {
-        amortizado += monto;
+        amortizado += montoPen;
       } else {
-        deuda += monto;
+        deuda += montoPen;
       }
     }
 
     return { amortizado, deuda };
-  }, [cuotasRaw, optimisticConciliados]);
+  }, [cuotasRaw, optimisticConciliados, tipoCambioUsd, tipoCambioEur]);
 
   const hoyMs = useMemo(() => {
     const d = new Date();
@@ -59,7 +83,18 @@ const TabControlCuotasComponent: React.FC<TabControlCuotasProps> = ({
   }, []);
 
   return (
-    <div id="vista-fin-tab-cuotas" className="tab-fin-view p-4 md:p-6 space-y-4 flex-1 animate-in fade-in duration-150">
+    <div id="vista-fin-tab-cuotas" className="tab-fin-view p-4 md:p-6 space-y-6 flex-1 animate-in fade-in duration-150">
+      {/* PANEL DE CUENTAS, BILLETERAS Y TARJETAS DE CRÉDITO */}
+      <PanelCuentasTarjetas
+        cuentas={cuentasRaw}
+        gastos={gastosRaw}
+        ingresos={ingresosRaw}
+        cuotas={cuotasRaw}
+        transferencias={transferenciasRaw}
+        tipoCambioUsd={tipoCambioUsd}
+        tipoCambioEur={tipoCambioEur}
+      />
+
       {/* HEADER CONTROL DE CUOTAS */}
       <div className="portal-surface p-4 rounded-xl bg-[#0D1526]/90 border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -268,18 +303,42 @@ const TabControlCuotasComponent: React.FC<TabControlCuotasProps> = ({
                       {cuotasRestantes === 0 ? 'Última cuota' : `Restan ${cuotasRestantes}`}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onToggleConciliarCuota(c.id, c.estado_cuota)}
-                    className={`h-8 px-3 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
-                      esPagado
-                        ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35'
-                        : 'bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30'
-                    }`}
-                  >
-                    <Check className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    <span>{esPagado ? 'Liquidada' : 'Liquidar Cuota'}</span>
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onEditarCuota && (
+                      <button
+                        type="button"
+                        onClick={() => onEditarCuota(c)}
+                        title="Editar cuota"
+                        aria-label={`Editar cuota ${c.codigo_legado || c.entidad_financiera}`}
+                        className="h-8 w-8 rounded-lg bg-[#040711]/70 hover:bg-slate-800/80 text-slate-400 hover:text-sky-300 border border-slate-800/80 hover:border-sky-500/40 flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    )}
+                    {onEliminarCuota && (
+                      <button
+                        type="button"
+                        onClick={() => onEliminarCuota(c)}
+                        title="Eliminar cuota"
+                        aria-label={`Eliminar cuota ${c.codigo_legado || c.entidad_financiera}`}
+                        className="h-8 w-8 rounded-lg bg-[#040711]/70 hover:bg-rose-500/15 text-slate-400 hover:text-rose-300 border border-slate-800/80 hover:border-rose-500/40 flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onToggleConciliarCuota(c.id, c.estado_cuota)}
+                      className={`h-8 px-3 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+                        esPagado
+                          ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35'
+                          : 'bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30'
+                      }`}
+                    >
+                      <Check className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span>{esPagado ? 'Liquidada' : 'Liquidar Cuota'}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             );

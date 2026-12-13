@@ -20,6 +20,10 @@ import { crearTarea } from '../services/tareasService';
 import { crearGastoDetallado } from '../services/gastosService';
 import { crearIngresoDetallado } from '../services/ingresosService';
 import {
+  generarEventosTarjetasEnRango,
+  type EventoTarjetaCalendario
+} from '../utils/tarjetasCalendarioHelpers';
+import {
   consultarEstadoGoogleCalendarBackend,
   listarEventosExternosGoogleCalendar,
   obtenerEstadoConexionGoogleCalendar,
@@ -78,6 +82,7 @@ export type CalendarRawRef =
   | { kind: 'cuota'; record: CuotaRecord }
   | { kind: 'gasto'; record: GastoRecord }
   | { kind: 'ingreso'; record: IngresoRecord }
+  | { kind: 'tarjeta_tc'; record: EventoTarjetaCalendario }
   | { kind: 'externo_gcal'; record: GoogleCalendarExternalEvent };
 
 export type GcalExternoEstado = 'idle' | 'loading' | 'connected' | 'disconnected';
@@ -1196,6 +1201,24 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     []
   );
 
+  const cuentasFinancieras = useLiveQuery(
+    async () => {
+      if (!db.cuentas_financieras) return [];
+      return db.cuentas_financieras.toArray().catch(() => []);
+    },
+    [],
+    []
+  );
+
+  const transferenciasFinancieras = useLiveQuery(
+    async () => {
+      if (!db.transferencias_financieras) return [];
+      return db.transferencias_financieras.toArray().catch(() => []);
+    },
+    [],
+    []
+  );
+
   // Tareas activas para clasificar el panel "Por Agendar" en Vencidas vs Sin hora (REQ-UX-CAL-05)
   const tareasActivasBacklogRaw = useLiveQuery(
     () =>
@@ -1557,6 +1580,33 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
         estado: c.estado_cuota,
         agendadoCalendar: true,
         rawRef: { kind: 'cuota', record: c }
+      });
+    }
+
+    // 4B. TARJETAS DE CRÉDITO (Corte TC y Vencimiento Pago TC -> All-Day no arrastrables)
+    const eventosTarjetas = generarEventosTarjetasEnRango({
+      cuentas: cuentasFinancieras,
+      gastos: gastosRango,
+      ingresos: ingresosRango,
+      cuotas: cuotasRango,
+      transferencias: transferenciasFinancieras,
+      fechaInicio: inicioIso,
+      fechaFin: finIso
+    });
+    for (const evTc of eventosTarjetas) {
+      if (!fechasSet.has(evTc.fecha)) continue;
+      items.push({
+        id: evTc.id,
+        sourceId: evTc.cuentaId,
+        entidad: 'gasto',
+        codigoLegado: evTc.codigoLegado,
+        titulo: evTc.titulo,
+        subtitulo: evTc.tipoEvento === 'PAGO_TC' ? 'Vencimiento Pago TC' : 'Cierre de Ciclo TC',
+        fecha: evTc.fecha,
+        allDay: true,
+        completado: false,
+        estado: evTc.tipoEvento,
+        rawRef: { kind: 'tarjeta_tc', record: evTc }
       });
     }
 

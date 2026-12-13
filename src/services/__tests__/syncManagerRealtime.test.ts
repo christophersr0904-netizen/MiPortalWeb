@@ -248,8 +248,8 @@ describe('REQ-SYS-010-REALTIME: Supabase Realtime, Filtro Anti-Eco y Debounce', 
       syncManager.setupRealtimeSubscriptions();
 
       expect(channelMock).toHaveBeenCalledWith('pmo-realtime-channel');
-      // REQ-SYNC-41-EXEC / REQ-SYNC-PROD-07-FIX / REQ-FIX-IDEAS-SYNC-01: Debe suscribirse a las 14 tablas operativas en Realtime (incluyendo configuracion_usuario e ideas)
-      expect(onMock).toHaveBeenCalledTimes(15);
+      // REQ-SYNC-41-EXEC / REQ-FINANZAS-04: Debe suscribirse a las 18 tablas operativas en Realtime (incluyendo reglas_recurrencia_financiera)
+      expect(onMock).toHaveBeenCalledTimes(18);
       expect(onMock).toHaveBeenCalledWith(
         'postgres_changes',
         expect.objectContaining({ table: 'tareas' }),

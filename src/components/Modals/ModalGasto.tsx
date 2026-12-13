@@ -9,7 +9,7 @@
  * ============================================================================
  */
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { useGastoForm, type UseGastoFormProps } from '../../hooks/useGastoForm';
 import {
@@ -24,18 +24,22 @@ import {
   AlertTriangle,
   DollarSign,
   Receipt,
-  CalendarClock
+  CalendarClock,
+  ChevronDown,
+  SlidersHorizontal,
+  Repeat
 } from 'lucide-react';
 import { SwitchCobalt } from '../UI/SwitchCobalt';
 import { SelectIconicoCobalt } from '../UI/SelectIconicoCobalt';
 import { InputFechaCobalt } from '../UI/InputFechaCobalt';
 import { InputHoraCobalt } from '../UI/InputHoraCobalt';
+import { SeccionNotasVinculadasModal } from '../Notas/SeccionNotasVinculadasModal';
 import {
   OPCIONES_MONEDA_COBALT,
   OPCIONES_CATEGORIA_GASTO_COBALT,
-  OPCIONES_METODO_PAGO_COBALT,
-  OPCIONES_FRECUENCIA_COBALT
+  OPCIONES_METODO_PAGO_COBALT
 } from '../../constants/uiMappers';
+import type { FrecuenciaRecurrenciaFinanciera } from '../../types';
 
 export type ModalGastoProps = UseGastoFormProps;
 
@@ -57,17 +61,30 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
     montoOriginal,
     setMontoOriginal,
     moneda,
-    setMoneda,
+    handleMonedaChange,
     tipoCambio,
+    setTipoCambio,
     fecha,
     hora,
     setHora,
-    frecuencia,
-    setFrecuencia,
+    esRecurrente,
+    setEsRecurrente,
+    frecuenciaRecurrencia,
+    setFrecuenciaRecurrencia,
+    fechaFinRecurrencia,
+    setFechaFinRecurrencia,
+    alcanceEdicion,
+    setAlcanceEdicion,
     agendarCalendar,
     setAgendarCalendar,
     metodoPago,
     setMetodoPago,
+    cuentaId,
+    setCuentaId,
+    cuentasActivas,
+    selectedActividad,
+    setSelectedActividad,
+    actividadesActivas,
     montoPEN,
     selectedProyecto,
     selectedHito,
@@ -85,6 +102,29 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
     handleGuardar,
     handleEliminar
   } = useGastoForm(props);
+
+  const [detallesAvanzadosAbiertos, setDetallesAvanzadosAbiertos] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (gastoEditar) {
+      const tieneDetalleAvanzado =
+        gastoEditar.tipo_origen === 'TAREA_PROYECTO' ||
+        Boolean(
+          gastoEditar.id_proyecto ||
+          gastoEditar.ID_Proyecto ||
+          gastoEditar.proyecto_id ||
+          gastoEditar.id_tarea ||
+          gastoEditar.id_origen_vinculado ||
+          gastoEditar.comprobante_url ||
+          gastoEditar.id_evento_calendar ||
+          gastoEditar.agendado_calendar === 'Sí'
+        );
+      setDetallesAvanzadosAbiertos(tieneDetalleAvanzado);
+    } else {
+      setDetallesAvanzadosAbiertos(Boolean(props.proyectoPreseleccionadoId));
+    }
+  }, [isOpen, gastoEditar, props.proyectoPreseleccionadoId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -222,7 +262,7 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
                 <div className="w-36 shrink-0">
                   <SelectIconicoCobalt<'PEN' | 'USD' | 'EUR'>
                     valor={moneda}
-                    onChange={(nuevaMoneda) => setMoneda(nuevaMoneda)}
+                    onChange={handleMonedaChange}
                     opciones={OPCIONES_MONEDA_COBALT}
                   />
                 </div>
@@ -261,41 +301,90 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
               />
             </div>
 
-            {/* Clasificación / Origen */}
-            <div>
-              <label className="block font-semibold text-slate-300 mb-1">
-                Origen / Clasificación del Gasto
-              </label>
-              <div className="grid grid-cols-2 p-1 bg-slate-900/80 rounded-xl gap-1 text-xs border border-slate-800/60">
-                <button
-                  type="button"
-                  onClick={() => setTipoOrigen('Actividad Personal')}
-                  className={`py-1.5 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
-                    tipoOrigen === 'Actividad Personal'
-                      ? 'bg-slate-800 text-white shadow-2xs'
-                      : 'text-slate-400 hover:text-white'
+            {/* Acordeón Detalles Avanzados (Proyecto, Calendario, Comprobante) */}
+            <div className="rounded-2xl border border-slate-800/80 bg-[#040711]/60 overflow-hidden">
+              <button
+                type="button"
+                id="btn-toggle-detalles-avanzados-gasto"
+                aria-expanded={detallesAvanzadosAbiertos}
+                onClick={() => setDetallesAvanzadosAbiertos((prev) => !prev)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-white/[0.03] transition cursor-pointer"
+              >
+                <span className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Detalles avanzados (Proyecto, Calendario, Comprobante)</span>
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 transition-transform duration-200 shrink-0 ${
+                    detallesAvanzadosAbiertos ? 'rotate-180 text-sky-300' : ''
                   }`}
-                >
-                  <User className="w-3.5 h-3.5" />
-                  <span>Actividad Personal</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTipoOrigen('Tarea Proyecto')}
-                  className={`py-1.5 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
-                    tipoOrigen === 'Tarea Proyecto'
-                      ? 'bg-slate-800 text-white shadow-2xs'
-                      : 'text-slate-400 hover:text-sky-300'
-                  }`}
-                >
-                  <Briefcase className="w-3.5 h-3.5" />
-                  <span>Tarea Proyecto</span>
-                </button>
-              </div>
-            </div>
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              </button>
 
-            {/* WBS Árbol Jerárquico Vertical 100% Ancho con Integración EVM */}
-            {tipoOrigen === 'Tarea Proyecto' && (
+              {detallesAvanzadosAbiertos && (
+                <div className="px-3.5 pb-3.5 pt-2 border-t border-slate-800/60 space-y-3.5">
+                  {/* Clasificación / Origen */}
+                  <div>
+                    <label className="block font-semibold text-slate-300 mb-1">
+                      Origen / Clasificación del Gasto
+                    </label>
+                    <div className="grid grid-cols-2 p-1 bg-slate-900/80 rounded-xl gap-1 text-xs border border-slate-800/60">
+                      <button
+                        type="button"
+                        onClick={() => setTipoOrigen('Actividad Personal')}
+                        className={`min-h-[38px] py-1.5 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                          tipoOrigen === 'Actividad Personal'
+                            ? 'bg-slate-800 text-white shadow-2xs'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <User className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>Actividad Personal</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTipoOrigen('Tarea Proyecto')}
+                        className={`min-h-[38px] py-1.5 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                          tipoOrigen === 'Tarea Proyecto'
+                            ? 'bg-slate-800 text-white shadow-2xs'
+                            : 'text-slate-400 hover:text-sky-300'
+                        }`}
+                      >
+                        <Briefcase className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>Tarea Proyecto</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Selector opcional de Hábito / Actividad Personal (ACT-XXX) */}
+                  {tipoOrigen === 'Actividad Personal' && actividadesActivas.length > 0 && (
+                    <div>
+                      <label htmlFor="select-actividad-gasto" className="block font-semibold text-slate-300 mb-1">
+                        Vincular a Hábito / Actividad Personal (Opcional)
+                      </label>
+                      <select
+                        id="select-actividad-gasto"
+                        value={selectedActividad}
+                        onChange={(e) => setSelectedActividad(e.target.value)}
+                        className="w-full min-h-[42px] px-3 rounded-xl bg-[#0D1526] border border-slate-800 focus:border-sky-500/70 text-slate-100 text-xs font-medium outline-none cursor-pointer"
+                      >
+                        <option value="" className="bg-[#0D1526]">Sin hábito vinculado</option>
+                        {actividadesActivas.map((act) => {
+                          const val = act.codigo_legado || act.id;
+                          return (
+                            <option key={act.id} value={val} className="bg-[#0D1526]">
+                              {act.codigo_legado ? `[${act.codigo_legado}] ` : ''}{act.nombre_actividad}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  )}
+
+                  {/* WBS Árbol Jerárquico Vertical 100% Ancho con Integración EVM */}
+                  {tipoOrigen === 'Tarea Proyecto' && (
               <div className="p-4 rounded-2xl bg-[#040711]/85 border border-slate-800/80 shadow-inner space-y-4">
                 {/* Cabecera del Bloque WBS */}
                 <div className="flex items-center justify-between border-b border-slate-800/60 pb-2">
@@ -446,7 +535,19 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
                   />
                 </div>
               </div>
-            )}
+                  )}
+
+                  {/* Notas Vinculadas (Comprobantes, Boletas, Cotizaciones) en modo edición */}
+                  {gastoEditar?.codigo_legado && (
+                    <SeccionNotasVinculadasModal
+                      codigoEntidad={gastoEditar.codigo_legado}
+                      tipoEntidad="GASTO"
+                      tituloEntidad={descripcion || gastoEditar.descripcion_gasto}
+                    />
+                  )}
+                </div>
+              )}
+            </div>
 
             {/* Bento Grid Paritario 1: Categoría del Gasto + Método de Pago */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -467,6 +568,28 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
                 />
               </div>
             </div>
+
+            {/* Selector opcional de Cuenta / Tarjeta (solo visible si hay cuentas activas) */}
+            {cuentasActivas.length > 0 && (
+              <div>
+                <label htmlFor="select-cuenta-gasto" className="block font-semibold text-slate-300 mb-1">
+                  Cuenta / Tarjeta (Opcional)
+                </label>
+                <select
+                  id="select-cuenta-gasto"
+                  value={cuentaId}
+                  onChange={(e) => setCuentaId(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#040711] border border-slate-800 focus:border-sky-500/70 text-slate-100 text-xs font-medium outline-none cursor-pointer"
+                >
+                  <option value="" className="bg-[#0D1526]">Sin cuenta asignada</option>
+                  {cuentasActivas.map((c) => (
+                    <option key={c.id} value={c.id} className="bg-[#0D1526]">
+                      {c.nombre} ({c.moneda})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Bento Grid Paritario 2: Fecha (+ Tipo de Cambio si moneda extranjera) */}
             <div className={`grid gap-3.5 items-end ${moneda !== 'PEN' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
@@ -491,9 +614,15 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
                     <input
                       type="number"
                       step="0.001"
+                      min="0.001"
                       value={tipoCambio}
-                      readOnly
-                      className="w-full min-h-[42px] bg-[#040711] border border-slate-800 text-slate-400 rounded-xl px-3 py-2 font-mono tabular-nums font-bold select-none outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      onChange={(e) => {
+                        const parsed = parseFloat(e.target.value);
+                        if (Number.isFinite(parsed) && parsed > 0) {
+                          setTipoCambio(parsed);
+                        }
+                      }}
+                      className="w-full min-h-[42px] bg-[#040711] border border-slate-800 focus:border-sky-500/70 focus:ring-1 focus:ring-sky-500/40 text-slate-100 rounded-xl px-3 py-2 font-mono tabular-nums font-bold outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
                     <span className="text-[11px] font-mono font-bold text-emerald-400 shrink-0">
                       ≈ S/ {montoPEN}
@@ -502,6 +631,100 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
                 </div>
               )}
             </div>
+
+            {/* RECURRENCIA REAL (Creación) O ALCANCE DE EDICIÓN (Edición de recurrente) */}
+            {!gastoEditar ? (
+              <div className="p-3.5 rounded-2xl bg-[#040711]/80 border border-slate-800/80 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
+                    <Repeat className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Periodicidad del Gasto</span>
+                  </span>
+                  <div className="grid grid-cols-2 p-0.5 rounded-lg bg-[#0D1526] border border-slate-800 gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setEsRecurrente(false)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                        !esRecurrente
+                          ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                          : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                      }`}
+                    >
+                      Puntual
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEsRecurrente(true)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                        esRecurrente
+                          ? 'bg-violet-500/15 text-violet-300 border border-violet-500/30'
+                          : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                      }`}
+                    >
+                      Recurrente
+                    </button>
+                  </div>
+                </div>
+
+                {esRecurrente && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800/60">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-400 mb-1">Frecuencia</label>
+                      <select
+                        value={frecuenciaRecurrencia}
+                        onChange={(e) => setFrecuenciaRecurrencia(e.target.value as FrecuenciaRecurrenciaFinanciera)}
+                        className="w-full min-h-[42px] px-3 rounded-xl bg-[#0D1526] border border-slate-800 text-slate-100 text-xs font-medium outline-none focus:border-violet-500/60 cursor-pointer"
+                      >
+                        <option value="SEMANAL" className="bg-[#0D1526]">Semanal (cada 7 días)</option>
+                        <option value="QUINCENAL" className="bg-[#0D1526]">Quincenal (cada 15 días)</option>
+                        <option value="MENSUAL" className="bg-[#0D1526]">Mensual</option>
+                        <option value="BIMESTRAL" className="bg-[#0D1526]">Bimestral (cada 2 meses)</option>
+                        <option value="ANUAL" className="bg-[#0D1526]">Anual</option>
+                      </select>
+                    </div>
+                    <div>
+                      <InputFechaCobalt
+                        label="Fecha Fin (Opcional)"
+                        value={fechaFinRecurrencia}
+                        onChange={setFechaFinRecurrencia}
+                        className="min-h-[42px] rounded-xl px-3 py-2"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : gastoEditar.recurrencia_id ? (
+              <div className="p-3.5 rounded-2xl bg-violet-950/20 border border-violet-500/30 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-violet-200">
+                  <Repeat className="w-3.5 h-3.5 text-violet-400" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Alcance de edición (Movimiento Recurrente)</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAlcanceEdicion('SOLO_ESTE')}
+                    className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                      alcanceEdicion === 'SOLO_ESTE'
+                        ? 'bg-sky-500/15 text-sky-200 border-sky-500/40'
+                        : 'bg-[#040711]/70 text-slate-400 border-slate-800'
+                    }`}
+                  >
+                    Solo este movimiento
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlcanceEdicion('ESTE_Y_FUTUROS')}
+                    className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                      alcanceEdicion === 'ESTE_Y_FUTUROS'
+                        ? 'bg-violet-500/20 text-violet-200 border-violet-500/40'
+                        : 'bg-[#040711]/70 text-slate-400 border-slate-800'
+                    }`}
+                  >
+                    Este y futuros programados
+                  </button>
+                </div>
+              </div>
+            ) : null}
 
             {/* BLOQUE EXCLUSIVO PARA MOVIMIENTOS PROGRAMADOS */}
             {modoDual === 'PROGRAMADO' && (
@@ -514,25 +737,13 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
                   <span>Parámetros de Compromiso Futuro</span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <InputHoraCobalt
-                      label="Hora de Vencimiento"
-                      value={hora}
-                      onChange={setHora}
-                      className="p-2 rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <SelectIconicoCobalt
-                      label="Recurrencia / Frecuencia"
-                      valor={frecuencia}
-                      onChange={(nuevaFrec) =>
-                        setFrecuencia(nuevaFrec as 'UNICA' | 'SEMANAL' | 'QUINCENAL' | 'MENSUAL')
-                      }
-                      opciones={OPCIONES_FRECUENCIA_COBALT}
-                    />
-                  </div>
+                <div>
+                  <InputHoraCobalt
+                    label="Hora de Vencimiento"
+                    value={hora}
+                    onChange={setHora}
+                    className="p-2 rounded-lg"
+                  />
                 </div>
 
                 <div className="pt-1 border-t border-amber-800/40">

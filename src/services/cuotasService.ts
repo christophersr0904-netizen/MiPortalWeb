@@ -27,7 +27,9 @@ const CAMPOS_CALENDARIO_CUOTA = [
   'total_cuotas'
 ] as const;
 
-export async function crearCuota(datos: Partial<CuotaRecord>): Promise<CuotaRecord> {
+export async function crearCuota(
+  datos: Partial<CuotaRecord> & { agendar_calendar?: boolean }
+): Promise<CuotaRecord> {
   const nowIso = new Date().toISOString();
   const codigoLegado = datos.codigo_legado || (await generarCodigoCorrelativoSeguro(db.cuotas, 'CUO', 3));
   const idFinal = datos.id || generateSafeUUID();
@@ -36,6 +38,8 @@ export async function crearCuota(datos: Partial<CuotaRecord>): Promise<CuotaReco
     id: idFinal,
     user_id: datos.user_id || '00000000-0000-0000-0000-000000000001',
     codigo_legado: codigoLegado,
+    ...(datos.id_credito_padre ? { id_credito_padre: datos.id_credito_padre } : {}),
+    ...(datos.cuenta_id !== undefined ? { cuenta_id: datos.cuenta_id } : {}),
     entidad_financiera: (datos.entidad_financiera || 'Entidad').trim(),
     numero_cuota: Math.max(1, Number(datos.numero_cuota) || 1),
     total_cuotas: Math.max(1, Number(datos.total_cuotas) || 1),
@@ -48,6 +52,12 @@ export async function crearCuota(datos: Partial<CuotaRecord>): Promise<CuotaReco
   };
 
   await db.cuotas.add(payload);
+
+  if (datos.agendar_calendar) {
+    sincronizarCuotaCalendar(payload, 'UPSERT').catch((err) => {
+      console.warn('[cuotasService] Error al sincronizar creación de cuota en Google Calendar:', err);
+    });
+  }
 
   syncManager.syncPendingRecords().catch((err) => {
     console.warn('[cuotasService] Error en syncManager.syncPendingRecords tras crear cuota:', err);

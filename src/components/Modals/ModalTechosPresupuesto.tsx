@@ -149,14 +149,14 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
   return createPortal(
     <div
       id="modal-techos-backdrop"
-      className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 z-[10001] transition-opacity duration-200"
+      className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-5 z-[10001] transition-opacity duration-200"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
         id="modal-techos-container"
-        className="w-full max-w-2xl bg-[#0D1526] border border-slate-800/80 rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden text-slate-100"
+        className="w-full max-w-2xl bg-[#0D1526] border border-slate-800/80 rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden text-slate-100"
         style={{
           boxShadow: '0 20px 40px -10px rgba(2, 6, 23, 0.9), 0 10px 20px -5px rgba(30, 58, 138, 0.25)'
         }}
@@ -180,7 +180,7 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
             type="button"
             id="btn-cerrar-modal-techos"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
             title="Cerrar modal (Esc)"
           >
             <X className="w-5 h-5" strokeWidth={1.75} />
@@ -223,7 +223,7 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
                   <button
                     type="button"
                     onClick={() => handleEliminarItem(idx)}
-                    className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer flex items-center justify-center"
                     title="Eliminar categoría"
                   >
                     <Trash2 className="w-4 h-4" strokeWidth={1.75} />
@@ -257,7 +257,7 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
             <button
               type="button"
               onClick={handleAgregarCategoria}
-              className="w-full sm:w-auto px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-[36px] px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
               <span>Añadir</span>
@@ -266,11 +266,11 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
         </div>
 
         {/* FOOTER ACCIONES */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-t border-slate-800/60 bg-[#090D1A]">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-slate-800/60 bg-[#090D1A]">
           <button
             type="button"
             onClick={handleRestablecerDefault}
-            className="px-3 py-1.5 text-xs text-slate-400 hover:text-slate-200 transition flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[44px] px-3 py-1.5 rounded-xl text-xs text-slate-400 hover:text-slate-200 transition flex items-center gap-1.5 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
             <span>Restablecer</span>
@@ -279,7 +279,7 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-1.5 rounded-xl border border-slate-800 hover:bg-slate-800 text-slate-300 text-xs font-semibold transition cursor-pointer"
+              className="min-h-[44px] px-3.5 py-1.5 rounded-xl border border-slate-800 hover:bg-slate-800 text-slate-300 text-xs font-semibold transition cursor-pointer"
             >
               Cancelar
             </button>
@@ -287,7 +287,7 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
               type="button"
               id="btn-guardar-techos-modal"
               onClick={handleGuardar}
-              className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[44px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" strokeWidth={1.75} />
               <span>Guardar Techos</span>

@@ -8,6 +8,7 @@ export type TipoEntidadUndo =
   | 'SUBTAREA'
   | 'GASTO'
   | 'INGRESO'
+  | 'CUOTA'
   | 'ACTIVIDAD'
   | 'META'
   | 'NOTA'

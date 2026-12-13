@@ -10,7 +10,7 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { RotateCcw, X, FolderKanban, Target, CheckSquare, ListTodo, DollarSign, TrendingUp, Calendar, Award, FileText, Trash2, BookOpen } from 'lucide-react';
+import { RotateCcw, X, FolderKanban, Target, CheckSquare, ListTodo, DollarSign, TrendingUp, CreditCard, Calendar, Award, FileText, Trash2, BookOpen } from 'lucide-react';
 import type { PendingDelete, TipoEntidadUndo } from '../../context/UndoDeleteContext';
 
 export interface ToastDeshacerProps {
@@ -35,6 +35,8 @@ const obtenerIconoTipo = (tipo: TipoEntidadUndo) => {
       return <DollarSign className="w-4 h-4 text-rose-400 shrink-0" strokeWidth={1.75} />;
     case 'INGRESO':
       return <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />;
+    case 'CUOTA':
+      return <CreditCard className="w-4 h-4 text-violet-400 shrink-0" strokeWidth={1.75} />;
     case 'ACTIVIDAD':
       return <Calendar className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={1.75} />;
     case 'META':

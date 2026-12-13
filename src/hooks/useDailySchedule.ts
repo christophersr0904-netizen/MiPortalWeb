@@ -16,6 +16,10 @@ import { actualizarTarea } from '../services/tareasService';
 import { syncManager } from '../services/syncManager';
 import { esElementoArchivado, getProp, validarDoDSubtareas } from '../utils/entityNormalizer';
 import { evaluarOcurrenciaEnFecha } from '../utils/recurrenceEngine';
+import {
+  generarEventosTarjetasEnRango,
+  type EventoTarjetaCalendario
+} from '../utils/tarjetasCalendarioHelpers';
 import { mostrarToastCobalt } from '../utils/toastCobalt';
 import type { TareaRecord, ActividadPersonal, GastoRecord, IngresoRecord, CuotaRecord } from '../types';
 
@@ -185,7 +189,7 @@ export interface DailyScheduleItem {
   montoFormateado?: string;
   estadoEntidad?: string;
   estadoRitmo: EstadoRitmoItem;
-  raw: TareaRecord | ActividadPersonal | GastoRecord | IngresoRecord | CuotaRecord;
+  raw: TareaRecord | ActividadPersonal | GastoRecord | IngresoRecord | CuotaRecord | EventoTarjetaCalendario;
 }
 
 export function formatearMontoMoneda(monto: number, moneda: string = 'PEN'): string {
@@ -308,12 +312,14 @@ export function useDailySchedule(horizonte: HorizonteAgenda = 'HOY') {
 
   // 2. Consulta reactiva unificada a Dexie con tolerancia a fallos por tabla
   const datosDexie = useLiveQuery(async () => {
-    const [actividades, tareas, gastos, ingresos, cuotas] = await Promise.all([
+    const [actividades, tareas, gastos, ingresos, cuotas, cuentas, transferencias] = await Promise.all([
       db.actividades_personales?.toArray().catch(() => []) ?? [],
       db.tareas?.toArray().catch(() => []) ?? [],
       db.gastos?.toArray().catch(() => []) ?? [],
       db.ingresos?.toArray().catch(() => []) ?? [],
-      db.cuotas?.toArray().catch(() => []) ?? []
+      db.cuotas?.toArray().catch(() => []) ?? [],
+      db.cuentas_financieras?.toArray().catch(() => []) ?? [],
+      db.transferencias_financieras?.toArray().catch(() => []) ?? []
     ]);
 
     return {
@@ -321,7 +327,9 @@ export function useDailySchedule(horizonte: HorizonteAgenda = 'HOY') {
       tareas: tareas || [],
       gastos: gastos || [],
       ingresos: ingresos || [],
-      cuotas: cuotas || []
+      cuotas: cuotas || [],
+      cuentas: cuentas || [],
+      transferencias: transferencias || []
     };
   }, []);
 
@@ -720,6 +728,43 @@ export function useDailySchedule(horizonte: HorizonteAgenda = 'HOY') {
         estadoRitmo,
         raw: c
       });
+    }
+
+    // --- F. EVENTOS DE TARJETAS DE CRÉDITO (CORTE / PAGO TC) ---
+    if (fechasHorizonte.length > 0 && (datosDexie.cuentas || []).length > 0) {
+      const eventosTarjetas = generarEventosTarjetasEnRango({
+        cuentas: datosDexie.cuentas || [],
+        gastos: datosDexie.gastos || [],
+        ingresos: datosDexie.ingresos || [],
+        cuotas: datosDexie.cuotas || [],
+        transferencias: datosDexie.transferencias || [],
+        fechaInicio: fechasHorizonte[0],
+        fechaFin: fechasHorizonte[fechasHorizonte.length - 1]
+      });
+
+      for (const evTc of eventosTarjetas) {
+        if (!fechasSet.has(evTc.fecha)) continue;
+        const montoFormateado = formatearMontoMoneda(evTc.montoEstimadoCiclo, evTc.moneda);
+        list.push({
+          id: evTc.id,
+          tipo: 'CUOTA',
+          codigoLegado: evTc.codigoLegado,
+          titulo: evTc.titulo,
+          subtitulo: `${evTc.tipoEvento === 'PAGO_TC' ? 'Vencimiento Pago TC' : 'Cierre Ciclo TC'} · ${montoFormateado}`,
+          fecha: evTc.fecha,
+          horaInicio: '08:45',
+          horaFin: '09:00',
+          duracionMinutos: 15,
+          completado: false,
+          categoria: evTc.tipoEvento === 'PAGO_TC' ? 'Pago Tarjeta' : 'Corte Tarjeta',
+          monto: evTc.montoEstimadoCiclo,
+          moneda: evTc.moneda,
+          montoFormateado,
+          estadoEntidad: 'PENDIENTE',
+          estadoRitmo: evTc.fecha < fechaActual ? 'VENCIDO_PASADO' : 'PROXIMO_EN_ESPERA',
+          raw: evTc
+        });
+      }
     }
 
     // Ordenar cronológicamente: primero por fecha, luego por horaInicio

@@ -19,7 +19,13 @@ import {
   Target,
   ChevronDown
 } from 'lucide-react';
-import type { CuotaRecord, GastoRecord } from '../../types';
+import { PanelFlujoCaja } from './PanelFlujoCaja';
+import type {
+  CuotaRecord,
+  GastoRecord,
+  IngresoRecord,
+  CuentaFinancieraRecord
+} from '../../types';
 
 export interface DashboardFinancieroProps {
   saldoEnManoReal: number;
@@ -30,8 +36,13 @@ export interface DashboardFinancieroProps {
   cuotasPendientesCount: number;
   montoCuotasPendientes: number;
   otrosGastosPendientes: number;
-  posicionBimonetaria: { totalPEN: number; totalUSD: number };
+  posicionBimonetaria: { totalPEN: number; totalUSD: number; totalEUR?: number };
   tipoCambioSunat: number;
+  tipoCambioEur?: number;
+  cuentas?: CuentaFinancieraRecord[];
+  gastos?: GastoRecord[];
+  ingresos?: IngresoRecord[];
+  cuotas?: CuotaRecord[];
   diasCobertura: number;
   semaforoStatus: { badge: string; color: string; dot: string; barWidth: string; desc: string };
   gastosHormiga: number;
@@ -69,6 +80,11 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
   otrosGastosPendientes,
   posicionBimonetaria,
   tipoCambioSunat,
+  tipoCambioEur = 4.10,
+  cuentas = [],
+  gastos = [],
+  ingresos = [],
+  cuotas = [],
   diasCobertura,
   semaforoStatus,
   gastosHormiga,
@@ -105,7 +121,7 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
           <div id="kpi-saldo-en-mano" className="text-base sm:text-2xl font-bold font-mono tabular-nums text-emerald-400 truncate tracking-tight">
             S/ {saldoEnManoReal.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
-          <div className="hidden sm:flex items-center justify-between text-[10.5px] text-slate-400 font-mono tabular-nums bg-[#040711]/60 border border-slate-800/80 rounded-lg px-2.5 py-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] sm:text-[10.5px] text-slate-400 font-mono tabular-nums bg-[#040711]/60 border border-slate-800/80 rounded-lg px-2 py-1 sm:px-2.5 sm:py-1.5">
             <span>
               Cobrado: <strong id="kpi-sub-ing-real" className="text-emerald-400 font-mono tabular-nums">S/ {realIngresos.toFixed(2)}</strong>
             </span>
@@ -127,9 +143,9 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
           <div id="kpi-saldo-proyectado-fin-mes" className="text-base sm:text-2xl font-bold font-mono tabular-nums text-cyan-400 truncate tracking-tight">
             S/ {saldoProyectadoFinMes.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
-          <div className="hidden sm:flex text-[10.5px] text-slate-400 font-mono tabular-nums items-center justify-between bg-[#040711]/60 border border-slate-800/80 rounded-lg px-2.5 py-1.5">
-            <span className="font-sans">Cobertura Estimada</span>
-            <strong className="text-cyan-300">{diasCobertura} días</strong>
+          <div className="flex text-[10px] sm:text-[10.5px] text-slate-400 font-mono tabular-nums items-center justify-between gap-1 bg-[#040711]/60 border border-slate-800/80 rounded-lg px-2 py-1 sm:px-2.5 sm:py-1.5">
+            <span className="font-sans truncate">Cobertura</span>
+            <strong className="text-cyan-300 shrink-0">{diasCobertura}d</strong>
           </div>
         </div>
 
@@ -147,7 +163,7 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
           <div id="kpi-total-compromisos-pendientes" className="text-base sm:text-2xl font-bold font-mono tabular-nums text-amber-400 truncate tracking-tight">
             S/ {totalCompromisosPendientes.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
-          <div className="hidden sm:flex items-center justify-between text-[10.5px] text-slate-400 font-mono tabular-nums bg-[#040711]/60 border border-slate-800/80 rounded-lg px-2.5 py-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] sm:text-[10.5px] text-slate-400 font-mono tabular-nums bg-[#040711]/60 border border-slate-800/80 rounded-lg px-2 py-1 sm:px-2.5 sm:py-1.5">
             <span>
               Cuotas: <strong id="kpi-sub-cuotas-pend" className="text-violet-300 font-mono tabular-nums">S/ {montoCuotasPendientes.toFixed(2)}</strong>
             </span>
@@ -181,8 +197,16 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
                 $ {posicionBimonetaria.totalUSD.toFixed(2)}
               </span>
             </div>
-            <div className="hidden sm:flex pt-1 mt-1 border-t border-slate-800/80 items-center justify-between text-[10px] text-slate-400">
-              <span>TC SUNAT:</span>
+            {(posicionBimonetaria.totalEUR ?? 0) !== 0 && (
+              <div className="flex items-baseline justify-between text-[11px] sm:text-xs">
+                <span className="text-slate-400">EUR:</span>
+                <span id="kpi-fin-bimon-eur" className="font-bold text-sky-300 text-xs sm:text-sm">
+                  € {(posicionBimonetaria.totalEUR ?? 0).toFixed(2)}
+                </span>
+              </div>
+            )}
+            <div className="flex pt-1 mt-1 border-t border-slate-800/80 items-center justify-between text-[10px] text-slate-400">
+              <span>TC USD:</span>
               <span id="kpi-fin-tc-val" className="font-bold text-amber-300">
                 {tipoCambioSunat.toFixed(3)}
               </span>
@@ -190,6 +214,17 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
           </div>
         </div>
       </div>
+
+      {/* 1.5 FLUJO DE CAJA PROYECTADO POR PERIODOS (MENSUAL / TRIMESTRAL / ANUAL) */}
+      <PanelFlujoCaja
+        saldoLiquidoActualPen={saldoEnManoReal}
+        gastos={gastos}
+        ingresos={ingresos}
+        cuotas={cuotas}
+        cuentas={cuentas}
+        tcUsd={tipoCambioSunat}
+        tcEur={tipoCambioEur}
+      />
 
       {/* 2. BENTO GRID: LOS 5 KPIS DE IMPACTO DECISIONAL (LEY DEL SILENCIO VISUAL) */}
       <div className="space-y-2.5">
@@ -221,7 +256,17 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
             <div className="shrink-0 snap-start px-2.5 py-1 rounded-lg bg-[#040711]/70 border border-slate-800/80 text-[10px] font-mono tabular-nums flex items-center gap-1.5">
               <span className={`w-2 h-2 rounded-full ${semaforoStatus.dot}`} />
               <span className="text-slate-200 font-bold">{semaforoStatus.badge}</span>
-              <span className="text-emerald-400">({diasCobertura}d)</span>
+              <span
+                className={
+                  semaforoStatus.color === 'rose'
+                    ? 'text-rose-400'
+                    : semaforoStatus.color === 'amber'
+                      ? 'text-amber-400'
+                      : 'text-emerald-400'
+                }
+              >
+                ({diasCobertura}d)
+              </span>
             </div>
             <div className="shrink-0 snap-start px-2.5 py-1 rounded-lg bg-[#040711]/70 border border-slate-800/80 text-[10px] font-mono tabular-nums flex items-center gap-1.5">
               <Flame className="w-3 h-3 text-amber-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -257,17 +302,45 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
                 <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${semaforoStatus.dot}`} id="dot-semaforo-liquidez" />
                 <span className="text-xs font-bold text-slate-100 truncate">1. Semáforo de Liquidez</span>
               </div>
-              <span id="badge-semaforo-liquidez" className="text-[10px] font-bold font-mono tabular-nums px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
+              <span
+                id="badge-semaforo-liquidez"
+                className={`text-[10px] font-bold font-mono tabular-nums px-2 py-0.5 rounded border shrink-0 ${
+                  semaforoStatus.color === 'rose'
+                    ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                    : semaforoStatus.color === 'amber'
+                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                      : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                }`}
+              >
                 {semaforoStatus.badge} ({diasCobertura}d)
               </span>
             </div>
             <div className="bg-[#040711]/60 border border-slate-800/80 rounded-xl p-3 font-mono tabular-nums space-y-2">
               <div className="text-[10.5px] font-sans text-slate-400">Liquidez Neta Estimada (Fin de Mes)</div>
-              <div id="val-semaforo-liquidez" className="text-xl font-black text-emerald-400">
+              <div
+                id="val-semaforo-liquidez"
+                className={`text-xl font-black ${
+                  semaforoStatus.color === 'rose'
+                    ? 'text-rose-400'
+                    : semaforoStatus.color === 'amber'
+                      ? 'text-amber-400'
+                      : 'text-emerald-400'
+                }`}
+              >
                 S/ {saldoProyectadoFinMes.toFixed(2)}
               </div>
               <div className="w-full bg-slate-800/60 h-1.5 rounded-full overflow-hidden">
-                <div id="bar-semaforo-liquidez" className="bg-emerald-400 h-full rounded-full transition-[width] duration-500 ease-out" style={{ width: semaforoStatus.barWidth }} />
+                <div
+                  id="bar-semaforo-liquidez"
+                  className={`h-full rounded-full transition-[width] duration-500 ease-out ${
+                    semaforoStatus.color === 'rose'
+                      ? 'bg-rose-500'
+                      : semaforoStatus.color === 'amber'
+                        ? 'bg-amber-400'
+                        : 'bg-emerald-400'
+                  }`}
+                  style={{ width: semaforoStatus.barWidth }}
+                />
               </div>
             </div>
           </div>

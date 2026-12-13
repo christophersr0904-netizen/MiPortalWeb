@@ -2,26 +2,71 @@
  * ============================================================================
  * ARCHIVO: src/utils/finanzasHelpers.ts
  * SISTEMA: PMO Personal Modular & Life OS
- * REQUISITO: REQ-FINANZAS-GASTOS-02
+ * REQUISITO: REQ-FINANZAS-GASTOS-02 / REQ-FINANZAS-01
  * DESCRIPCIÓN: Helpers puros y deterministas de clasificación de segmento
- *              (Proyectos vs Personal) y coincidencia de periodos inmune a
- *              desfases horarios de medianoche en UTC-5.
+ *              (Proyectos vs Personal), conversión multimoneda, cálculo de días
+ *              del periodo y coincidencia de periodos inmune a UTC-5.
  * ============================================================================
  */
 
+import type { GastoRecord, IngresoRecord, ProyectoRecord } from '../types';
+
 export type SegmentoFinanzas = 'TODOS' | 'PROYECTOS' | 'PERSONAL';
 export type PeriodoFinanzas = 'MES_ACTUAL' | 'MES_ANTERIOR' | 'ULTIMOS_3_MESES' | 'ANIO_ACTUAL' | 'TODOS';
+
+export const TIPO_CAMBIO_CONFIG_KEY = 'pmo_tipo_cambio';
+
+export interface TipoCambioConfig {
+  usd: number;
+  eur: number;
+  updated_at: string;
+}
+
+export const DEFAULT_TIPO_CAMBIO: TipoCambioConfig = {
+  usd: 3.75,
+  eur: 4.10,
+  updated_at: ''
+};
+
+type RegistroFlexible = Record<string, unknown>;
+
+function leerTexto(obj: RegistroFlexible | null | undefined, ...claves: string[]): string {
+  if (!obj) return '';
+  for (const k of claves) {
+    const val = obj[k];
+    if (typeof val === 'string' && val.trim() !== '') return val.trim();
+  }
+  return '';
+}
+
+function leerNumero(obj: RegistroFlexible | null | undefined, ...claves: string[]): number {
+  if (!obj) return 0;
+  for (const k of claves) {
+    const val = obj[k];
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string' && val.trim() !== '') {
+      const parsed = Number(val);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return 0;
+}
 
 /**
  * Helper canónico y puro para clasificar si un gasto pertenece al segmento PROYECTOS o PERSONAL.
  * Protege contra discrepancias en tipo_origen y prefijos de id_origen_vinculado / id_proyecto.
  */
-export function esGastoDeProyecto(g: any): boolean {
+export function esGastoDeProyecto(g: Partial<GastoRecord> | RegistroFlexible | null | undefined): boolean {
   if (!g) return false;
-  const origen = String(g.tipo_origen || '').toUpperCase();
-  const vinc = String(g.id_origen_vinculado || g.ID_Origen_Vinculado || g.id_tarea || g.ID_Tarea || '').toUpperCase();
-  const proyIdRaw = String(g.id_proyecto || g.ID_Proyecto || '').trim().toUpperCase();
-  const proyId = proyIdRaw !== 'NINGUNO' && (proyIdRaw.startsWith('PRO-') || proyIdRaw.startsWith('PRY-') || proyIdRaw.startsWith('P000') || Boolean(g.id_proyecto)) ? proyIdRaw : '';
+  const rec = g as RegistroFlexible;
+  const origen = leerTexto(rec, 'tipo_origen').toUpperCase();
+  const vinc = leerTexto(rec, 'id_origen_vinculado', 'ID_Origen_Vinculado', 'id_tarea', 'ID_Tarea').toUpperCase();
+  const proyIdRaw = leerTexto(rec, 'id_proyecto', 'ID_Proyecto').toUpperCase();
+  const proyId =
+    proyIdRaw !== 'NINGUNO' &&
+    (proyIdRaw.startsWith('PRO-') || proyIdRaw.startsWith('PRY-') || proyIdRaw.startsWith('P000') || Boolean(rec.id_proyecto))
+      ? proyIdRaw
+      : '';
 
   // Origen explícito de Proyecto o Tarea
   if (origen === 'PROYECTO' || origen === 'TAREA' || origen === 'TAREA_PROYECTO') return true;
@@ -41,23 +86,25 @@ export function esGastoDeProyecto(g: any): boolean {
  * a través de tareas (tarea -> proyecto) e hitos (hito -> proyecto).
  */
 export function resolverCostoEjecutadoProyecto(
-  p: any,
-  gastos: any[] = [],
+  p: Partial<ProyectoRecord> | RegistroFlexible | null | undefined,
+  gastos: ReadonlyArray<Partial<GastoRecord> | RegistroFlexible> = [],
   tareasAProyectoMap?: Map<string, string>,
   hitosAProyectoMap?: Map<string, string>
 ): { ac: number; cantidadGastos: number; esDinamico: boolean } {
   if (!p) return { ac: 0, cantidadGastos: 0, esDinamico: false };
-  const pCod = String(p.codigo_legado || p.ID_Proyecto || '').trim().toUpperCase();
-  const pId = String(p.id || '').trim().toUpperCase();
+  const pRec = p as RegistroFlexible;
+  const pCod = leerTexto(pRec, 'codigo_legado', 'ID_Proyecto').toUpperCase();
+  const pId = leerTexto(pRec, 'id').toUpperCase();
 
   let totalDinamico = 0;
   let cantidad = 0;
 
   for (const g of gastos) {
-    const monto = Number(g.monto_pen || g.monto_original || 0);
-    const proyDirecto = String(g.id_proyecto || g.ID_Proyecto || '').trim().toUpperCase();
-    const vinc = String(g.id_origen_vinculado || g.ID_Origen_Vinculado || g.id_tarea || g.ID_Tarea || '').trim().toUpperCase();
-    const hitoGasto = String(g.ID_Hito || g.id_hito || '').trim().toUpperCase();
+    const gRec = g as RegistroFlexible;
+    const monto = leerNumero(gRec, 'monto_pen', 'monto_original');
+    const proyDirecto = leerTexto(gRec, 'id_proyecto', 'ID_Proyecto').toUpperCase();
+    const vinc = leerTexto(gRec, 'id_origen_vinculado', 'ID_Origen_Vinculado', 'id_tarea', 'ID_Tarea').toUpperCase();
+    const hitoGasto = leerTexto(gRec, 'ID_Hito', 'id_hito').toUpperCase();
 
     let coincide = false;
 
@@ -80,7 +127,7 @@ export function resolverCostoEjecutadoProyecto(
     }
   }
 
-  const fallback = Number(p.costo_ejecutado_real_pen || p.Costo_Ejecutado_Real_PEN || 0);
+  const fallback = leerNumero(pRec, 'costo_ejecutado_real_pen', 'Costo_Ejecutado_Real_PEN');
   const acFinal = totalDinamico > 0 ? totalDinamico : fallback;
 
   return {
@@ -93,11 +140,10 @@ export function resolverCostoEjecutadoProyecto(
 /**
  * Helper canónico y puro para clasificar si un ingreso pertenece al segmento PROYECTOS o PERSONAL.
  */
-export function esIngresoDeProyecto(i: any): boolean {
+export function esIngresoDeProyecto(i: Partial<IngresoRecord> | RegistroFlexible | null | undefined): boolean {
   if (!i) return false;
-  const origen = String(i.tipo_origen || '').toUpperCase();
-  if (origen === 'PROYECTO' || origen === 'PROYECTOS') return true;
-  return false;
+  const origen = leerTexto(i as RegistroFlexible, 'tipo_origen').toUpperCase();
+  return origen === 'PROYECTO' || origen === 'PROYECTOS';
 }
 
 /**
@@ -113,12 +159,25 @@ export function coincideFechaConPeriodo(
   anioAnt: number
 ): boolean {
   if (periodo === 'TODOS') return true;
-  if (!fechaStr) return true;
-  const partes = String(fechaStr).slice(0, 10).split('-');
-  if (partes.length < 3) return true;
+  if (!fechaStr || typeof fechaStr !== 'string') return false;
+  const limpio = fechaStr.trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(limpio)) return false;
+
+  const partes = limpio.split('-');
   const anio = Number(partes[0]);
   const mes = Number(partes[1]) - 1; // 0-based
-  if (Number.isNaN(anio) || Number.isNaN(mes)) return true;
+  const dia = Number(partes[2]);
+  if (
+    !Number.isInteger(anio) ||
+    !Number.isInteger(mes) ||
+    !Number.isInteger(dia) ||
+    mes < 0 ||
+    mes > 11 ||
+    dia < 1 ||
+    dia > 31
+  ) {
+    return false;
+  }
 
   if (periodo === 'MES_ACTUAL') {
     return mes === mesHoy && anio === anioHoy;
@@ -130,9 +189,63 @@ export function coincideFechaConPeriodo(
     return anio === anioHoy;
   }
   if (periodo === 'ULTIMOS_3_MESES') {
-    const dItem = new Date(anio, mes, Number(partes[2]) || 1);
-    const dInicio = new Date(anioHoy, mesHoy - 2, 1);
-    return dItem >= dInicio && anio === anioHoy && mes <= mesHoy;
+    const dItem = new Date(anio, mes, dia, 12, 0, 0);
+    const dInicio = new Date(anioHoy, mesHoy - 2, 1, 0, 0, 0, 0);
+    const dFin = new Date(anioHoy, mesHoy + 1, 0, 23, 59, 59, 999);
+    return dItem >= dInicio && dItem <= dFin;
   }
-  return true;
+  return false;
+}
+
+/**
+ * Convierte un monto en PEN, USD o EUR hacia PEN usando los tipos de cambio provistos.
+ */
+export function convertirAPen(
+  monto: number,
+  moneda: string | undefined | null,
+  tcUsd: number = DEFAULT_TIPO_CAMBIO.usd,
+  tcEur: number = DEFAULT_TIPO_CAMBIO.eur
+): number {
+  const base = Number.isFinite(monto) ? monto : 0;
+  const mon = String(moneda || 'PEN').trim().toUpperCase();
+  if (mon === 'USD') {
+    const tc = Number.isFinite(tcUsd) && tcUsd > 0 ? tcUsd : DEFAULT_TIPO_CAMBIO.usd;
+    return Number((base * tc).toFixed(2));
+  }
+  if (mon === 'EUR') {
+    const tc = Number.isFinite(tcEur) && tcEur > 0 ? tcEur : DEFAULT_TIPO_CAMBIO.eur;
+    return Number((base * tc).toFixed(2));
+  }
+  return Number(base.toFixed(2));
+}
+
+/**
+ * Calcula la cantidad real de días calendario que cubre un periodo financiero (mínimo 1).
+ */
+export function calcularDiasDelPeriodo(
+  periodo: PeriodoFinanzas,
+  hoy: Date = new Date()
+): number {
+  const anioHoy = hoy.getFullYear();
+  const mesHoy = hoy.getMonth();
+
+  if (periodo === 'MES_ACTUAL') {
+    return Math.max(1, new Date(anioHoy, mesHoy + 1, 0).getDate());
+  }
+  if (periodo === 'MES_ANTERIOR') {
+    return Math.max(1, new Date(anioHoy, mesHoy, 0).getDate());
+  }
+  if (periodo === 'ULTIMOS_3_MESES') {
+    const inicio = new Date(anioHoy, mesHoy - 2, 1, 12, 0, 0);
+    const fin = new Date(anioHoy, mesHoy + 1, 0, 12, 0, 0);
+    const diff = Math.round((fin.getTime() - inicio.getTime()) / 86400000) + 1;
+    return Math.max(1, diff);
+  }
+  if (periodo === 'ANIO_ACTUAL') {
+    const inicioAnio = new Date(anioHoy, 0, 1, 12, 0, 0);
+    const finAnio = new Date(anioHoy, 11, 31, 12, 0, 0);
+    return Math.round((finAnio.getTime() - inicioAnio.getTime()) / 86400000) + 1;
+  }
+  // 'TODOS': aproximación conservadora anual (365 días)
+  return 365;
 }

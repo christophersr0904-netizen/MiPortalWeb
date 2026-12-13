@@ -1,8 +1,10 @@
 import React, { useState, useMemo, useDeferredValue, useEffect, useTransition, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { SPRING_SNAPPY } from '../../constants/motionPresets';
-import { eliminarGasto } from '../../services/gastosService';
+import { crearGastoDetallado, eliminarGasto } from '../../services/gastosService';
 import { eliminarIngreso } from '../../services/ingresosService';
+import { eliminarCuota } from '../../services/cuotasService';
 import { syncManager } from '../../services/syncManager';
 import {
   Wallet,
@@ -21,21 +23,49 @@ import {
   SlidersHorizontal,
   Plus,
   RotateCcw,
-  Filter
+  Filter,
+  Pencil,
+  AlertTriangle,
+  FileEdit,
+  Repeat
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../../db/db';
+import { db, obtenerConfiguracion, guardarConfiguracion } from '../../db/db';
+import { formatFechaIsoLocal } from '../../utils/timeFormatters';
+import { generateSafeUUID } from '../../utils/uuidGenerator';
 import { ModalGasto } from '../Modals/ModalGasto';
 import { ModalIngreso } from '../Modals/ModalIngreso';
 import { ModalNuevoPlanCuotas } from '../Modals/ModalNuevoPlanCuotas';
-import { ModalTechosPresupuesto } from '../Modals/ModalTechosPresupuesto';
+import { ModalTechosPresupuesto, obtenerTechosConfigurados } from '../Modals/ModalTechosPresupuesto';
+import { QuickPayStrip } from '../Finanzas/QuickPayStrip';
+import { ModalPagoRapidoPlantilla } from '../Finanzas/ModalPagoRapidoPlantilla';
+import { ModalGestionPlantillas } from '../Finanzas/ModalGestionPlantillas';
+import { ModalGestorRecurrencias } from '../Finanzas/ModalGestorRecurrencias';
+import { CentroAlertasFinancieras } from '../Finanzas/CentroAlertasFinancieras';
+import { ModalEstadoCuentaCiclo } from '../Finanzas/ModalEstadoCuentaCiclo';
+import { materializarRecurrenciasPendientes } from '../../services/recurrenciaFinancieraService';
+import { calcularFlujoCajaPorPeriodos } from '../../utils/flujoCajaHelpers';
+import {
+  generarAlertasFinancierasProactivas,
+  type AlertaFinanciera
+} from '../../utils/alertasFinancierasHelpers';
+import {
+  PLANTILLAS_GASTO_CONFIG_KEY,
+  GASTOS_POR_DETALLAR_CONFIG_KEY,
+  DEFAULT_PLANTILLAS_GASTO,
+  normalizarPlantillasGasto,
+  normalizarIdsPorDetallar,
+  agregarIdPorDetallar,
+  agruparTransaccionesPorDia,
+  type PlantillaGastoRapido
+} from '../../utils/plantillasGastoHelpers';
 import { TarjetaTransaccion } from '../PMO/TarjetaTransaccion';
 import type { TransaccionUnificada } from '../PMO/TarjetaTransaccion';
 import { DashboardFinanciero } from '../Finanzas/DashboardFinanciero';
 import { TabControlCuotas } from '../Finanzas/TabControlCuotas';
 import { TabPresupuestos } from '../Finanzas/TabPresupuestos';
 import { useUndoDelete } from '../../hooks/useUndoDelete';
-import type { GastoRecord, IngresoRecord, CuotaRecord } from '../../types';
+import type { GastoRecord, IngresoRecord, CuotaRecord, CuentaFinancieraRecord } from '../../types';
 
 function leerCampoTextoExtra(obj: unknown, key: string): string {
   if (!obj || typeof obj !== 'object') return '';
@@ -46,9 +76,14 @@ function leerCampoTextoExtra(obj: unknown, key: string): string {
 import {
   type SegmentoFinanzas,
   type PeriodoFinanzas,
+  type TipoCambioConfig,
+  TIPO_CAMBIO_CONFIG_KEY,
+  DEFAULT_TIPO_CAMBIO,
   esGastoDeProyecto,
   esIngresoDeProyecto,
-  coincideFechaConPeriodo
+  coincideFechaConPeriodo,
+  convertirAPen,
+  calcularDiasDelPeriodo
 } from '../../utils/finanzasHelpers';
 
 export { esGastoDeProyecto, esIngresoDeProyecto, coincideFechaConPeriodo };
@@ -63,9 +98,14 @@ export const ViewFinanzas: React.FC = () => {
   const [, startTabTransition] = useTransition();
   const [segmento, setSegmento] = useState<SegmentoFinanzas>('TODOS');
   const [periodo, setPeriodo] = useState<PeriodoFinanzas>('MES_ACTUAL');
-  const [tipoCambioSunat, setTipoCambioSunat] = useState<number>(3.75);
-  const [fechaCotizacion, setFechaCotizacion] = useState<string>('Hoy, 09:00 AM');
+  const [tipoCambioSunat, setTipoCambioSunat] = useState<number>(DEFAULT_TIPO_CAMBIO.usd);
+  const [tipoCambioEur, setTipoCambioEur] = useState<number>(DEFAULT_TIPO_CAMBIO.eur);
+  const [fechaCotizacion, setFechaCotizacion] = useState<string>('Referencia local');
   const [actualizandoTC, setActualizandoTC] = useState(false);
+  const [tcManualPopoverAbierto, setTcManualPopoverAbierto] = useState(false);
+  const [tcUsdInput, setTcUsdInput] = useState<string>(DEFAULT_TIPO_CAMBIO.usd.toFixed(3));
+  const [tcEurInput, setTcEurInput] = useState<string>(DEFAULT_TIPO_CAMBIO.eur.toFixed(3));
+  const tcPopoverRef = useRef<HTMLDivElement>(null);
 
   // UI Optimista de Conciliación instantánea (0ms de latencia)
   const [optimisticConciliados, setOptimisticConciliados] = useState<Record<string, boolean>>({});
@@ -74,42 +114,101 @@ export const ViewFinanzas: React.FC = () => {
   const [tipoFlujo, setTipoFlujo] = useState<TipoFlujo>('TODOS');
   const [estadoFlujo, setEstadoFlujo] = useState<EstadoFlujo>('TODOS');
   const [busquedaTrx, setBusquedaTrx] = useState<string>('');
+  const [busquedaMovilAbierta, setBusquedaMovilAbierta] = useState(false);
+  const [soloPorDetallar, setSoloPorDetallar] = useState(false);
   const [filtrosPopoverAbierto, setFiltrosPopoverAbierto] = useState(false);
   const filtrosPopoverRef = useRef<HTMLDivElement>(null);
-  const [fabSpeedDialAbierto, setFabSpeedDialAbierto] = useState(false);
-  const fabSpeedDialRef = useRef<HTMLDivElement>(null);
+  const [esPantallaMovil, setEsPantallaMovil] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
   const deferredBusquedaTrx = useDeferredValue(busquedaTrx);
+
+  // Plantillas Rápidas de 1 Toque y Cola "Por detallar"
+  const [plantillasRapidas, setPlantillasRapidas] = useState<PlantillaGastoRapido[]>(DEFAULT_PLANTILLAS_GASTO);
+  const [plantillaActivaPago, setPlantillaActivaPago] = useState<PlantillaGastoRapido | null>(null);
+  const [modalGestionPlantillasAbierto, setModalGestionPlantillasAbierto] = useState(false);
+  const [modalRecurrenciasAbierto, setModalRecurrenciasAbierto] = useState(false);
+  const [alertasExpandido, setAlertasExpandido] = useState(false);
+  const [cuentaEstadoDesdeAlerta, setCuentaEstadoDesdeAlerta] = useState<CuentaFinancieraRecord | null>(null);
+  const [idsPorDetallar, setIdsPorDetallar] = useState<string[]>([]);
+  const recurrenciasMaterializadasRef = useRef(false);
+
+  // Materialización idempotente de pagos/ingresos fijos al montar (1 sola vez, no bloqueante)
+  useEffect(() => {
+    if (recurrenciasMaterializadasRef.current) return;
+    recurrenciasMaterializadasRef.current = true;
+    void materializarRecurrenciasPendientes().catch((err) => {
+      console.warn('[ViewFinanzas] Aviso en materialización de recurrencias:', err);
+    });
+  }, []);
+
+  useEffect(() => {
+    const handleResize = () => setEsPantallaMovil(window.innerWidth < 640);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  // Hidratar Plantillas Rápidas e IDs Por Detallar desde configuracion_usuario
+  useEffect(() => {
+    let activo = true;
+    obtenerConfiguracion<PlantillaGastoRapido[]>(PLANTILLAS_GASTO_CONFIG_KEY, DEFAULT_PLANTILLAS_GASTO)
+      .then((raw) => {
+        if (!activo) return;
+        setPlantillasRapidas(normalizarPlantillasGasto(raw));
+      })
+      .catch(() => {});
+
+    obtenerConfiguracion<string[]>(GASTOS_POR_DETALLAR_CONFIG_KEY, [])
+      .then((raw) => {
+        if (!activo) return;
+        setIdsPorDetallar(normalizarIdsPorDetallar(raw));
+      })
+      .catch(() => {});
+
+    const handlePorDetallarUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<string[]>).detail;
+      if (Array.isArray(detail)) {
+        setIdsPorDetallar(normalizarIdsPorDetallar(detail));
+      } else {
+        obtenerConfiguracion<string[]>(GASTOS_POR_DETALLAR_CONFIG_KEY, [])
+          .then((raw) => setIdsPorDetallar(normalizarIdsPorDetallar(raw)))
+          .catch(() => {});
+      }
+    };
+    window.addEventListener('pmo:por-detallar-updated', handlePorDetallarUpdated);
+    return () => {
+      activo = false;
+      window.removeEventListener('pmo:por-detallar-updated', handlePorDetallarUpdated);
+    };
+  }, []);
+
+  const handleGuardarPlantillasRapidas = useCallback(async (nuevas: PlantillaGastoRapido[]) => {
+    const norm = normalizarPlantillasGasto(nuevas);
+    setPlantillasRapidas(norm);
+    await guardarConfiguracion(PLANTILLAS_GASTO_CONFIG_KEY, norm);
+    void syncManager.syncPendingRecords().catch(() => {});
+  }, []);
+
+  const handleGastoRapidoRegistrado = useCallback(async (gastoId: string, marcarPorDetallar: boolean) => {
+    if (!marcarPorDetallar) return;
+    setIdsPorDetallar((prev) => {
+      const next = agregarIdPorDetallar(prev, gastoId);
+      void guardarConfiguracion(GASTOS_POR_DETALLAR_CONFIG_KEY, next)
+        .then(() => syncManager.syncPendingRecords().catch(() => {}));
+      return next;
+    });
+  }, []);
 
   const limpiarFiltros = useCallback(() => {
     setBusquedaTrx('');
+    setBusquedaMovilAbierta(false);
     setTipoFlujo('TODOS');
     setEstadoFlujo('TODOS');
     setSegmento('TODOS');
     setPeriodo('MES_ACTUAL');
+    setSoloPorDetallar(false);
     setFiltrosPopoverAbierto(false);
   }, []);
-
-  // Cierre LIFO con Escape y clic fuera del Speed-Dial móvil
-  useEffect(() => {
-    if (!fabSpeedDialAbierto) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setFabSpeedDialAbierto(false);
-      }
-    };
-    const handleClickOutside = (e: MouseEvent) => {
-      if (fabSpeedDialRef.current && !fabSpeedDialRef.current.contains(e.target as Node)) {
-        setFabSpeedDialAbierto(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown, true);
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown, true);
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [fabSpeedDialAbierto]);
 
   // Cierre LIFO con Escape y clic fuera del Popover Unificado de Filtros
   useEffect(() => {
@@ -148,7 +247,59 @@ export const ViewFinanzas: React.FC = () => {
   const [modalTechosAbierto, setModalTechosAbierto] = useState(false);
   const [gastoAEditar, setGastoAEditar] = useState<GastoRecord | null>(null);
   const [ingresoAEditar, setIngresoAEditar] = useState<IngresoRecord | null>(null);
+  const [cuotaAEditar, setCuotaAEditar] = useState<CuotaRecord | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  // Hidratar Tipo de Cambio persistido desde configuracion_usuario
+  useEffect(() => {
+    let activo = true;
+    obtenerConfiguracion<TipoCambioConfig>(TIPO_CAMBIO_CONFIG_KEY, DEFAULT_TIPO_CAMBIO)
+      .then((cfg) => {
+        if (!activo || !cfg) return;
+        const usdVal = Number(cfg.usd);
+        const eurVal = Number(cfg.eur);
+        if (Number.isFinite(usdVal) && usdVal > 0) {
+          setTipoCambioSunat(usdVal);
+          setTcUsdInput(usdVal.toFixed(3));
+        }
+        if (Number.isFinite(eurVal) && eurVal > 0) {
+          setTipoCambioEur(eurVal);
+          setTcEurInput(eurVal.toFixed(3));
+        }
+        if (cfg.updated_at) {
+          const dt = new Date(cfg.updated_at);
+          if (!Number.isNaN(dt.getTime())) {
+            setFechaCotizacion(dt.toLocaleString('es-PE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      activo = false;
+    };
+  }, []);
+
+  // Cierre LIFO con Escape y clic fuera del Popover de TC manual
+  useEffect(() => {
+    if (!tcManualPopoverAbierto) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setTcManualPopoverAbierto(false);
+      }
+    };
+    const handleClickOutside = (e: MouseEvent) => {
+      if (tcPopoverRef.current && !tcPopoverRef.current.contains(e.target as Node)) {
+        setTcManualPopoverAbierto(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [tcManualPopoverAbierto]);
 
   const { estaOculto, programarEliminacion, hiddenIdsSet } = useUndoDelete();
 
@@ -164,6 +315,9 @@ export const ViewFinanzas: React.FC = () => {
   const rawGastosLive = useLiveQuery(() => db.gastos.orderBy('fecha_gasto').reverse().toArray(), []) ?? [];
   const rawIngresosLive = useLiveQuery(() => db.ingresos.orderBy('fecha_ingreso').reverse().toArray(), []) ?? [];
   const rawCuotasLive = useLiveQuery(() => db.cuotas.orderBy('fecha_vencimiento').toArray(), []) ?? [];
+  const rawCuentasLive = useLiveQuery(() => db.cuentas_financieras.toArray(), []) ?? [];
+  const rawTransferenciasLive = useLiveQuery(() => db.transferencias_financieras.orderBy('fecha').reverse().toArray(), []) ?? [];
+  const rawReglasRecurrenciaLive = useLiveQuery(() => db.reglas_recurrencia_financiera.toArray(), []) ?? [];
   const rawProyectosLive = useLiveQuery(() => db.proyectos.toArray(), []) ?? [];
   const rawActividadesLive = useLiveQuery(() => db.actividades_personales.toArray(), []) ?? [];
 
@@ -184,17 +338,76 @@ export const ViewFinanzas: React.FC = () => {
   const proyectosRaw = useMemo(() => rawProyectosLive.filter((p) => !hiddenIdsSet.has(p.id) && (!p.codigo_legado || !hiddenIdsSet.has(p.codigo_legado)) && !estaOculto(p.id) && (!p.codigo_legado || !estaOculto(p.codigo_legado))), [rawProyectosLive, hiddenIdsSet, estaOculto]);
   const actividadesRaw = useMemo(() => rawActividadesLive.filter((a) => !hiddenIdsSet.has(a.id) && (!a.codigo_legado || !hiddenIdsSet.has(a.codigo_legado)) && !estaOculto(a.id) && (!a.codigo_legado || !estaOculto(a.codigo_legado))), [rawActividadesLive, hiddenIdsSet, estaOculto]);
 
-  // Actualización manual de TC SUNAT
-  const handleRefreshTC = () => {
+  // Actualización real de Tipo de Cambio (open.er-api.com con timeout 4s y fallback offline)
+  const handleRefreshTC = async () => {
+    if (actualizandoTC) return;
     setActualizandoTC(true);
-    setTimeout(() => {
-      // Simulación de consulta a SUNAT / SBS
-      const variacion = (Math.random() * 0.02 - 0.01);
-      const nuevoTC = Number((3.750 + variacion).toFixed(3));
-      setTipoCambioSunat(nuevoTC);
-      setFechaCotizacion(new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' }) + ' (Oficial SUNAT)');
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 4000);
+    try {
+      const resp = await fetch('https://open.er-api.com/v6/latest/USD', {
+        signal: controller.signal
+      });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const data = (await resp.json()) as { rates?: Record<string, number> };
+      const ratePen = Number(data?.rates?.PEN);
+      const rateEur = Number(data?.rates?.EUR);
+      if (!Number.isFinite(ratePen) || ratePen <= 0) {
+        throw new Error('Cotización PEN inválida');
+      }
+
+      const nuevoUsd = Number(ratePen.toFixed(3));
+      const nuevoEur = Number.isFinite(rateEur) && rateEur > 0
+        ? Number((ratePen / rateEur).toFixed(3))
+        : tipoCambioEur;
+      const nowIso = new Date().toISOString();
+
+      setTipoCambioSunat(nuevoUsd);
+      setTipoCambioEur(nuevoEur);
+      setTcUsdInput(nuevoUsd.toFixed(3));
+      setTcEurInput(nuevoEur.toFixed(3));
+      setFechaCotizacion(new Date(nowIso).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' }) + ' (API ER)');
+
+      await guardarConfiguracion<TipoCambioConfig>(TIPO_CAMBIO_CONFIG_KEY, {
+        usd: nuevoUsd,
+        eur: nuevoEur,
+        updated_at: nowIso
+      });
+      void syncManager.syncPendingRecords().catch(() => {});
+      setToastMsg(`Tipo de cambio actualizado: USD S/ ${nuevoUsd.toFixed(3)} · EUR S/ ${nuevoEur.toFixed(3)}`);
+    } catch {
+      setTcUsdInput(tipoCambioSunat.toFixed(3));
+      setTcEurInput(tipoCambioEur.toFixed(3));
+      setTcManualPopoverAbierto(true);
+      setToastMsg('Sin conexión para cotización automática. Puedes ajustar el TC manualmente.');
+    } finally {
+      window.clearTimeout(timeoutId);
       setActualizandoTC(false);
-    }, 600);
+    }
+  };
+
+  const handleGuardarTCManual = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const usdVal = Number(parseFloat(tcUsdInput).toFixed(3));
+    const eurVal = Number(parseFloat(tcEurInput).toFixed(3));
+    if (!Number.isFinite(usdVal) || usdVal <= 0 || !Number.isFinite(eurVal) || eurVal <= 0) {
+      setToastMsg('Ingresa valores numéricos válidos mayores a 0 para USD y EUR.');
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    setTipoCambioSunat(usdVal);
+    setTipoCambioEur(eurVal);
+    setFechaCotizacion(new Date(nowIso).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' }) + ' (Manual)');
+    setTcManualPopoverAbierto(false);
+    await guardarConfiguracion<TipoCambioConfig>(TIPO_CAMBIO_CONFIG_KEY, {
+      usd: usdVal,
+      eur: eurVal,
+      updated_at: nowIso
+    });
+    void syncManager.syncPendingRecords().catch(() => {});
+    setToastMsg(`TC guardado: USD S/ ${usdVal.toFixed(3)} · EUR S/ ${eurVal.toFixed(3)}`);
   };
 
   // Filtrado por segmento y periodo
@@ -242,12 +455,13 @@ export const ViewFinanzas: React.FC = () => {
   // CÁLCULOS 1: TOTALES FINANCIEROS CONSOLIDADOS O(N)
   // ==========================================
 
-  // 1. Acumulador O(N) de Gastos (Real, Pendientes, Hormiga, Posición Bimonetaria y Radar)
+  // 1. Acumulador O(N) de Gastos (Real, Pendientes, Hormiga, Posición Multimoneda Real y Radar)
   const totalesGastos = useMemo(() => {
     let real = 0;
     let pendientes = 0;
     let hormiga = 0;
     let usd = 0;
+    let eur = 0;
     let pen = 0;
     const mapaCat: Record<string, number> = {};
 
@@ -262,6 +476,14 @@ export const ViewFinanzas: React.FC = () => {
 
       if (esPagado) {
         real += montoPen;
+        // Desglose Multimoneda solo sobre montos reales conciliados (sin mezclar EUR en PEN)
+        if (g.moneda_original === 'USD') {
+          usd += montoOrig;
+        } else if (g.moneda_original === 'EUR') {
+          eur += montoOrig;
+        } else {
+          pen += (montoOrig || montoPen);
+        }
       } else if (est === 'PENDIENTE' || est === 'PROGRAMADO') {
         pendientes += montoPen;
       }
@@ -271,13 +493,6 @@ export const ViewFinanzas: React.FC = () => {
       const desc = (g.descripcion_gasto || '').toLowerCase();
       if ((montoPen > 0 && montoPen <= 25) || cat.includes('hormiga') || desc.includes('antojo') || desc.includes('snack') || desc.includes('café')) {
         hormiga += montoPen;
-      }
-
-      // Desglose Bimonetario
-      if (g.moneda_original === 'USD') {
-        usd += montoOrig;
-      } else {
-        pen += (montoOrig || montoPen);
       }
 
       // Radar de Categorías Críticas
@@ -295,6 +510,7 @@ export const ViewFinanzas: React.FC = () => {
       otrosGastosPendientes: pendientes,
       gastosHormiga: hormiga,
       gastosUSD: usd,
+      gastosEUR: eur,
       gastosPEN: pen,
       radarCategorias: radar
     };
@@ -307,11 +523,12 @@ export const ViewFinanzas: React.FC = () => {
     radarCategorias
   } = totalesGastos;
 
-  // 2. Acumulador O(N) de Ingresos (Real, Pendientes y Desglose Bimonetario)
+  // 2. Acumulador O(N) de Ingresos (Real, Pendientes y Desglose Multimoneda Real)
   const totalesIngresos = useMemo(() => {
     let real = 0;
     let pendientes = 0;
     let usd = 0;
+    let eur = 0;
     let pen = 0;
 
     for (const i of ingresosFiltrados) {
@@ -325,14 +542,15 @@ export const ViewFinanzas: React.FC = () => {
 
       if (esCobrado) {
         real += montoPen;
+        if (i.moneda_original === 'USD') {
+          usd += montoOrig;
+        } else if (i.moneda_original === 'EUR') {
+          eur += montoOrig;
+        } else {
+          pen += (montoOrig || montoPen);
+        }
       } else if (est === 'PENDIENTE' || est === 'PROGRAMADO') {
         pendientes += montoPen;
-      }
-
-      if (i.moneda_original === 'USD') {
-        usd += montoOrig;
-      } else {
-        pen += (montoOrig || montoPen);
       }
     }
 
@@ -340,6 +558,7 @@ export const ViewFinanzas: React.FC = () => {
       realIngresos: real,
       ingresosPendientes: pendientes,
       ingresosUSD: usd,
+      ingresosEUR: eur,
       ingresosPEN: pen
     };
   }, [ingresosFiltrados, optimisticConciliados]);
@@ -349,22 +568,37 @@ export const ViewFinanzas: React.FC = () => {
   // 3. Saldo en Mano Real Hoy
   const saldoEnManoReal = useMemo(() => realIngresos - realGastos, [realIngresos, realGastos]);
 
-  // 4. Compromisos y Cuotas Pendientes del Mes (Consolidado O(N) en un paso)
+  // 4. Compromisos y Cuotas Pendientes (Separación estricta: Periodo vs Deuda Total)
   const { cuotasPendientesMes, montoCuotasPendientes } = useMemo(() => {
-    const pendientes: typeof cuotasRaw = [];
-    let montoTotal = 0;
+    const hoy = new Date();
+    const mesHoy = hoy.getMonth();
+    const anioHoy = hoy.getFullYear();
+    const mesAnt = mesHoy === 0 ? 11 : mesHoy - 1;
+    const anioAnt = mesHoy === 0 ? anioHoy - 1 : anioHoy;
+
+    const pendientesPeriodo: CuotaRecord[] = [];
+    let montoPeriodo = 0;
+    let montoDeudaTotal = 0;
+
     for (const c of cuotasRaw) {
       const esPagado = optimisticConciliados[c.id] !== undefined
         ? optimisticConciliados[c.id]
         : (c.estado_cuota || '').toUpperCase() === 'PAGADO';
       if (!esPagado) {
-        pendientes.push(c);
-        const monto = Number(c.monto_cuota || 0);
-        montoTotal += (c.moneda === 'USD' ? monto * tipoCambioSunat : monto);
+        const montoPen = convertirAPen(Number(c.monto_cuota || 0), c.moneda, tipoCambioSunat, tipoCambioEur);
+        montoDeudaTotal += montoPen;
+        if (coincideFechaConPeriodo(c.fecha_vencimiento, periodo, mesHoy, anioHoy, mesAnt, anioAnt)) {
+          pendientesPeriodo.push(c);
+          montoPeriodo += montoPen;
+        }
       }
     }
-    return { cuotasPendientesMes: pendientes, montoCuotasPendientes: montoTotal };
-  }, [cuotasRaw, optimisticConciliados, tipoCambioSunat]);
+    return {
+      cuotasPendientesMes: pendientesPeriodo,
+      montoCuotasPendientes: montoPeriodo,
+      montoCuotasDeudaTotal: montoDeudaTotal
+    };
+  }, [cuotasRaw, optimisticConciliados, tipoCambioSunat, tipoCambioEur, periodo]);
 
   const totalCompromisosPendientes = useMemo(
     () => montoCuotasPendientes + otrosGastosPendientes,
@@ -377,21 +611,23 @@ export const ViewFinanzas: React.FC = () => {
     [saldoEnManoReal, ingresosPendientes, totalCompromisosPendientes]
   );
 
-  // 6. Posición Bimonetaria PEN/USD O(1)
+  // 6. Posición Multimoneda Real (PEN/USD/EUR) O(1)
   const posicionBimonetaria = useMemo(() => ({
     totalPEN: totalesIngresos.ingresosPEN - totalesGastos.gastosPEN,
-    totalUSD: totalesIngresos.ingresosUSD - totalesGastos.gastosUSD
+    totalUSD: totalesIngresos.ingresosUSD - totalesGastos.gastosUSD,
+    totalEUR: totalesIngresos.ingresosEUR - totalesGastos.gastosEUR
   }), [totalesIngresos, totalesGastos]);
 
   // ==========================================
   // CÁLCULOS 2: 5 BENTO CARDS DE SALUD FINANCIERA
   // ==========================================
 
-  // 1. Semáforo de Liquidez
+  // 1. Semáforo de Liquidez (dividido por los días reales del periodo seleccionado)
   const gastoDiarioPromedio = useMemo(() => {
     const totalEgresos = realGastos + totalCompromisosPendientes;
-    return totalEgresos > 0 ? totalEgresos / 30 : 1;
-  }, [realGastos, totalCompromisosPendientes]);
+    const diasPeriodo = calcularDiasDelPeriodo(periodo, new Date());
+    return totalEgresos > 0 ? totalEgresos / diasPeriodo : 1;
+  }, [realGastos, totalCompromisosPendientes, periodo]);
 
   const diasCobertura = useMemo(() => {
     if (saldoEnManoReal <= 0) return 0;
@@ -467,7 +703,7 @@ export const ViewFinanzas: React.FC = () => {
           entidad: c.entidad_financiera,
           fecha: fStr,
           diasRestantes: diffDias,
-          montoPen: c.moneda === 'USD' ? c.monto_cuota * tipoCambioSunat : c.monto_cuota,
+          montoPen: convertirAPen(Number(c.monto_cuota || 0), c.moneda, tipoCambioSunat, tipoCambioEur),
           raw: c
         });
       }
@@ -500,7 +736,7 @@ export const ViewFinanzas: React.FC = () => {
     }
 
     return items.sort((a, b) => a.diasRestantes - b.diasRestantes);
-  }, [cuotasRaw, gastosRaw, tipoCambioSunat, optimisticConciliados]);
+  }, [cuotasRaw, gastosRaw, tipoCambioSunat, tipoCambioEur, optimisticConciliados]);
 
   // ==========================================
   // CÁLCULOS 4: TRANSACCIONES UNIFICADAS (TAB 2)
@@ -642,7 +878,7 @@ export const ViewFinanzas: React.FC = () => {
     }
   };
 
-  // Conciliar cuota con UI Optimista instantánea (0ms)
+  // Conciliar cuota con UI Optimista instantánea (0ms) + creación idempotente de gasto PAGADO
   const handleToggleConciliarCuota = async (cuotaId: string, estadoActual: string) => {
     const estadoReal = (estadoActual || '').toUpperCase() === 'PAGADO';
     const nuevoEstado = !estadoReal;
@@ -655,6 +891,37 @@ export const ViewFinanzas: React.FC = () => {
         updated_at: new Date().toISOString(),
         sync_status: 'pending'
       });
+
+      if (nuevoEstado) {
+        const cuota = await db.cuotas.get(cuotaId);
+        if (cuota) {
+          const gastoExistente = await db.gastos
+            .filter((g) => g.id_origen_vinculado === cuota.id && (g.tipo_origen || '').toUpperCase() === 'CUOTA')
+            .first();
+          if (!gastoExistente) {
+            const monedaOrig = cuota.moneda === 'USD' ? 'USD' : 'PEN';
+            const tcAplicado = monedaOrig === 'USD' ? tipoCambioSunat : 1;
+            const montoPen = convertirAPen(Number(cuota.monto_cuota || 0), monedaOrig, tipoCambioSunat, tipoCambioEur);
+            await crearGastoDetallado({
+              tipo_origen: 'CUOTA',
+              id_origen_vinculado: cuota.id,
+              cuenta_id: cuota.cuenta_id ?? null,
+              categoria_gasto: 'Cuotas y Créditos',
+              descripcion_gasto: `Cuota ${cuota.numero_cuota}/${cuota.total_cuotas} - ${cuota.entidad_financiera}`,
+              moneda_original: monedaOrig,
+              monto_original: Number(cuota.monto_cuota || 0),
+              tipo_cambio: tcAplicado,
+              monto_pen: montoPen,
+              fecha_gasto: formatFechaIsoLocal(new Date()),
+              estado_pago: 'PAGADO',
+              metodo_pago: 'Transferencia Bancaria',
+              agendar_calendar: false,
+              agendado_calendar: 'No'
+            });
+          }
+        }
+      }
+
       void syncManager.sincronizarTodo().catch(() => {});
     } catch {
       // Rollback
@@ -728,9 +995,92 @@ export const ViewFinanzas: React.FC = () => {
     }
   };
 
-  // Saneamiento de cuotas
+  // Editar y Eliminar Cuotas (con búfer Undo)
+  const handleEditarCuota = useCallback((cuota: CuotaRecord) => {
+    setCuotaAEditar(cuota);
+    setModalCuotaAbierto(true);
+  }, []);
+
+  const handleEliminarCuota = useCallback((cuota: CuotaRecord) => {
+    programarEliminacion({
+      tabla: 'cuotas',
+      id: cuota.id,
+      idsSecundarios: cuota.codigo_legado ? [cuota.codigo_legado] : [],
+      etiqueta: `Cuota ${cuota.numero_cuota}/${cuota.total_cuotas} - ${cuota.entidad_financiera}`,
+      tipo: 'CUOTA',
+      commit: async () => {
+        await eliminarCuota(cuota.id);
+      }
+    });
+  }, [programarEliminacion]);
+
+  // Saneamiento real de cuotas: estados vencidos, montos/monedas inválidas e id_credito_padre
   const handleSanearCuotas = async () => {
-    setToastMsg('Sincronización y saneamiento de planes de crédito completada con éxito.');
+    const todas = await db.cuotas.toArray();
+    const hoyIso = formatFechaIsoLocal(new Date());
+    const nowIso = new Date().toISOString();
+    const padresPorFirma = new Map<string, string>();
+    let corregidas = 0;
+
+    for (const c of todas) {
+      if (c.id_credito_padre) {
+        const firma = `${(c.entidad_financiera || '').trim().toLowerCase()}|${c.total_cuotas}`;
+        if (!padresPorFirma.has(firma)) {
+          padresPorFirma.set(firma, c.id_credito_padre);
+        }
+      }
+    }
+
+    for (const c of todas) {
+      const cambios: Partial<CuotaRecord> = {};
+      const estadoUpper = (c.estado_cuota || '').toUpperCase();
+      const fechaVenc = (c.fecha_vencimiento || '').split('T')[0];
+
+      if (estadoUpper !== 'PAGADO') {
+        if (fechaVenc && fechaVenc < hoyIso && estadoUpper !== 'VENCIDO') {
+          cambios.estado_cuota = 'VENCIDO';
+        } else if ((!fechaVenc || fechaVenc >= hoyIso) && estadoUpper === 'VENCIDO') {
+          cambios.estado_cuota = 'PENDIENTE';
+        } else if (estadoUpper !== 'PENDIENTE' && estadoUpper !== 'VENCIDO') {
+          cambios.estado_cuota = 'PENDIENTE';
+        }
+      }
+
+      const montoNum = Number(c.monto_cuota);
+      if (!Number.isFinite(montoNum) || montoNum < 0) {
+        cambios.monto_cuota = 0;
+      }
+
+      if (c.moneda !== 'PEN' && c.moneda !== 'USD') {
+        cambios.moneda = 'PEN';
+      }
+
+      if (!c.id_credito_padre) {
+        const firma = `${(c.entidad_financiera || '').trim().toLowerCase()}|${c.total_cuotas}`;
+        let padreId = padresPorFirma.get(firma);
+        if (!padreId) {
+          padreId = generateSafeUUID();
+          padresPorFirma.set(firma, padreId);
+        }
+        cambios.id_credito_padre = padreId;
+      }
+
+      if (Object.keys(cambios).length > 0) {
+        await db.cuotas.update(c.id, {
+          ...cambios,
+          updated_at: nowIso,
+          sync_status: 'pending'
+        });
+        corregidas += 1;
+      }
+    }
+
+    if (corregidas > 0) {
+      void syncManager.syncPendingRecords().catch(() => {});
+      setToastMsg(`Saneamiento completado: ${corregidas} ${corregidas === 1 ? 'cuota corregida' : 'cuotas corregidas'}.`);
+    } else {
+      setToastMsg('Auditoría de cuotas completada: 0 incidencias detectadas.');
+    }
   };
 
   // Matriz canónica de configuración de pestañas reordenada
@@ -752,10 +1102,10 @@ export const ViewFinanzas: React.FC = () => {
     },
     {
       id: 'cuotas',
-      etiqueta: 'Cuotas',
-      tituloCompleto: 'Cuotas / Deudas Bancarias',
+      etiqueta: 'Cuentas y Cuotas',
+      tituloCompleto: 'Cuentas, Tarjetas y Cuotas Bancarias',
       icono: CreditCard,
-      badge: cuotasRaw.length,
+      badge: cuotasRaw.length + rawCuentasLive.filter((c) => c.activa !== false).length,
       colorBadge: 'bg-violet-500/15 text-violet-300 border-violet-500/30'
     },
     {
@@ -766,16 +1116,99 @@ export const ViewFinanzas: React.FC = () => {
     },
     {
       id: 'general',
-      etiqueta: 'General',
-      tituloCompleto: 'Vista General y KPIs',
+      etiqueta: 'Flujo y Salud',
+      tituloCompleto: 'Flujo de Caja y Salud Financiera',
       icono: TrendingUp
     }
-  ], [gastosFiltrados.length, ingresosFiltrados.length, cuotasRaw.length]);
+  ], [gastosFiltrados.length, ingresosFiltrados.length, cuotasRaw.length, rawCuentasLive]);
+
+  const idsPorDetallarSet = useMemo(() => new Set(idsPorDetallar), [idsPorDetallar]);
+
+  const gastosPorDetallarActivosCount = useMemo(
+    () => gastosRaw.reduce((acc, g) => acc + (idsPorDetallarSet.has(g.id) ? 1 : 0), 0),
+    [gastosRaw, idsPorDetallarSet]
+  );
+
+  const transaccionesVisibles = useMemo(() => {
+    if (!soloPorDetallar) return transaccionesUnificadas;
+    return transaccionesUnificadas.filter((t) => t.tipo === 'GASTO' && idsPorDetallarSet.has(t.id));
+  }, [transaccionesUnificadas, soloPorDetallar, idsPorDetallarSet]);
+
+  const gruposTransaccionesDia = useMemo(
+    () => agruparTransaccionesPorDia(transaccionesVisibles, formatFechaIsoLocal(new Date())),
+    [transaccionesVisibles]
+  );
+
+  const filasFlujoMensualAlertas = useMemo(
+    () =>
+      calcularFlujoCajaPorPeriodos({
+        granularidad: 'MENSUAL',
+        saldoLiquidoActualPen: saldoEnManoReal,
+        gastos: gastosRaw,
+        ingresos: ingresosRaw,
+        cuotas: cuotasRaw,
+        cuentas: rawCuentasLive,
+        tcUsd: tipoCambioSunat,
+        tcEur: tipoCambioEur
+      }),
+    [saldoEnManoReal, gastosRaw, ingresosRaw, cuotasRaw, rawCuentasLive, tipoCambioSunat, tipoCambioEur]
+  );
+
+  const alertasProactivas = useMemo(
+    () =>
+      generarAlertasFinancierasProactivas({
+        gastos: gastosRaw,
+        ingresos: ingresosRaw,
+        cuotas: cuotasRaw,
+        cuentas: rawCuentasLive,
+        transferencias: rawTransferenciasLive,
+        techos: obtenerTechosConfigurados(),
+        filasFlujoMensual: filasFlujoMensualAlertas,
+        tcUsd: tipoCambioSunat,
+        tcEur: tipoCambioEur
+      }),
+    [
+      gastosRaw,
+      ingresosRaw,
+      cuotasRaw,
+      rawCuentasLive,
+      rawTransferenciasLive,
+      filasFlujoMensualAlertas,
+      tipoCambioSunat,
+      tipoCambioEur
+    ]
+  );
+
+  const handleAccionAlerta = useCallback((alerta: AlertaFinanciera) => {
+    setAlertasExpandido(false);
+    if (alerta.tipo === 'TARJETA_CORTE_PAGO' && alerta.entidadId) {
+      const cuentaMatch = rawCuentasLive.find((c) => c.id === alerta.entidadId);
+      if (cuentaMatch) {
+        setCuentaEstadoDesdeAlerta(cuentaMatch);
+        return;
+      }
+    }
+    if (alerta.accionDestino === 'PRESUPUESTOS') {
+      startTabTransition(() => setTabActiva('presupuesto'));
+    } else if (alerta.accionDestino === 'CUENTAS_CUOTAS') {
+      startTabTransition(() => setTabActiva('cuotas'));
+    } else if (alerta.accionDestino === 'MOVIMIENTOS') {
+      startTabTransition(() => {
+        setTabActiva('transacciones');
+        setEstadoFlujo('PROGRAMADO');
+      });
+    } else {
+      startTabTransition(() => setTabActiva('general'));
+    }
+  }, [rawCuentasLive]);
+
+  const alertasResumenCount = alertasProactivas.length;
 
   const filtrosSecundariosActivosCount =
     (segmento !== 'TODOS' ? 1 : 0) +
     (tipoFlujo !== 'TODOS' ? 1 : 0) +
-    (estadoFlujo !== 'TODOS' ? 1 : 0);
+    (estadoFlujo !== 'TODOS' ? 1 : 0) +
+    (soloPorDetallar ? 1 : 0);
 
   const hayFiltrosActivos =
     Boolean(busquedaTrx.trim()) ||
@@ -788,13 +1221,176 @@ export const ViewFinanzas: React.FC = () => {
       className="flex-1 bg-[#040711] flex flex-col w-full h-full overflow-y-auto overscroll-contain pb-24 md:pb-8 transition-colors duration-200 custom-scrollbar select-none"
     >
       {/* ================================================================= */}
-      {/* TOOLBAR EJECUTIVA UNIFICADA DE FINANZAS (REQ-UX-FINANZAS-01)      */}
+      {/* TOOLBAR EJECUTIVA UNIFICADA DE FINANZAS (1 FILA MÓVIL + DESKTOP)  */}
       {/* ================================================================= */}
       <header className="shrink-0 sticky top-0 z-30 overflow-visible bg-[#040711] border-b border-white/[0.06]">
+        {/* FILA COMPACTA MÓVIL (<640px): Periodo + Buscar + Filtros + TC */}
+        <div
+          role="toolbar"
+          aria-label="Barra móvil de herramientas de Finanzas"
+          className="flex sm:hidden items-center justify-between gap-1.5 h-11 px-2.5 overflow-visible"
+        >
+          <select
+            aria-label="Periodo financiero móvil"
+            value={periodo}
+            onChange={(e) => setPeriodo(e.target.value as PeriodoFinanzas)}
+            className="h-8 max-w-[138px] pl-2 pr-5 text-xs bg-white/[0.04] border border-white/[0.08] rounded-lg outline-none text-slate-200 font-medium font-mono tabular-nums cursor-pointer"
+          >
+            <option value="MES_ACTUAL" className="bg-[#0B1221] text-slate-200">Mes Actual</option>
+            <option value="MES_ANTERIOR" className="bg-[#0B1221] text-slate-200">Mes Anterior</option>
+            <option value="ULTIMOS_3_MESES" className="bg-[#0B1221] text-slate-200">3 Meses</option>
+            <option value="ANIO_ACTUAL" className="bg-[#0B1221] text-slate-200">Año Actual</option>
+            <option value="TODOS" className="bg-[#0B1221] text-slate-200">Todos</option>
+          </select>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setBusquedaMovilAbierta((prev) => !prev)}
+              aria-label="Buscar movimientos"
+              aria-expanded={busquedaMovilAbierta}
+              className={`h-8 w-8 rounded-lg flex items-center justify-center transition cursor-pointer border ${
+                busquedaMovilAbierta || busquedaTrx
+                  ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                  : 'text-slate-400 hover:text-slate-200 bg-white/[0.03] border-white/[0.06]'
+              }`}
+            >
+              <Search className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFiltrosPopoverAbierto((prev) => !prev)}
+              aria-expanded={filtrosPopoverAbierto}
+              aria-label="Filtros financieros"
+              className={`h-8 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer border ${
+                filtrosSecundariosActivosCount > 0 ? 'px-2' : 'w-8'
+              } ${
+                filtrosPopoverAbierto || filtrosSecundariosActivosCount > 0
+                  ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                  : 'text-slate-400 hover:text-slate-200 bg-white/[0.03] border-white/[0.06]'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              {filtrosSecundariosActivosCount > 0 && (
+                <span className="font-mono tabular-nums text-[10px] font-bold">
+                  {filtrosSecundariosActivosCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleRefreshTC}
+              aria-label={`Tipo de cambio USD ${tipoCambioSunat.toFixed(3)}`}
+              className="h-8 px-2 rounded-lg bg-white/[0.03] border border-white/[0.06] text-amber-400 text-[11px] font-mono tabular-nums font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${actualizandoTC ? 'animate-spin' : ''}`}
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <span>{tipoCambioSunat.toFixed(2)}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Buscador inline desplegable en móvil */}
+        {busquedaMovilAbierta && (
+          <div className="sm:hidden px-2.5 pb-2">
+            <div className="relative flex items-center bg-[#0D1526] border border-sky-500/35 rounded-lg h-9">
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 pointer-events-none" strokeWidth={1.75} aria-hidden="true" />
+              <input
+                type="text"
+                autoFocus
+                value={busquedaTrx}
+                onChange={(e) => setBusquedaTrx(e.target.value)}
+                placeholder="Buscar gasto, ingreso o categoría..."
+                className="w-full h-full bg-transparent text-slate-200 placeholder-slate-500 text-xs pl-8 pr-8 outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setBusquedaTrx('');
+                  setBusquedaMovilAbierta(false);
+                }}
+                aria-label="Cerrar buscador"
+                className="h-7 w-7 rounded flex items-center justify-center absolute right-1 text-slate-400 hover:text-slate-100 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Navegación + Acciones rápidas móvil (<640px) sin FAB colisionante */}
+        <div className="flex sm:hidden items-center justify-between gap-2 px-2.5 pb-2 border-t border-white/[0.04] pt-1.5">
+          <div
+            role="tablist"
+            aria-label="Pestañas móviles de Finanzas"
+            className="flex items-center gap-1 overflow-x-auto scrollbar-none min-w-0 flex-1"
+          >
+            {PESTANAS_FINANZAS.map((tab) => {
+              const estaActiva = tabActiva === tab.id;
+              return (
+                <button
+                  key={`mob-${tab.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={estaActiva}
+                  onClick={() => startTabTransition(() => setTabActiva(tab.id))}
+                  className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer border ${
+                    estaActiva
+                      ? 'bg-sky-500/15 text-sky-200 border-sky-500/35'
+                      : 'text-slate-400 border-transparent hover:text-slate-200'
+                  }`}
+                >
+                  {tab.etiqueta}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            {tabActiva === 'cuotas' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setCuotaAEditar(null);
+                  setModalCuotaAbierto(true);
+                }}
+                className="h-8 px-2.5 rounded-lg bg-violet-500/15 text-violet-300 border border-violet-500/30 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Plan</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setModalGastoAbierto(true)}
+                  className="h-8 px-2 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[11px] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Gasto</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModalIngresoAbierto(true)}
+                  className="h-8 px-2 rounded-lg bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[11px] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Ingreso</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* TOOLBAR DESKTOP / TABLET (>=640px) INTACTA */}
         <div
           role="toolbar"
           aria-label="Barra de herramientas de Finanzas y Gobernanza"
-          className="min-h-[44px] sm:h-12 px-3 sm:px-5 py-1.5 sm:py-0 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 overflow-visible relative"
+          className="hidden sm:flex min-h-[44px] sm:h-12 px-3 sm:px-5 py-1.5 sm:py-0 flex-wrap xl:flex-nowrap items-center justify-between gap-2 overflow-visible relative"
         >
           {/* Zona Izquierda: Identidad Minimalista + Separador + Subpestañas Segmentadas */}
           <div
@@ -946,12 +1542,12 @@ export const ViewFinanzas: React.FC = () => {
                 )}
               </button>
 
-              {filtrosPopoverAbierto && (
+              {filtrosPopoverAbierto && !esPantallaMovil && (
                 <div
                   id="popover-filtros-unificados-finanzas"
                   role="dialog"
                   aria-label="Filtros de finanzas"
-                  className="absolute right-0 top-full mt-1.5 z-[9990] w-[340px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
+                  className="absolute right-0 top-full mt-1.5 z-[9990] w-[340px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none"
                 >
                   {/* Cabecera del Popover */}
                   <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">
@@ -1133,25 +1729,91 @@ export const ViewFinanzas: React.FC = () => {
               </button>
             )}
 
-            {/* Utilidad Secundaria Ghost: Tipo de Cambio SUNAT */}
-            <button
-              type="button"
-              onClick={handleRefreshTC}
-              title={`Actualizar tipo de cambio oficial SUNAT / SBS. Última cotización: ${fechaCotizacion}`}
-              aria-label={`Tipo de cambio SUNAT ${tipoCambioSunat.toFixed(3)}`}
-              className="h-7 px-2 rounded-lg text-slate-400 hover:text-slate-200 bg-transparent hover:bg-white/[0.06] text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
-            >
-              <span id="icon-refresh-tc" className="transition-transform duration-300 flex items-center">
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${actualizandoTC ? 'animate-spin text-amber-400' : 'text-slate-400'}`}
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-              </span>
-              <span id="btn-label-tc" className="font-mono tabular-nums text-[11px] text-amber-400 font-semibold">
-                {tipoCambioSunat.toFixed(3)}
-              </span>
-            </button>
+            {/* Utilidad Secundaria Ghost: Tipo de Cambio Real + Edición Manual Offline */}
+            <div ref={tcPopoverRef} className="relative flex items-center shrink-0">
+              <button
+                type="button"
+                onClick={handleRefreshTC}
+                title={`Actualizar tipo de cambio (open.er-api). Última cotización: ${fechaCotizacion}`}
+                aria-label={`Tipo de cambio USD ${tipoCambioSunat.toFixed(3)}`}
+                className="h-7 pl-2 pr-1.5 rounded-l-lg text-slate-400 hover:text-slate-200 bg-transparent hover:bg-white/[0.06] text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+              >
+                <span id="icon-refresh-tc" className="transition-transform duration-300 flex items-center">
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${actualizandoTC ? 'animate-spin text-amber-400' : 'text-slate-400'}`}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                </span>
+                <span id="btn-label-tc" className="font-mono tabular-nums text-[11px] text-amber-400 font-semibold">
+                  {tipoCambioSunat.toFixed(3)}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTcUsdInput(tipoCambioSunat.toFixed(3));
+                  setTcEurInput(tipoCambioEur.toFixed(3));
+                  setTcManualPopoverAbierto((prev) => !prev);
+                }}
+                title="Editar tipo de cambio manualmente (USD / EUR)"
+                aria-label="Editar tipo de cambio manualmente"
+                className="h-7 w-6 rounded-r-lg text-slate-500 hover:text-amber-300 bg-transparent hover:bg-white/[0.06] inline-flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+              >
+                <Pencil className="w-3 h-3" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+
+              {tcManualPopoverAbierto && (
+                <form
+                  onSubmit={handleGuardarTCManual}
+                  role="dialog"
+                  aria-label="Editar tipo de cambio"
+                  className="absolute right-0 top-full mt-1.5 z-[9990] w-60 bg-[#0B1221]/95 backdrop-blur-xl border border-slate-800/80 rounded-xl shadow-2xl shadow-black/50 p-3 space-y-2.5 text-xs text-slate-200"
+                >
+                  <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
+                    <span className="font-semibold text-slate-100">Tipo de Cambio Manual</span>
+                    <button
+                      type="button"
+                      onClick={() => setTcManualPopoverAbierto(false)}
+                      className="text-slate-400 hover:text-white cursor-pointer"
+                      aria-label="Cerrar editor de tipo de cambio"
+                    >
+                      <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">USD → PEN</label>
+                      <input
+                        type="number"
+                        step="0.001"
+                        min="0.001"
+                        value={tcUsdInput}
+                        onChange={(e) => setTcUsdInput(e.target.value)}
+                        className="w-full h-8 px-2 rounded-lg bg-[#040711] border border-slate-800 text-amber-300 font-mono tabular-nums font-bold outline-none focus:border-sky-500/50"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">EUR → PEN</label>
+                      <input
+                        type="number"
+                        step="0.001"
+                        min="0.001"
+                        value={tcEurInput}
+                        onChange={(e) => setTcEurInput(e.target.value)}
+                        className="w-full h-8 px-2 rounded-lg bg-[#040711] border border-slate-800 text-sky-300 font-mono tabular-nums font-bold outline-none focus:border-sky-500/50"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    className="w-full h-8 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 font-semibold transition cursor-pointer"
+                  >
+                    Guardar TC
+                  </button>
+                </form>
+              )}
+            </div>
 
             <span
               role="separator"
@@ -1187,10 +1849,46 @@ export const ViewFinanzas: React.FC = () => {
       </header>
 
       {/* ================================================================= */}
-      {/* RESUMEN FINANCIERO 2X2 EN MÓVIL (< md) / 4 COLUMNAS EN DESKTOP    */}
+      {/* MICRO-STRIP MÓVIL (<640px) + RESUMEN 4 COLUMNAS EN DESKTOP        */}
       {/* ================================================================= */}
-      <div id="finanzas-resumen-kpi" className="px-2 sm:px-6 pt-2 sm:pt-4 shrink-0">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 p-2 sm:p-0">
+      <div id="finanzas-resumen-kpi" className="px-2.5 sm:px-6 pt-2 sm:pt-4 shrink-0">
+        {/* Micro-Strip 1 Fila Compacta en Móvil (<640px) */}
+        <div
+          id="finanzas-micro-strip-movil"
+          className="flex sm:hidden items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#0D1526] border border-slate-800/70"
+        >
+          <div className="min-w-0">
+            <span className="block text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+              Liquidez Real Hoy
+            </span>
+            <span className={`text-sm font-mono tabular-nums font-bold truncate block ${saldoEnManoReal >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              S/ {saldoEnManoReal.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          </div>
+          <span className="w-px h-7 bg-slate-800/80 shrink-0" aria-hidden="true" />
+          <div className="min-w-0">
+            <span className="block text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+              Balance Mes
+            </span>
+            <span className={`text-sm font-mono tabular-nums font-bold truncate block ${saldoProyectadoFinMes >= 0 ? 'text-sky-400' : 'text-rose-400'}`}>
+              S/ {saldoProyectadoFinMes.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          </div>
+          {alertasResumenCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setAlertasExpandido((prev) => !prev)}
+              title="Expandir centro de alertas financieras"
+              className="shrink-0 h-7 px-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-mono tabular-nums font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <AlertTriangle className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>{alertasResumenCount}</span>
+            </button>
+          )}
+        </div>
+
+        {/* 4 Columnas Ejecutivas en Tablet/Desktop (>=640px) */}
+        <div className="hidden sm:grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {[
             {
               id: 'resumen-fin-ingresos',
@@ -1259,17 +1957,80 @@ export const ViewFinanzas: React.FC = () => {
         </div>
       </div>
 
+      {/* CENTRO DE ALERTAS PROACTIVAS COLAPSABLE */}
+      <CentroAlertasFinancieras
+        alertas={alertasProactivas}
+        expandido={alertasExpandido}
+        onToggleExpandido={() => setAlertasExpandido((prev) => !prev)}
+        onAccionAlerta={handleAccionAlerta}
+      />
+
       {/* ================================================================= */}
       {/* PESTAÑA 1: TRANSACCIONES (COEXISTENCIA REAL VS PROGRAMADO)         */}
       {/* ================================================================= */}
       {tabActiva === 'transacciones' && (
         <div id="vista-fin-tab-transacciones" className="tab-fin-view p-2.5 sm:p-4 md:p-6 space-y-3 sm:space-y-4 flex-1">
-          {/* CONTENEDOR DE TARJETAS TRANSACCIONALES */}
-          <div id="lista-transacciones-unificada" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 pb-8">
-            {transaccionesUnificadas.length === 0 ? (
+          {/* Quick-Pay Strip + Acceso compacto a Pagos Fijos / Suscripciones */}
+          <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0">
+              <QuickPayStrip
+                plantillas={plantillasRapidas}
+                onSeleccionarPlantilla={(tpl) => setPlantillaActivaPago(tpl)}
+                onAbrirGestion={() => setModalGestionPlantillasAbierto(true)}
+              />
+            </div>
+            <button
+              type="button"
+              id="btn-abrir-gestor-fijos"
+              onClick={() => setModalRecurrenciasAbierto(true)}
+              className="shrink-0 min-h-[40px] px-3 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 border border-violet-500/35 text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer mb-1"
+              title="Gestionar pagos fijos, suscripciones e ingresos recurrentes"
+            >
+              <Repeat className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>Fijos</span>
+              <span className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200 border border-violet-500/30">
+                {rawReglasRecurrenciaLive.filter((r) => r.activa).length}
+              </span>
+            </button>
+          </div>
+
+          {/* Chip de filtro rápido "Por detallar (N)" cuando existen gastos pendientes de detalle */}
+          {gastosPorDetallarActivosCount > 0 && (
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                id="chip-filtro-por-detallar"
+                onClick={() => setSoloPorDetallar((prev) => !prev)}
+                className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer border ${
+                  soloPorDetallar
+                    ? 'bg-sky-500/20 text-sky-200 border-sky-500/40'
+                    : 'bg-[#0D1526] text-slate-300 hover:text-sky-300 border-slate-800/80 hover:border-sky-500/35'
+                }`}
+              >
+                <FileEdit className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>Por detallar</span>
+                <span className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                  {gastosPorDetallarActivosCount}
+                </span>
+              </button>
+              {soloPorDetallar && (
+                <button
+                  type="button"
+                  onClick={() => setSoloPorDetallar(false)}
+                  className="text-[11px] text-slate-400 hover:text-slate-200 underline cursor-pointer"
+                >
+                  Mostrar todos
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* CONTENEDOR DE TARJETAS TRANSACCIONALES AGRUPADAS POR DÍA */}
+          <div id="lista-transacciones-unificada" className="space-y-5 pb-8">
+            {transaccionesVisibles.length === 0 ? (
               <div
                 id="empty-state-transacciones"
-                className="col-span-full portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-10 px-6 text-center max-w-md mx-auto w-full my-4"
+                className="portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-10 px-6 text-center max-w-md mx-auto w-full my-4"
               >
                 {hayFiltrosActivos ? (
                   <Search className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
@@ -1303,7 +2064,7 @@ export const ViewFinanzas: React.FC = () => {
                     <button
                       type="button"
                       onClick={limpiarFiltros}
-                      className="h-8 px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+                      className="h-9 px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
                     >
                       <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
                       <span>Limpiar filtros</span>
@@ -1313,7 +2074,7 @@ export const ViewFinanzas: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setModalGastoAbierto(true)}
-                        className="h-8 px-3.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+                        className="h-9 px-3.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
                         <span>Gasto</span>
@@ -1321,7 +2082,7 @@ export const ViewFinanzas: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setModalIngresoAbierto(true)}
-                        className="h-8 px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+                        className="h-9 px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
                         <span>Ingreso</span>
@@ -1334,7 +2095,7 @@ export const ViewFinanzas: React.FC = () => {
                       type="button"
                       id="btn-ver-todos-periodos"
                       onClick={() => setPeriodo('TODOS')}
-                      className="h-8 px-3 rounded-lg bg-[#040711]/70 hover:bg-slate-800/70 border border-slate-800/80 hover:border-sky-500/40 text-slate-300 hover:text-sky-300 text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5 font-mono tabular-nums"
+                      className="h-9 px-3 rounded-lg bg-[#040711]/70 hover:bg-slate-800/70 border border-slate-800/80 hover:border-sky-500/40 text-slate-300 hover:text-sky-300 text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5 font-mono tabular-nums"
                     >
                       <Layers className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
                       <span className="font-sans">Ver todos ({totalTransaccionesOtrosPeriodos})</span>
@@ -1343,40 +2104,74 @@ export const ViewFinanzas: React.FC = () => {
                 </div>
               </div>
             ) : (
-              <AnimatePresence mode="popLayout" initial={false}>
-                {transaccionesUnificadas.map((trx) => (
-                  <motion.div
-                    key={`${trx.tipo}-${trx.id}`}
-                    layout="position"
-                    initial={{ opacity: 1, scale: 1 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{
-                      opacity: 0,
-                      scale: 0.92,
-                      height: 0,
-                      marginTop: 0,
-                      marginBottom: 0,
-                      paddingTop: 0,
-                      paddingBottom: 0,
-                      transition: {
-                        type: 'spring',
-                        stiffness: 500,
-                        damping: 40,
-                        mass: 1
-                      }
-                    }}
-                    transition={{ duration: 0.15, ease: 'easeOut' }}
-                    className="overflow-hidden"
-                  >
-                    <TarjetaTransaccion
-                      trx={trx}
-                      onToggleConciliar={handleToggleConciliar}
-                      onEditar={handleEditarTrx}
-                      onEliminar={handleEliminarTrx}
-                    />
-                  </motion.div>
-                ))}
-              </AnimatePresence>
+              gruposTransaccionesDia.map((grupo) => (
+                <section key={grupo.clave} className="space-y-2.5">
+                  <div className="sticky top-[88px] sm:top-12 z-10 flex items-center justify-between gap-2 py-1.5 px-2.5 rounded-lg bg-[#040711]/95 backdrop-blur-md border border-slate-800/60">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          grupo.clave === 'PROGRAMADOS'
+                            ? 'bg-amber-400'
+                            : grupo.clave === 'HOY'
+                              ? 'bg-sky-400'
+                              : 'bg-slate-500'
+                        }`}
+                      />
+                      <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-300 truncate">
+                        {grupo.titulo}
+                      </h3>
+                      <span className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-400">
+                        {grupo.conteo}
+                      </span>
+                    </div>
+                    <span
+                      className={`text-[11px] font-mono tabular-nums font-bold shrink-0 ${
+                        grupo.subtotalNetoPen >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {grupo.subtotalNetoPen >= 0 ? '+' : '-'}S/ {Math.abs(grupo.subtotalNetoPen).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    <AnimatePresence mode="popLayout" initial={false}>
+                      {grupo.items.map((trx) => (
+                        <motion.div
+                          key={`${trx.tipo}-${trx.id}`}
+                          layout="position"
+                          initial={{ opacity: 1, scale: 1 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{
+                            opacity: 0,
+                            scale: 0.92,
+                            height: 0,
+                            marginTop: 0,
+                            marginBottom: 0,
+                            paddingTop: 0,
+                            paddingBottom: 0,
+                            transition: {
+                              type: 'spring',
+                              stiffness: 500,
+                              damping: 40,
+                              mass: 1
+                            }
+                          }}
+                          transition={{ duration: 0.15, ease: 'easeOut' }}
+                          className="overflow-hidden"
+                        >
+                          <TarjetaTransaccion
+                            trx={trx}
+                            porDetallar={trx.tipo === 'GASTO' && idsPorDetallarSet.has(trx.id)}
+                            onToggleConciliar={handleToggleConciliar}
+                            onEditar={handleEditarTrx}
+                            onEliminar={handleEliminarTrx}
+                          />
+                        </motion.div>
+                      ))}
+                    </AnimatePresence>
+                  </div>
+                </section>
+              ))
             )}
           </div>
         </div>
@@ -1388,11 +2183,22 @@ export const ViewFinanzas: React.FC = () => {
       {tabActiva === 'cuotas' && (
         <TabControlCuotas
           cuotasRaw={cuotasRaw}
+          cuentasRaw={rawCuentasLive}
+          transferenciasRaw={rawTransferenciasLive}
+          gastosRaw={gastosRaw}
+          ingresosRaw={ingresosRaw}
           montoCuotasPendientes={montoCuotasPendientes}
+          tipoCambioUsd={tipoCambioSunat}
+          tipoCambioEur={tipoCambioEur}
           optimisticConciliados={optimisticConciliados}
           onSanearCuotas={handleSanearCuotas}
-          onAbrirModalNuevaCuota={() => setModalCuotaAbierto(true)}
+          onAbrirModalNuevaCuota={() => {
+            setCuotaAEditar(null);
+            setModalCuotaAbierto(true);
+          }}
           onToggleConciliarCuota={handleToggleConciliarCuota}
+          onEditarCuota={handleEditarCuota}
+          onEliminarCuota={handleEliminarCuota}
         />
       )}
 
@@ -1404,6 +2210,10 @@ export const ViewFinanzas: React.FC = () => {
           actividadesRaw={actividadesRaw}
           proyectosRaw={proyectosRaw}
           gastosRaw={gastosRaw}
+          ingresosRaw={ingresosRaw}
+          tipoCambioUsd={tipoCambioSunat}
+          tipoCambioEur={tipoCambioEur}
+          periodo={periodo}
           onConfigurarTechos={() => setModalTechosAbierto(true)}
         />
       )}
@@ -1423,6 +2233,11 @@ export const ViewFinanzas: React.FC = () => {
           otrosGastosPendientes={otrosGastosPendientes}
           posicionBimonetaria={posicionBimonetaria}
           tipoCambioSunat={tipoCambioSunat}
+          tipoCambioEur={tipoCambioEur}
+          cuentas={rawCuentasLive}
+          gastos={gastosRaw}
+          ingresos={ingresosRaw}
+          cuotas={cuotasRaw}
           diasCobertura={diasCobertura}
           semaforoStatus={semaforoStatus}
           gastosHormiga={gastosHormiga}
@@ -1445,61 +2260,150 @@ export const ViewFinanzas: React.FC = () => {
         />
       )}
 
-      {/* FAB Flotante Cobalt con Speed-Dial Exclusivo Móvil (REQ-UX-FINANZAS-04) */}
-      <div
-        ref={fabSpeedDialRef}
-        className="fixed bottom-20 right-4 z-30 flex flex-col items-end gap-2 md:hidden"
-      >
-        {fabSpeedDialAbierto && (
+      {/* BOTTOM SHEET DE FILTROS MÓVIL (<640px) VIA PORTAL */}
+      {filtrosPopoverAbierto && esPantallaMovil && createPortal(
+        <div
+          id="bottom-sheet-filtros-finanzas-backdrop"
+          className="fixed inset-0 z-[10001] bg-slate-950/80 backdrop-blur-sm flex items-end justify-center"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setFiltrosPopoverAbierto(false);
+          }}
+        >
           <div
-            role="menu"
-            aria-label="Opciones de registro financiero"
-            className="flex flex-col items-end gap-1.5 animate-in fade-in slide-in-from-bottom-2 duration-150"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Filtros financieros"
+            className="w-full max-h-[85dvh] overflow-y-auto bg-[#0D1526] border-t border-slate-800/80 rounded-t-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-4 text-slate-200"
           >
+            <div className="flex items-center justify-between border-b border-slate-800/60 pb-2.5">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                <span className="text-sm font-bold text-slate-100">Filtros Financieros</span>
+                <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300">
+                  {transaccionesVisibles.length}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {hayFiltrosActivos && (
+                  <button
+                    type="button"
+                    onClick={limpiarFiltros}
+                    className="min-h-[36px] px-2.5 rounded-lg text-xs text-rose-300 bg-rose-500/10 border border-rose-500/25 cursor-pointer"
+                  >
+                    Limpiar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setFiltrosPopoverAbierto(false)}
+                  aria-label="Cerrar filtros"
+                  className="min-w-[40px] min-h-[40px] rounded-xl text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Segmento Global</span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['TODOS', 'PROYECTOS', 'PERSONAL'] as SegmentoFinanzas[]).map((seg) => (
+                    <button
+                      key={`bs-seg-${seg}`}
+                      type="button"
+                      onClick={() => setSegmento(seg)}
+                      className={`min-h-[44px] rounded-xl text-xs font-semibold border cursor-pointer ${
+                        segmento === seg
+                          ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                          : 'bg-[#040711]/70 text-slate-400 border-slate-800/80'
+                      }`}
+                    >
+                      {seg === 'TODOS' ? 'Todos' : seg === 'PROYECTOS' ? 'Proyectos' : 'Personal'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Tipo de Flujo</span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['TODOS', 'INGRESO', 'GASTO'] as TipoFlujo[]).map((tf) => (
+                    <button
+                      key={`bs-tf-${tf}`}
+                      type="button"
+                      onClick={() => setTipoFlujo(tf)}
+                      className={`min-h-[44px] rounded-xl text-xs font-semibold border cursor-pointer ${
+                        tipoFlujo === tf
+                          ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                          : 'bg-[#040711]/70 text-slate-400 border-slate-800/80'
+                      }`}
+                    >
+                      {tf === 'TODOS' ? 'Todos' : tf === 'INGRESO' ? 'Ingresos' : 'Gastos'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Estado de Ejecución</span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['TODOS', 'REAL', 'PROGRAMADO'] as EstadoFlujo[]).map((ef) => (
+                    <button
+                      key={`bs-ef-${ef}`}
+                      type="button"
+                      onClick={() => setEstadoFlujo(ef)}
+                      className={`min-h-[44px] rounded-xl text-xs font-semibold border cursor-pointer ${
+                        estadoFlujo === ef
+                          ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                          : 'bg-[#040711]/70 text-slate-400 border-slate-800/80'
+                      }`}
+                    >
+                      {ef === 'TODOS' ? 'Todos' : ef === 'REAL' ? 'Conciliados' : 'Programados'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
             <button
               type="button"
-              role="menuitem"
-              onClick={() => {
-                setFabSpeedDialAbierto(false);
-                setModalGastoAbierto(true);
-              }}
-              className="bg-[#0B1221]/95 backdrop-blur-xl border border-slate-800/80 hover:border-rose-500/40 text-rose-300 shadow-xl rounded-xl px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
+              onClick={() => setFiltrosPopoverAbierto(false)}
+              className="w-full min-h-[44px] rounded-xl bg-sky-500/20 text-sky-200 border border-sky-500/35 text-xs font-bold cursor-pointer"
             >
-              <ArrowDownRight className="w-3.5 h-3.5 text-rose-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span>+ Gasto</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setFabSpeedDialAbierto(false);
-                setModalIngresoAbierto(true);
-              }}
-              className="bg-[#0B1221]/95 backdrop-blur-xl border border-slate-800/80 hover:border-emerald-500/40 text-emerald-300 shadow-xl rounded-xl px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
-            >
-              <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span>+ Ingreso</span>
+              Aplicar Filtros
             </button>
           </div>
-        )}
+        </div>,
+        document.body
+      )}
 
-        <button
-          type="button"
-          id="fab-nuevo-movimiento-movil"
-          onClick={() => setFabSpeedDialAbierto((prev) => !prev)}
-          aria-label="Registrar movimiento"
-          aria-expanded={fabSpeedDialAbierto}
-          aria-haspopup="menu"
-          title="Registrar movimiento financiero"
-          className="w-11 h-11 rounded-full bg-sky-500/90 hover:bg-sky-400 text-white shadow-lg shadow-sky-500/25 flex items-center justify-center transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/80"
-        >
-          <Plus
-            className={`w-5 h-5 transition-transform duration-150 ${fabSpeedDialAbierto ? 'rotate-45' : ''}`}
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-        </button>
-      </div>
+      {/* MODAL MINI-SHEET PAGO RÁPIDO 1 TOQUE */}
+      <ModalPagoRapidoPlantilla
+        plantilla={plantillaActivaPago}
+        tipoCambioUsd={tipoCambioSunat}
+        tipoCambioEur={tipoCambioEur}
+        onClose={() => setPlantillaActivaPago(null)}
+        onGastoRegistrado={handleGastoRapidoRegistrado}
+      />
+
+      {/* MODAL GESTIÓN DE PLANTILLAS RÁPIDAS */}
+      <ModalGestionPlantillas
+        isOpen={modalGestionPlantillasAbierto}
+        plantillas={plantillasRapidas}
+        onClose={() => setModalGestionPlantillasAbierto(false)}
+        onGuardarPlantillas={handleGuardarPlantillasRapidas}
+      />
+
+      {/* MODAL GESTOR DE PAGOS FIJOS Y SUSCRIPCIONES */}
+      <ModalGestorRecurrencias
+        isOpen={modalRecurrenciasAbierto}
+        onClose={() => setModalRecurrenciasAbierto(false)}
+        reglas={rawReglasRecurrenciaLive}
+        cuentas={rawCuentasLive}
+        tipoCambioUsd={tipoCambioSunat}
+        tipoCambioEur={tipoCambioEur}
+      />
 
       {/* MODAL CANÓNICO REGISTRAR INGRESO */}
       <ModalIngreso
@@ -1521,16 +2425,36 @@ export const ViewFinanzas: React.FC = () => {
         gastoEditar={gastoAEditar}
       />
 
-      {/* MODAL CANÓNICO CREAR PLAN CUOTAS */}
+      {/* MODAL CANÓNICO CREAR / EDITAR PLAN CUOTAS */}
       <ModalNuevoPlanCuotas
         isOpen={modalCuotaAbierto}
-        onClose={() => setModalCuotaAbierto(false)}
+        onClose={() => {
+          setModalCuotaAbierto(false);
+          setCuotaAEditar(null);
+        }}
+        cuotaAEditar={cuotaAEditar}
       />
 
       {/* MODAL CANÓNICO CONFIGURAR TECHOS PRESUPUESTALES */}
       <ModalTechosPresupuesto
         isOpen={modalTechosAbierto}
         onClose={() => setModalTechosAbierto(false)}
+      />
+
+      {/* MODAL ESTADO DE CUENTA ABIERTO DIRECTAMENTE DESDE ALERTA DE TARJETA */}
+      <ModalEstadoCuentaCiclo
+        cuenta={cuentaEstadoDesdeAlerta}
+        gastos={gastosRaw}
+        ingresos={ingresosRaw}
+        cuotas={cuotasRaw}
+        transferencias={rawTransferenciasLive}
+        tipoCambioUsd={tipoCambioSunat}
+        tipoCambioEur={tipoCambioEur}
+        onClose={() => setCuentaEstadoDesdeAlerta(null)}
+        onRegistrarPagoTarjeta={() => {
+          setCuentaEstadoDesdeAlerta(null);
+          startTabTransition(() => setTabActiva('cuotas'));
+        }}
       />
 
       {/* Toast reactivo nativo Cobalt */}

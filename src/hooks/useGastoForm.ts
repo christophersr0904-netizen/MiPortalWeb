@@ -10,14 +10,36 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../db/db';
+import { db, obtenerConfiguracion, guardarConfiguracion } from '../db/db';
 import { useBodyScrollLock } from './useBodyScrollLock';
 import { useUndoDelete } from './useUndoDelete';
 import { crearGastoDetallado, actualizarGasto, eliminarGasto } from '../services/gastosService';
+import {
+  crearReglaRecurrencia,
+  actualizarReglaRecurrencia
+} from '../services/recurrenciaFinancieraService';
+import { syncManager } from '../services/syncManager';
+import { generateSafeUUID } from '../utils/uuidGenerator';
 import { mostrarToastCobalt } from '../utils/toastCobalt';
 import { formatFechaIsoLocal } from '../utils/timeFormatters';
+import { esElementoArchivado } from '../utils/entityNormalizer';
+import {
+  TIPO_CAMBIO_CONFIG_KEY,
+  DEFAULT_TIPO_CAMBIO,
+  type TipoCambioConfig
+} from '../utils/finanzasHelpers';
+import {
+  GASTOS_POR_DETALLAR_CONFIG_KEY,
+  normalizarIdsPorDetallar,
+  quitarIdPorDetallar
+} from '../utils/plantillasGastoHelpers';
 import { FolderKanban, Milestone, CheckSquare } from 'lucide-react';
-import type { GastoRecord, HitoWbsRecord, TareaRecord } from '../types';
+import type {
+  GastoRecord,
+  HitoWbsRecord,
+  TareaRecord,
+  FrecuenciaRecurrenciaFinanciera
+} from '../types';
 import type { CalendarSlotPrefill } from './useCalendarEngine';
 
 type TareaConCamposLegadosGasto = TareaRecord & { hito_id?: string; proyecto_id?: string };
@@ -56,11 +78,30 @@ export function useGastoForm({
   const [montoOriginal, setMontoOriginal] = useState<string>('');
   const [moneda, setMoneda] = useState<'PEN' | 'USD' | 'EUR'>('PEN');
   const [tipoCambio, setTipoCambio] = useState<number>(1.0);
+  const [tcConfig, setTcConfig] = useState<TipoCambioConfig>(DEFAULT_TIPO_CAMBIO);
   const [fecha, setFecha] = useState('');
   const [hora, setHora] = useState('09:00');
-  const [frecuencia, setFrecuencia] = useState<'UNICA' | 'SEMANAL' | 'QUINCENAL' | 'MENSUAL'>('UNICA');
+  const [esRecurrente, setEsRecurrente] = useState(false);
+  const [frecuenciaRecurrencia, setFrecuenciaRecurrencia] = useState<FrecuenciaRecurrenciaFinanciera>('MENSUAL');
+  const [fechaFinRecurrencia, setFechaFinRecurrencia] = useState('');
+  const [alcanceEdicion, setAlcanceEdicion] = useState<'SOLO_ESTE' | 'ESTE_Y_FUTUROS'>('SOLO_ESTE');
   const [agendarCalendar, setAgendarCalendar] = useState(true);
   const [metodoPago, setMetodoPago] = useState('Transferencia Bancaria');
+  const [cuentaId, setCuentaId] = useState<string>('');
+  const [selectedActividad, setSelectedActividad] = useState<string>('');
+
+  const cuentasLive = useLiveQuery(() => db.cuentas_financieras.toArray(), []) ?? [];
+  const cuentasActivas = useMemo(() => cuentasLive.filter((c) => c.activa !== false), [cuentasLive]);
+
+  const actividadesLive = useLiveQuery(() => db.actividades_personales.toArray(), []) ?? [];
+  const actividadesActivas = useMemo(
+    () =>
+      actividadesLive.filter((a) => {
+        const est = String(a.estado || '').toUpperCase();
+        return est !== '05_ARCHIVADO' && !esElementoArchivado(a, 'actividades_personales');
+      }),
+    [actividadesLive]
+  );
 
   // Cálculos numéricos derivados
   const montoNum = parseFloat(montoOriginal) || 0;
@@ -187,16 +228,41 @@ export function useGastoForm({
     }))
   ], [listaTareas]);
 
-  // Actualizar tipo de cambio según moneda
+  // Cargar TC persistido al abrir modal
   useEffect(() => {
-    if (moneda === 'PEN') setTipoCambio(1.0);
-    else if (moneda === 'USD') setTipoCambio(3.75);
-    else if (moneda === 'EUR') setTipoCambio(4.10);
-  }, [moneda]);
+    if (!isOpen) return;
+    let activo = true;
+    obtenerConfiguracion<TipoCambioConfig>(TIPO_CAMBIO_CONFIG_KEY, DEFAULT_TIPO_CAMBIO)
+      .then((cfg) => {
+        if (!activo || !cfg) return;
+        setTcConfig({
+          usd: Number.isFinite(Number(cfg.usd)) && Number(cfg.usd) > 0 ? Number(cfg.usd) : DEFAULT_TIPO_CAMBIO.usd,
+          eur: Number.isFinite(Number(cfg.eur)) && Number(cfg.eur) > 0 ? Number(cfg.eur) : DEFAULT_TIPO_CAMBIO.eur,
+          updated_at: cfg.updated_at || DEFAULT_TIPO_CAMBIO.updated_at
+        });
+      })
+      .catch(() => {});
+    return () => {
+      activo = false;
+    };
+  }, [isOpen]);
+
+  // Cambio manual de moneda: usa TC persistido sin pisar el tipo_cambio histórico al abrir en edición
+  const handleMonedaChange = useCallback((nuevaMoneda: 'PEN' | 'USD' | 'EUR') => {
+    setMoneda(nuevaMoneda);
+    if (nuevaMoneda === 'PEN') {
+      setTipoCambio(1.0);
+    } else if (nuevaMoneda === 'USD') {
+      setTipoCambio(tcConfig.usd);
+    } else {
+      setTipoCambio(tcConfig.eur);
+    }
+  }, [tcConfig]);
 
   // Hidratación y Reset
   useEffect(() => {
     if (!isOpen) return;
+    let cancelado = false;
 
     if (gastoEditar) {
       setDescripcion(gastoEditar.descripcion_gasto || '');
@@ -206,14 +272,112 @@ export function useGastoForm({
       setCategoriaGasto(gastoEditar.categoria_gasto || 'Materiales');
       setFecha(gastoEditar.fecha_gasto || '');
       setHora(gastoEditar.hora_inicio || '09:00');
+      setEsRecurrente(Boolean(gastoEditar.recurrencia_id));
+      setFrecuenciaRecurrencia('MENSUAL');
+      setFechaFinRecurrencia('');
+      setAlcanceEdicion('SOLO_ESTE');
       setMetodoPago(gastoEditar.metodo_pago || 'Transferencia Bancaria');
+      setCuentaId(gastoEditar.cuenta_id || '');
       setModoDual(gastoEditar.estado_pago === 'PENDIENTE' || gastoEditar.estado_pago === 'PROGRAMADO' ? 'PROGRAMADO' : 'REAL');
 
-      if (gastoEditar.tipo_origen === 'TAREA_PROYECTO') {
+      const esOrigenProyecto =
+        gastoEditar.tipo_origen === 'TAREA_PROYECTO' ||
+        Boolean(gastoEditar.id_proyecto || gastoEditar.ID_Proyecto || gastoEditar.proyecto_id || gastoEditar.id_tarea);
+
+      if (esOrigenProyecto) {
         setTipoOrigen('Tarea Proyecto');
-        setSelectedTarea(gastoEditar.id_origen_vinculado || '');
+        setSelectedActividad('');
+        const proyectoRefInicial = gastoEditar.id_proyecto || gastoEditar.ID_Proyecto || gastoEditar.proyecto_id || '';
+        const hitoRefInicial = gastoEditar.id_hito || gastoEditar.ID_Hito || gastoEditar.hito_id || '';
+        const tareaRefInicial = gastoEditar.id_tarea || gastoEditar.ID_Tarea || gastoEditar.tarea_id || gastoEditar.id_origen_vinculado || '';
+
+        const hidratarJerarquiaWbs = async () => {
+          let proyFinal = proyectoRefInicial;
+          let hitoFinal = hitoRefInicial;
+          let tareaFinal = tareaRefInicial;
+
+          // Si hay referencia a tarea, intentar resolver proyecto_codigo y hito_codigo desde db.tareas
+          if (tareaRefInicial) {
+            const refNorm = tareaRefInicial.trim().toUpperCase();
+            const tareaMatch = await db.tareas
+              .filter((t) => t.id.toUpperCase() === refNorm || (t.codigo_legado || '').toUpperCase() === refNorm)
+              .first();
+            if (tareaMatch) {
+              tareaFinal = tareaMatch.codigo_legado || tareaMatch.id;
+              if (!proyFinal && tareaMatch.proyecto_codigo) {
+                proyFinal = tareaMatch.proyecto_codigo;
+              }
+              if (!hitoFinal && tareaMatch.hito_codigo) {
+                hitoFinal = tareaMatch.hito_codigo;
+              }
+            } else {
+              // Puede que id_origen_vinculado apunte directamente a un Hito WBS o Proyecto
+              const hitoMatch = await db.hitos_wbs
+                .filter((h) => h.id.toUpperCase() === refNorm || (h.codigo_legado || '').toUpperCase() === refNorm)
+                .first();
+              if (hitoMatch) {
+                hitoFinal = hitoMatch.codigo_legado || hitoMatch.id;
+                if (!proyFinal && hitoMatch.proyecto_codigo) {
+                  proyFinal = hitoMatch.proyecto_codigo;
+                }
+                tareaFinal = '';
+              } else {
+                const proyMatch = await db.proyectos
+                  .filter((p) => p.id.toUpperCase() === refNorm || (p.codigo_legado || '').toUpperCase() === refNorm)
+                  .first();
+                if (proyMatch) {
+                  proyFinal = proyMatch.codigo_legado || proyMatch.id;
+                  tareaFinal = '';
+                }
+              }
+            }
+          }
+
+          // Normalizar proyecto al valor usado por SelectIconicoCobalt (codigo_legado || id)
+          if (proyFinal) {
+            const proyNorm = proyFinal.trim().toUpperCase();
+            const proyObj = await db.proyectos
+              .filter((p) => p.id.toUpperCase() === proyNorm || (p.codigo_legado || '').toUpperCase() === proyNorm)
+              .first();
+            if (proyObj) {
+              proyFinal = proyObj.codigo_legado || proyObj.id;
+            }
+          }
+
+          // Normalizar hito al valor usado por SelectIconicoCobalt (codigo_legado || id)
+          if (hitoFinal) {
+            const hitoNorm = hitoFinal.trim().toUpperCase();
+            const hitoObj = await db.hitos_wbs
+              .filter((h) => h.id.toUpperCase() === hitoNorm || (h.codigo_legado || '').toUpperCase() === hitoNorm)
+              .first();
+            if (hitoObj) {
+              hitoFinal = hitoObj.codigo_legado || hitoObj.id;
+            }
+          }
+
+          if (!cancelado) {
+            setSelectedProyecto(proyFinal);
+            setSelectedHito(hitoFinal);
+            setSelectedTarea(tareaFinal);
+          }
+        };
+
+        void hidratarJerarquiaWbs();
       } else {
         setTipoOrigen('Actividad Personal');
+        setSelectedProyecto('');
+        setSelectedHito('');
+        setSelectedTarea('');
+        const origUpper = String(gastoEditar.tipo_origen || '').trim().toUpperCase();
+        const vinc = String(gastoEditar.id_origen_vinculado || '').trim();
+        if (
+          vinc &&
+          (origUpper === 'ACTIVIDAD' || origUpper === 'HABITO' || origUpper === 'ACTIVIDAD_PERSONAL' || vinc.toUpperCase().startsWith('ACT-'))
+        ) {
+          setSelectedActividad(vinc);
+        } else {
+          setSelectedActividad('');
+        }
       }
     } else {
       setDescripcion(initialSlot?.titulo?.trim() || '');
@@ -225,22 +389,33 @@ export function useGastoForm({
       const fechaInicial = initialSlot?.fecha || hoy;
       setFecha(fechaInicial);
       setHora(initialSlot?.horaInicio || '09:00');
-      setFrecuencia('UNICA');
+      setEsRecurrente(false);
+      setFrecuenciaRecurrencia('MENSUAL');
+      setFechaFinRecurrencia('');
+      setAlcanceEdicion('SOLO_ESTE');
       setAgendarCalendar(true);
       setMetodoPago('Transferencia Bancaria');
+      const pred = cuentasActivas.find((c) => c.es_predeterminada);
+      setCuentaId(pred?.id || '');
       setModoDual(fechaInicial > hoy ? 'PROGRAMADO' : 'REAL');
 
       if (proyectoPreseleccionadoId) {
         setTipoOrigen('Tarea Proyecto');
         setSelectedProyecto(proyectoPreseleccionadoId);
+        setSelectedActividad('');
         if (tareaPreseleccionadaId) setSelectedTarea(tareaPreseleccionadaId);
       } else {
         setTipoOrigen('Actividad Personal');
         setSelectedProyecto('');
         setSelectedHito('');
         setSelectedTarea('');
+        setSelectedActividad('');
       }
     }
+
+    return () => {
+      cancelado = true;
+    };
   }, [isOpen, gastoEditar, proyectoPreseleccionadoId, tareaPreseleccionadaId, initialSlot]);
 
   // Conmutador automático de fecha
@@ -302,16 +477,33 @@ export function useGastoForm({
         ? selectedTarea || undefined
         : undefined;
 
+    const fechaGastoFinal = fecha || formatFechaIsoLocal(new Date());
+    const nuevaReglaId = !gastoEditar && esRecurrente ? generateSafeUUID() : null;
+
+    const esVinculoActividad = tipoOrigen === 'Actividad Personal' && Boolean(selectedActividad.trim());
+    const tipoOrigenFinal =
+      tipoOrigen === 'Tarea Proyecto'
+        ? 'TAREA_PROYECTO'
+        : esVinculoActividad
+          ? 'ACTIVIDAD'
+          : 'ACTIVIDAD_PERSONAL';
+
     const payloadDatos: Partial<GastoRecord> & { hora_inicio?: string } = {
-      tipo_origen: tipoOrigen === 'Tarea Proyecto' ? 'TAREA_PROYECTO' : 'ACTIVIDAD_PERSONAL',
+      tipo_origen: tipoOrigenFinal,
       id_proyecto: idProyectoFinal,
       id_tarea: idTareaFinal,
+      cuenta_id: cuentaId || null,
+      ...(nuevaReglaId
+        ? { recurrencia_id: nuevaReglaId, fecha_ocurrencia_original: fechaGastoFinal }
+        : {}),
       id_origen_vinculado:
         tipoOrigen === 'Tarea Proyecto'
           ? selectedTarea || selectedHito || idProyectoFinal || undefined
-          : undefined,
+          : esVinculoActividad
+            ? selectedActividad.trim()
+            : undefined,
       categoria_gasto: categoriaGasto,
-      fecha_gasto: fecha || formatFechaIsoLocal(new Date()),
+      fecha_gasto: fechaGastoFinal,
       hora_inicio: hora || '09:00',
       descripcion_gasto: descripcion.trim(),
       moneda_original: moneda,
@@ -327,9 +519,47 @@ export function useGastoForm({
     let resultado: GastoRecord;
     if (gastoEditar) {
       resultado = await actualizarGasto(gastoEditar.id, payloadDatos);
+      if (gastoEditar.recurrencia_id && alcanceEdicion === 'ESTE_Y_FUTUROS') {
+        await actualizarReglaRecurrencia(
+          gastoEditar.recurrencia_id,
+          {
+            descripcion: descripcion.trim(),
+            categoria: categoriaGasto,
+            moneda_original: moneda,
+            monto_original: montoNum,
+            tipo_cambio: tipoCambio,
+            cuenta_id: cuentaId || null,
+            metodo_pago: metodoPago
+          },
+          'REGLA_Y_FUTURAS_PROGRAMADAS'
+        );
+      }
     } else {
       const { gasto, calendarResult } = await crearGastoDetallado(payloadDatos);
       resultado = gasto;
+
+      if (nuevaReglaId) {
+        await crearReglaRecurrencia(
+          {
+            id: nuevaReglaId,
+            tipo_flujo: 'GASTO',
+            descripcion: descripcion.trim(),
+            categoria: categoriaGasto,
+            moneda_original: moneda,
+            monto_original: montoNum,
+            tipo_cambio: tipoCambio,
+            cuenta_id: cuentaId || null,
+            metodo_pago: metodoPago,
+            frecuencia: frecuenciaRecurrencia,
+            fecha_inicio: fechaGastoFinal,
+            fecha_fin: fechaFinRecurrencia.trim() || null,
+            proxima_fecha_generacion: fechaGastoFinal,
+            activa: true
+          },
+          { omitirPrimeraFecha: fechaGastoFinal }
+        );
+      }
+
       if (agendarCalendar && calendarResult) {
         if (calendarResult.success && calendarResult.mode === 'API_V3') {
           mostrarToastCobalt('Gasto sincronizado en Google Calendar', 'success');
@@ -345,6 +575,17 @@ export function useGastoForm({
       }
     }
 
+    if (gastoEditar) {
+      const listaRaw = await obtenerConfiguracion<string[]>(GASTOS_POR_DETALLAR_CONFIG_KEY, []);
+      const listaActual = normalizarIdsPorDetallar(listaRaw);
+      if (listaActual.includes(gastoEditar.id)) {
+        const listaActualizada = quitarIdPorDetallar(listaActual, gastoEditar.id);
+        await guardarConfiguracion(GASTOS_POR_DETALLAR_CONFIG_KEY, listaActualizada);
+        window.dispatchEvent(new CustomEvent('pmo:por-detallar-updated', { detail: listaActualizada }));
+        void syncManager.syncPendingRecords().catch(() => {});
+      }
+    }
+
     if (onGuardadoExitoso) onGuardadoExitoso(resultado);
     onClose();
   }, [
@@ -354,6 +595,7 @@ export function useGastoForm({
     selectedTarea,
     selectedHito,
     selectedProyecto,
+    selectedActividad,
     categoriaGasto,
     fecha,
     hora,
@@ -361,6 +603,11 @@ export function useGastoForm({
     tipoCambio,
     montoPEN,
     metodoPago,
+    cuentaId,
+    esRecurrente,
+    frecuenciaRecurrencia,
+    fechaFinRecurrencia,
+    alcanceEdicion,
     modoDual,
     agendarCalendar,
     gastoEditar,
@@ -421,16 +668,30 @@ export function useGastoForm({
     setMontoOriginal,
     moneda,
     setMoneda,
+    handleMonedaChange,
     tipoCambio,
+    setTipoCambio,
     fecha,
     hora,
     setHora,
-    frecuencia,
-    setFrecuencia,
+    esRecurrente,
+    setEsRecurrente,
+    frecuenciaRecurrencia,
+    setFrecuenciaRecurrencia,
+    fechaFinRecurrencia,
+    setFechaFinRecurrencia,
+    alcanceEdicion,
+    setAlcanceEdicion,
     agendarCalendar,
     setAgendarCalendar,
     metodoPago,
     setMetodoPago,
+    cuentaId,
+    setCuentaId,
+    cuentasActivas,
+    selectedActividad,
+    setSelectedActividad,
+    actividadesActivas,
     montoPEN,
     selectedProyecto,
     selectedHito,

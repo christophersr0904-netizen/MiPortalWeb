@@ -558,6 +558,9 @@ export interface GastoRecord {
   codigo_legado: string; // GAS-XXX
   id_proyecto?: string;
   id_tarea?: string;
+  cuenta_id?: string | null;
+  recurrencia_id?: string | null;
+  fecha_ocurrencia_original?: string | null;
   tipo_origen: string;
   id_origen_vinculado?: string;
   categoria_gasto: string;
@@ -612,6 +615,9 @@ export interface IngresoRecord {
   user_id: string;
   codigo_legado: string; // ING-XXX
   id_proyecto?: string;
+  cuenta_id?: string | null;
+  recurrencia_id?: string | null;
+  fecha_ocurrencia_original?: string | null;
   tipo_origen: string;
   categoria_ingreso: string;
   fecha_ingreso: string;
@@ -660,6 +666,7 @@ export interface CuotaRecord {
   user_id: string;
   codigo_legado: string; // CUO-XXX
   id_credito_padre?: string;
+  cuenta_id?: string | null;
   entidad_financiera: string;
   numero_cuota: number;
   total_cuotas: number;
@@ -786,6 +793,98 @@ export interface TareaProyectoVinculoRecord {
   created_at: string;
   updated_at: string;
   sync_status?: SyncStatus;
+}
+
+export type TipoCuentaFinanciera =
+  | 'EFECTIVO'
+  | 'BANCO_AHORRO'
+  | 'BANCO_CORRIENTE'
+  | 'BILLETERA_DIGITAL'
+  | 'TARJETA_CREDITO';
+
+export type TipoDesgravamen = 'NINGUNO' | 'FIJO' | 'PORCENTAJE';
+
+export interface CuentaFinancieraRecord {
+  id: string;
+  user_id: string;
+  codigo_legado: string; // CTA-XXX
+  nombre: string;
+  tipo_cuenta: TipoCuentaFinanciera;
+  entidad_financiera?: string;
+  moneda: 'PEN' | 'USD' | 'EUR';
+  saldo_inicial: number;
+  linea_credito_total?: number | null;
+  dia_corte?: number | null;
+  dia_pago?: number | null;
+  desgravamen_tipo?: TipoDesgravamen;
+  desgravamen_valor?: number | null;
+  desgravamen_exonerar_saldo_cero?: boolean;
+  membresia_anual?: number | null;
+  tea_referencial?: number | null;
+  es_predeterminada?: boolean;
+  activa: boolean;
+  notas?: string;
+  sync_status: SyncStatus;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type TipoTransferenciaFinanciera = 'TRANSFERENCIA' | 'PAGO_TARJETA';
+
+export interface TransferenciaFinancieraRecord {
+  id: string;
+  user_id: string;
+  codigo_legado: string; // TRF-XXX
+  tipo_transferencia: TipoTransferenciaFinanciera;
+  cuenta_origen_id: string;
+  cuenta_destino_id: string;
+  monto_origen: number;
+  moneda_origen: 'PEN' | 'USD' | 'EUR';
+  monto_destino: number;
+  moneda_destino: 'PEN' | 'USD' | 'EUR';
+  tipo_cambio: number;
+  fecha: string;
+  descripcion?: string;
+  sync_status: SyncStatus;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type FrecuenciaRecurrenciaFinanciera =
+  | 'SEMANAL'
+  | 'QUINCENAL'
+  | 'MENSUAL'
+  | 'BIMESTRAL'
+  | 'ANUAL';
+
+export type TipoFlujoRecurrencia = 'GASTO' | 'INGRESO';
+
+export interface ReglaRecurrenciaFinancieraRecord {
+  id: string;
+  user_id: string;
+  codigo_legado: string; // REC-XXX
+  tipo_flujo: TipoFlujoRecurrencia;
+  descripcion: string;
+  categoria: string;
+  moneda_original: 'PEN' | 'USD' | 'EUR';
+  monto_original: number;
+  tipo_cambio: number;
+  cuenta_id?: string | null;
+  metodo_pago?: string;
+  frecuencia: FrecuenciaRecurrenciaFinanciera;
+  dia_del_mes?: number | null;
+  fecha_inicio: string;
+  fecha_fin?: string | null;
+  proxima_fecha_generacion: string;
+  horizonte_meses?: number;
+  activa: boolean;
+  notas?: string;
+  sync_status: SyncStatus;
+  version: number;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface DesktopWidgetBridge {

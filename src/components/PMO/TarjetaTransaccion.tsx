@@ -1,7 +1,10 @@
 import React, { memo } from 'react';
-import { Check, Edit3, Trash2, CalendarClock, Calendar, Tag, Wallet, FolderKanban } from 'lucide-react';
+import { motion, useReducedMotion, type PanInfo } from 'motion/react';
+import { Check, CheckCircle2, Edit3, Trash2, CalendarClock, Calendar, Tag, Wallet, FolderKanban, Repeat } from 'lucide-react';
 import { formatearFechaDdMmYyyy } from '../../utils/timeFormatters';
 import { abrirGoogleCalendarActividad } from '../../services/calendarSyncService';
+import { triggerHaptic } from '../../utils/haptics';
+import { BadgeNotasVinculadas } from '../Notas/BadgeNotasVinculadas';
 import type { ActividadRecurrenciaInput } from '../../utils/recurrenceEngine';
 import type { GastoRecord, IngresoRecord } from '../../types';
 
@@ -22,6 +25,7 @@ export interface TransaccionUnificada {
 
 export interface TarjetaTransaccionProps {
   trx: TransaccionUnificada;
+  porDetallar?: boolean;
   onToggleConciliar: (trx: TransaccionUnificada) => void;
   onEditar?: (trx: TransaccionUnificada) => void;
   onEliminar?: (trx: TransaccionUnificada) => void;
@@ -56,16 +60,29 @@ function tieneCalendarRaw(raw: unknown): boolean {
 
 const TarjetaTransaccionComponent: React.FC<TarjetaTransaccionProps> = ({
   trx,
+  porDetallar = false,
   onToggleConciliar,
   onEditar,
   onEliminar
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const esIngreso = trx.tipo === 'INGRESO';
   const tieneGCal = tieneCalendarRaw(trx.raw);
   const metodoOCuenta = leerTextoRaw(trx.raw, 'metodo_pago', 'metodo_cobro', 'cuenta_destino');
   const proyectoVinculado = leerTextoRaw(trx.raw, 'id_proyecto', 'id_origen_vinculado');
+  const recurrenciaId = leerTextoRaw(trx.raw, 'recurrencia_id');
   const monedaOrig = leerTextoRaw(trx.raw, 'moneda_original');
   const montoOrig = leerNumeroRaw(trx.raw, 'monto_original');
+
+  const swipeHabilitado = !trx.esConciliado && !prefersReducedMotion;
+
+  const handleDragEnd = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+    if (!swipeHabilitado) return;
+    if (info.offset.x >= 64) {
+      triggerHaptic('success');
+      onToggleConciliar(trx);
+    }
+  };
 
   const barraLateralColor = !trx.esConciliado
     ? 'bg-amber-500'
@@ -73,10 +90,10 @@ const TarjetaTransaccionComponent: React.FC<TarjetaTransaccionProps> = ({
       ? 'bg-emerald-400'
       : 'bg-rose-500';
 
-  return (
+  const tarjetaContenido = (
     <div
       id={`tarjeta-trx-${trx.id}`}
-      className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 pl-4 relative group transition-colors duration-200 flex flex-col justify-between text-slate-100"
+      className="portal-surface bg-[#0D1526]/95 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 pl-4 relative group transition-colors duration-200 flex flex-col justify-between text-slate-100"
     >
       {/* Barra lateral absoluta según tipo/estado (ADN TarjetaProyecto) */}
       <div
@@ -84,7 +101,7 @@ const TarjetaTransaccionComponent: React.FC<TarjetaTransaccionProps> = ({
       />
 
       <div className="space-y-2">
-        {/* Cabecera: Pill violeta de código, GCal opcional y Micro-LED Orgánico de Estado */}
+        {/* Cabecera: Pill violeta de código, GCal opcional, Por detallar y Micro-LED Orgánico */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
             <span className="text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30 shrink-0">
@@ -99,6 +116,26 @@ const TarjetaTransaccionComponent: React.FC<TarjetaTransaccionProps> = ({
             >
               {trx.estado}
             </span>
+            {porDetallar && (
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-sky-500/10 text-sky-300 border border-sky-500/30 shrink-0">
+                Por detallar
+              </span>
+            )}
+            {recurrenciaId && (
+              <span
+                title="Movimiento recurrente"
+                className="inline-flex items-center justify-center p-1 rounded-md bg-violet-500/10 border border-violet-500/25 text-violet-300 shrink-0"
+              >
+                <Repeat className="w-3 h-3" strokeWidth={1.75} aria-hidden="true" />
+              </span>
+            )}
+            {trx.codigo && (
+              <BadgeNotasVinculadas
+                codigo={trx.codigo}
+                tipo={trx.tipo}
+                tituloEntidad={trx.descripcion}
+              />
+            )}
             {tieneGCal && (
               <button
                 type="button"
@@ -139,9 +176,9 @@ const TarjetaTransaccionComponent: React.FC<TarjetaTransaccionProps> = ({
             >
               {esIngreso ? '+' : '-'}S/ {trx.montoPen.toFixed(2)}
             </div>
-            {monedaOrig === 'USD' && montoOrig > 0 && (
+            {(monedaOrig === 'USD' || monedaOrig === 'EUR') && montoOrig > 0 && (
               <div className="font-mono tabular-nums text-[10px] text-slate-400">
-                USD {montoOrig.toFixed(2)}
+                {monedaOrig} {montoOrig.toFixed(2)}
               </div>
             )}
           </div>
@@ -172,9 +209,9 @@ const TarjetaTransaccionComponent: React.FC<TarjetaTransaccionProps> = ({
         </div>
       </div>
 
-      {/* Footer: Acciones Secundarias (Hover Puro Desktop) y Toggle Conciliación Siempre Visible */}
+      {/* Footer: Acciones Secundarias (40px móvil / Hover Desktop) y Toggle Conciliación 44px */}
       <div className="flex items-center justify-between pt-2.5 mt-3 border-t border-slate-800/80 gap-2">
-        <div className="flex items-center gap-1 opacity-80 md:opacity-0 md:pointer-events-none md:group-hover:opacity-100 md:group-hover:pointer-events-auto md:focus-within:opacity-100 md:focus-within:pointer-events-auto transition-opacity duration-150">
+        <div className="flex items-center gap-1 opacity-90 md:opacity-0 md:pointer-events-none md:group-hover:opacity-100 md:group-hover:pointer-events-auto md:focus-within:opacity-100 md:focus-within:pointer-events-auto transition-opacity duration-150">
           {onEditar && (
             <button
               type="button"
@@ -184,7 +221,7 @@ const TarjetaTransaccionComponent: React.FC<TarjetaTransaccionProps> = ({
               }}
               title="Editar movimiento"
               aria-label="Editar movimiento"
-              className="min-w-[32px] min-h-[32px] md:min-w-0 md:min-h-0 p-1.5 text-slate-400 hover:text-sky-300 hover:bg-slate-800/70 rounded-lg transition-colors cursor-pointer flex items-center justify-center"
+              className="min-w-[40px] min-h-[40px] md:min-w-[32px] md:min-h-[32px] p-1.5 text-slate-400 hover:text-sky-300 hover:bg-slate-800/70 rounded-lg transition-colors cursor-pointer flex items-center justify-center"
             >
               <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -198,22 +235,23 @@ const TarjetaTransaccionComponent: React.FC<TarjetaTransaccionProps> = ({
               }}
               title="Eliminar movimiento (Deshacer disponible)"
               aria-label="Eliminar movimiento"
-              className="min-w-[32px] min-h-[32px] md:min-w-0 md:min-h-0 p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer flex items-center justify-center"
+              className="min-w-[40px] min-h-[40px] md:min-w-[32px] md:min-h-[32px] p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer flex items-center justify-center"
             >
               <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
             </button>
           )}
         </div>
 
-        {/* Botón de Conciliación en 1 clic (siempre visible) */}
+        {/* Botón de Conciliación en 1 clic (44px mínimo táctil) */}
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
+            triggerHaptic('light');
             onToggleConciliar(trx);
           }}
           title={trx.esConciliado ? 'Marcar como pendiente' : 'Conciliar movimiento'}
-          className={`h-7 px-2.5 rounded-lg text-[11px] font-mono tabular-nums font-semibold flex items-center gap-1 transition cursor-pointer active:scale-95 shrink-0 ${
+          className={`min-h-[44px] min-w-[44px] md:min-h-[34px] px-3 rounded-lg text-[11px] font-mono tabular-nums font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 shrink-0 ${
             trx.esConciliado
               ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 hover:bg-emerald-500/25'
               : 'bg-sky-500/15 text-sky-300 border border-sky-500/30 hover:bg-sky-500/25'
@@ -223,6 +261,34 @@ const TarjetaTransaccionComponent: React.FC<TarjetaTransaccionProps> = ({
           <span>{trx.esConciliado ? 'Conciliado' : 'Conciliar'}</span>
         </button>
       </div>
+    </div>
+  );
+
+  if (!swipeHabilitado) {
+    return tarjetaContenido;
+  }
+
+  return (
+    <div className="relative rounded-xl overflow-hidden">
+      {/* Fondo esmeralda revelado al deslizar hacia la derecha */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-start pl-4 gap-2 text-emerald-300"
+      >
+        <CheckCircle2 className="w-5 h-5 shrink-0" strokeWidth={1.75} />
+        <span className="text-xs font-bold tracking-tight">Conciliar</span>
+      </div>
+
+      <motion.div
+        drag="x"
+        dragConstraints={{ left: 0, right: 96 }}
+        dragElastic={0.12}
+        dragSnapToOrigin
+        onDragEnd={handleDragEnd}
+        className="relative z-10 touch-pan-y"
+      >
+        {tarjetaContenido}
+      </motion.div>
     </div>
   );
 };
@@ -239,7 +305,13 @@ function areTrxPropsEqual(
     prevProps.trx.fecha === nextProps.trx.fecha &&
     prevProps.trx.descripcion === nextProps.trx.descripcion &&
     prevProps.trx.categoria === nextProps.trx.categoria &&
-    prevProps.trx.tipo === nextProps.trx.tipo
+    prevProps.trx.tipo === nextProps.trx.tipo &&
+    prevProps.porDetallar === nextProps.porDetallar &&
+    leerTextoRaw(prevProps.trx.raw, 'moneda_original') === leerTextoRaw(nextProps.trx.raw, 'moneda_original') &&
+    leerTextoRaw(prevProps.trx.raw, 'metodo_pago', 'metodo_cobro', 'cuenta_destino') === leerTextoRaw(nextProps.trx.raw, 'metodo_pago', 'metodo_cobro', 'cuenta_destino') &&
+    leerTextoRaw(prevProps.trx.raw, 'id_proyecto', 'id_origen_vinculado') === leerTextoRaw(nextProps.trx.raw, 'id_proyecto', 'id_origen_vinculado') &&
+    leerTextoRaw(prevProps.trx.raw, 'recurrencia_id') === leerTextoRaw(nextProps.trx.raw, 'recurrencia_id') &&
+    tieneCalendarRaw(prevProps.trx.raw) === tieneCalendarRaw(nextProps.trx.raw)
   );
 }
 

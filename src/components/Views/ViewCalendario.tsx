@@ -901,7 +901,10 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
         return;
       }
 
-      if (ev.rawRef.kind === 'cuota') {
+      if (ev.rawRef.kind === 'cuota' || ev.rawRef.kind === 'tarjeta_tc') {
+        if (ev.rawRef.kind === 'tarjeta_tc') {
+          window.dispatchEvent(new CustomEvent('pmo:navegar-pestana', { detail: { vista: 'FINANZAS', tab: 'FINANZAS' } }));
+        }
         if (onNavegarVista) {
           onNavegarVista('financiero');
         }

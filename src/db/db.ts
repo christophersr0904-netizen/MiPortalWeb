@@ -20,7 +20,10 @@ import type {
   DecisionTradeOffRecord,
   RiesgoProyectoRecord,
   ProyectoRelacionRecord,
-  TareaProyectoVinculoRecord
+  TareaProyectoVinculoRecord,
+  CuentaFinancieraRecord,
+  TransferenciaFinancieraRecord,
+  ReglaRecurrenciaFinancieraRecord
 } from '../types';
 import { extraerCodigoCanonico, fusionarRegistrosDuplicados } from '../utils/entityNormalizer';
 import seedPmo from './seedPmo.json';
@@ -79,6 +82,9 @@ export class PMODatabase extends Dexie {
   riesgos_proyecto!: Table<RiesgoProyectoRecord, string>;
   proyectos_relaciones!: Table<ProyectoRelacionRecord, string>;
   tareas_proyectos_vinculos!: Table<TareaProyectoVinculoRecord, string>;
+  cuentas_financieras!: Table<CuentaFinancieraRecord, string>;
+  transferencias_financieras!: Table<TransferenciaFinancieraRecord, string>;
+  reglas_recurrencia_financiera!: Table<ReglaRecurrenciaFinancieraRecord, string>;
 
   constructor() {
     super('PMOPersonalModularDB');
@@ -133,6 +139,13 @@ export class PMODatabase extends Dexie {
     this.version(11).stores({
       proyectos_relaciones: 'id, user_id, proyecto_origen_id, proyecto_destino_id, tipo_relacion, sync_status',
       tareas_proyectos_vinculos: 'id, user_id, tarea_id, proyecto_id, proyecto_codigo, sync_status'
+    });
+    this.version(12).stores({
+      cuentas_financieras: 'id, user_id, codigo_legado, tipo_cuenta, moneda, activa, sync_status',
+      transferencias_financieras: 'id, user_id, codigo_legado, cuenta_origen_id, cuenta_destino_id, tipo_transferencia, fecha, sync_status'
+    });
+    this.version(13).stores({
+      reglas_recurrencia_financiera: 'id, user_id, codigo_legado, tipo_flujo, activa, frecuencia, proxima_fecha_generacion, sync_status'
     });
 
     this.on('versionchange', () => {

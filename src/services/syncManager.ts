@@ -33,7 +33,10 @@ import {
   sanitizarTareaInbound,
   sanitizarNotaInbound,
   sanitizarIdeaPayload,
-  sanitizarIdeaInbound
+  sanitizarIdeaInbound,
+  sanitizarCuentaFinancieraPayload,
+  sanitizarTransferenciaFinancieraPayload,
+  sanitizarReglaRecurrenciaFinancieraPayload
 } from './syncPayloadSanitizer';
 import type {
   TombstoneRecord,
@@ -85,7 +88,10 @@ export const TABLAS_CON_CODIGO_LEGADO: ReadonlySet<string> = new Set([
   'planes_accion_hitos',
   'ideas',
   'decisiones_tradeoff',
-  'riesgos_proyecto'
+  'riesgos_proyecto',
+  'cuentas_financieras',
+  'transferencias_financieras',
+  'reglas_recurrencia_financiera'
 ]);
 
 export type SyncState = 'synced' | 'syncing' | 'offline' | 'error' | 'reconnecting';
@@ -574,6 +580,9 @@ class SyncManager {
       'riesgos_proyecto',
       'proyectos_relaciones',
       'tareas_proyectos_vinculos',
+      'cuentas_financieras',
+      'transferencias_financieras',
+      'reglas_recurrencia_financiera',
       'configuracion_usuario'
     ];
     for (const t of tablas) {
@@ -762,6 +771,9 @@ class SyncManager {
         'gastos',
         'ingresos',
         'cuotas',
+        'cuentas_financieras',
+        'transferencias_financieras',
+        'reglas_recurrencia_financiera',
         'ideas',
         'configuracion_usuario'
       ];
@@ -872,6 +884,23 @@ class SyncManager {
               updated_at: rawNew.updated_at || new Date().toISOString(),
               sync_status: 'synced' as const
             };
+          } else if (targetTable === 'gastos' || targetTable === 'ingresos' || targetTable === 'cuotas') {
+            // REQ-FINANZAS-01: Preservar campos locales sin columna SQL al inyectar por Realtime
+            const tablaFin = targetTable;
+            const refConGet = refDexie as { get?: (id: string) => Promise<Record<string, unknown> | undefined>; put: (record: unknown) => Promise<unknown> };
+            const idRec = String(rawNew.id || '');
+            const persistirFinRealtime = async () => {
+              const localPrevio = idRec && typeof refConGet.get === 'function'
+                ? await refConGet.get(idRec).catch(() => undefined)
+                : undefined;
+              const fusionado = this.preservarCamposLocalesFinanzas(tablaFin, rawNew, localPrevio);
+              await refConGet.put(fusionado);
+            };
+            persistirFinRealtime().catch((putErr: unknown) => {
+              console.warn(`[SyncManager] Aviso al inyectar realtime ${targetTable}:`, putErr);
+            });
+            this.tablasPendientesRealtime.add(targetTable);
+            return;
           }
 
           // Ejecución inmediata en Dexie para despertar useLiveQuery sin latencia (0ms)
@@ -2036,7 +2065,13 @@ class SyncManager {
    * con aislamiento automático ante 404 / PGRST205 y preservación local-first en Dexie.
    */
   private async sincronizarTablaFinancieraOpcional<T extends { id: string; codigo_legado?: string; sync_status?: string }>(
-    tabla: 'gastos' | 'ingresos' | 'cuotas',
+    tabla:
+      | 'gastos'
+      | 'ingresos'
+      | 'cuotas'
+      | 'cuentas_financieras'
+      | 'transferencias_financieras'
+      | 'reglas_recurrencia_financiera',
     etiquetaSingular: string,
     refDexie: {
       update: (id: string, changes: Record<string, unknown>) => Promise<number>;
@@ -2117,6 +2152,34 @@ class SyncManager {
   }
 
   /**
+   * REQ-FINANZAS-01: Preserva campos locales de Finanzas sin columna remota en Supabase
+   * (hora_inicio, id_proyecto, agendado_calendar, id_tarea, id_evento_calendar) durante Pull/Realtime.
+   */
+  private preservarCamposLocalesFinanzas(
+    tabla: 'gastos' | 'ingresos' | 'cuotas',
+    item: Record<string, unknown>,
+    localPrevio?: Record<string, unknown> | null
+  ): Record<string, unknown> {
+    const camposPorTabla: Record<'gastos' | 'ingresos' | 'cuotas', readonly string[]> = {
+      gastos: ['hora_inicio', 'id_proyecto', 'agendado_calendar', 'id_tarea', 'cuenta_id', 'recurrencia_id', 'fecha_ocurrencia_original'],
+      ingresos: ['hora_inicio', 'id_proyecto', 'agendado_calendar', 'cuenta_id', 'recurrencia_id', 'fecha_ocurrencia_original'],
+      cuotas: ['id_evento_calendar', 'agendado_calendar', 'cuenta_id']
+    };
+    const resultado: Record<string, unknown> = {
+      ...item,
+      sync_status: 'synced' as const
+    };
+    if (localPrevio) {
+      for (const campo of camposPorTabla[tabla]) {
+        if (resultado[campo] === undefined && localPrevio[campo] !== undefined) {
+          resultado[campo] = localPrevio[campo];
+        }
+      }
+    }
+    return resultado;
+  }
+
+  /**
    * 9. Sincroniza gastos financieros con LWW
    */
   public sincronizarGastos(): Promise<SyncResult> {
@@ -2135,6 +2198,45 @@ class SyncManager {
    */
   public sincronizarCuotas(): Promise<SyncResult> {
     return this.sincronizarTablaFinancieraOpcional('cuotas', 'cuota', db.cuotas, sanitizarCuotaPayload);
+  }
+
+  /**
+   * 11a. Sincroniza cuentas financieras y tarjetas de crédito (REQ-FINANZAS-03)
+   */
+  public sincronizarCuentasFinancieras(): Promise<SyncResult> {
+    if (!db.cuentas_financieras) return Promise.resolve({ success: 0, failed: 0 });
+    return this.sincronizarTablaFinancieraOpcional(
+      'cuentas_financieras',
+      'cuenta financiera',
+      db.cuentas_financieras,
+      sanitizarCuentaFinancieraPayload
+    );
+  }
+
+  /**
+   * 11b. Sincroniza transferencias internas y pagos de tarjeta (REQ-FINANZAS-03)
+   */
+  public sincronizarTransferenciasFinancieras(): Promise<SyncResult> {
+    if (!db.transferencias_financieras) return Promise.resolve({ success: 0, failed: 0 });
+    return this.sincronizarTablaFinancieraOpcional(
+      'transferencias_financieras',
+      'transferencia financiera',
+      db.transferencias_financieras,
+      sanitizarTransferenciaFinancieraPayload
+    );
+  }
+
+  /**
+   * 11c. Sincroniza reglas de recurrencia financiera (REQ-FINANZAS-04)
+   */
+  public sincronizarReglasRecurrenciaFinanciera(): Promise<SyncResult> {
+    if (!db.reglas_recurrencia_financiera) return Promise.resolve({ success: 0, failed: 0 });
+    return this.sincronizarTablaFinancieraOpcional(
+      'reglas_recurrencia_financiera',
+      'regla de recurrencia financiera',
+      db.reglas_recurrencia_financiera,
+      sanitizarReglaRecurrenciaFinancieraPayload
+    );
   }
 
   /**
@@ -3068,6 +3170,15 @@ class SyncManager {
         db.tareas_proyectos_vinculos && !this.debeOmitirTablaRemota('tareas_proyectos_vinculos')
           ? this.contarPendientes(db.tareas_proyectos_vinculos)
           : Promise.resolve(0),
+        db.cuentas_financieras && !this.debeOmitirTablaRemota('cuentas_financieras')
+          ? this.contarPendientes(db.cuentas_financieras)
+          : Promise.resolve(0),
+        db.transferencias_financieras && !this.debeOmitirTablaRemota('transferencias_financieras')
+          ? this.contarPendientes(db.transferencias_financieras)
+          : Promise.resolve(0),
+        db.reglas_recurrencia_financiera && !this.debeOmitirTablaRemota('reglas_recurrencia_financiera')
+          ? this.contarPendientes(db.reglas_recurrencia_financiera)
+          : Promise.resolve(0),
         db.configuracion_usuario && !this.debeOmitirTablaRemota('configuracion_usuario')
           ? this.contarPendientes(db.configuracion_usuario)
           : Promise.resolve(0)
@@ -3136,9 +3247,12 @@ class SyncManager {
       const resSub = await this.sincronizarSubtareas(tareaMap, actividadMap);
       const resVin = await this.sincronizarVinculosMeta(actividadMap, metaMap);
       const resLogsHab = await this.sincronizarLogsHabito(actividadMap);
+      const resCuentas = await this.sincronizarCuentasFinancieras();
+      const resRecFin = await this.sincronizarReglasRecurrenciaFinanciera();
       const resGas = await this.sincronizarGastos();
       const resIng = await this.sincronizarIngresos();
       const resCuo = await this.sincronizarCuotas();
+      const resTrf = await this.sincronizarTransferenciasFinancieras();
       const resNot = await this.sincronizarNotas();
       const resIde = await this.sincronizarIdeas();
       const resCfg = await this.sincronizarConfiguracion();
@@ -3160,6 +3274,9 @@ class SyncManager {
         resGas.failed +
         resIng.failed +
         resCuo.failed +
+        resCuentas.failed +
+        resRecFin.failed +
+        resTrf.failed +
         resNot.failed +
         resIde.failed +
         resTradeOff.failed +
@@ -3328,6 +3445,15 @@ class SyncManager {
       { tabla: 'gastos', refDexie: db.gastos },
       { tabla: 'ingresos', refDexie: db.ingresos },
       { tabla: 'cuotas', refDexie: db.cuotas },
+      ...(db.cuentas_financieras
+        ? [{ tabla: 'cuentas_financieras', refDexie: db.cuentas_financieras }]
+        : []),
+      ...(db.transferencias_financieras
+        ? [{ tabla: 'transferencias_financieras', refDexie: db.transferencias_financieras }]
+        : []),
+      ...(db.reglas_recurrencia_financiera
+        ? [{ tabla: 'reglas_recurrencia_financiera', refDexie: db.reglas_recurrencia_financiera }]
+        : []),
       { tabla: 'notas', refDexie: db.notas },
       { tabla: 'ideas', refDexie: db.ideas },
       ...(db.decisiones_tradeoff
@@ -3600,6 +3726,8 @@ class SyncManager {
             };
           } else if (tabla === 'habito_cumplimiento_logs') {
             registroFinal = sanitizarHabitoLogInbound(item, localPrevio);
+          } else if (tabla === 'gastos' || tabla === 'ingresos' || tabla === 'cuotas') {
+            registroFinal = this.preservarCamposLocalesFinanzas(tabla, item, localPrevio);
           } else if (tabla === 'subtareas_pasos') {
             registroFinal = sanitizarSubtareaInbound(item, localPrevio, tareaUuidToCod, actividadUuidToCod);
           } else if (tabla === 'hitos_wbs') {

@@ -13,8 +13,13 @@ import { Target, Flame, Building, SlidersHorizontal } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
 import { getProp } from '../../utils/entityNormalizer';
-import { resolverCostoEjecutadoProyecto } from '../../utils/finanzasHelpers';
-import type { ActividadPersonal, ProyectoRecord, GastoRecord } from '../../types';
+import {
+  coincideFechaConPeriodo,
+  resolverCostoEjecutadoProyecto,
+  convertirAPen,
+  type PeriodoFinanzas
+} from '../../utils/finanzasHelpers';
+import type { ActividadPersonal, ProyectoRecord, GastoRecord, IngresoRecord } from '../../types';
 import {
   obtenerTechosConfigurados,
   obtenerTechosConfiguradosAsync,
@@ -26,6 +31,10 @@ export interface TabPresupuestosProps {
   actividadesRaw: ActividadPersonal[];
   proyectosRaw: ProyectoRecord[];
   gastosRaw?: GastoRecord[];
+  ingresosRaw?: IngresoRecord[];
+  tipoCambioUsd?: number;
+  tipoCambioEur?: number;
+  periodo?: PeriodoFinanzas;
   onConfigurarTechos: () => void;
 }
 
@@ -85,6 +94,10 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
   actividadesRaw,
   proyectosRaw,
   gastosRaw = [],
+  ingresosRaw = [],
+  tipoCambioUsd = 3.75,
+  tipoCambioEur = 4.10,
+  periodo = 'MES_ACTUAL',
   onConfigurarTechos
 }) => {
   const [techosConfig, setTechosConfig] = useState<TechoPresupuestoItem[]>(() =>
@@ -100,16 +113,22 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
     return () => window.removeEventListener(EVENT_TECHOS_UPDATED, handleUpdated);
   }, []);
 
-  // Consumo real calculado dinámicamente según mes actual y gastos en Dexie
-  const categoriasCalculadas = useMemo(() => {
-    const mesActual = new Date().toISOString().slice(0, 7); // 'YYYY-MM'
-    const gastosMes = (gastosRaw || []).filter((g) => {
-      const fecha = g.fecha_gasto || '';
-      return fecha.startsWith(mesActual);
-    });
+  // Gastos filtrados por el periodo financiero activo (inmune a UTC)
+  const gastosPeriodo = useMemo(() => {
+    const hoy = new Date();
+    const mesHoy = hoy.getMonth();
+    const anioHoy = hoy.getFullYear();
+    const mesAnt = mesHoy === 0 ? 11 : mesHoy - 1;
+    const anioAnt = mesHoy === 0 ? anioHoy - 1 : anioHoy;
+    return (gastosRaw || []).filter((g) =>
+      coincideFechaConPeriodo(g.fecha_gasto, periodo, mesHoy, anioHoy, mesAnt, anioAnt)
+    );
+  }, [gastosRaw, periodo]);
 
+  // Consumo real calculado dinámicamente según el periodo activo
+  const categoriasCalculadas = useMemo(() => {
     return techosConfig.map((item) => {
-      const consumido = gastosMes
+      const consumido = gastosPeriodo
         .filter((g) => coincideCategoria(item.categoria, g.categoria_gasto))
         .reduce((sum, g) => sum + (Number(g.monto_pen) || 0), 0);
 
@@ -122,24 +141,49 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
         pct
       };
     });
-  }, [techosConfig, gastosRaw]);
+  }, [techosConfig, gastosPeriodo]);
 
-  // Memoización de métricas de hábitos
+  // Presupuesto por Hábito Real: cruza db.gastos del periodo con actividades_personales (cero hardcodeo)
   const habitosPresupuestos = useMemo(() => {
-    return actividadesRaw.slice(0, 6).map((act) => {
-      const costoEstimado = Number(getProp(act, 'costo_estimado', 'Costo_Estimado') || 120);
-      const costoReal = Number(getProp(act, 'costo_real', 'Costo_Real') || 65);
-      const pct = Math.round((costoReal / (costoEstimado || 1)) * 100);
-      return {
-        id: act.id,
-        nombre: act.nombre_actividad || 'Actividad',
-        codigo: act.codigo_legado || 'ACT',
-        costoEstimado,
-        costoReal,
-        pct
-      };
-    });
-  }, [actividadesRaw]);
+    const gastoPorHabitoRef = new Map<string, number>();
+    for (const g of gastosPeriodo) {
+      const origen = String(g.tipo_origen || '').toUpperCase();
+      const vinc = String(g.id_origen_vinculado || '').trim().toUpperCase();
+      if (
+        origen === 'ACTIVIDAD' ||
+        origen === 'ACTIVIDAD_PERSONAL' ||
+        vinc.startsWith('ACT-') ||
+        vinc.startsWith('HAB-')
+      ) {
+        if (vinc) {
+          gastoPorHabitoRef.set(vinc, (gastoPorHabitoRef.get(vinc) || 0) + (Number(g.monto_pen) || 0));
+        }
+      }
+    }
+
+    return actividadesRaw
+      .map((act) => {
+        const idUpper = String(act.id || '').trim().toUpperCase();
+        const codUpper = String(act.codigo_legado || '').trim().toUpperCase();
+        const costoEstimado = Number(
+          act.monto_gasto_asociado ?? getProp(act, 'costo_estimado', 'Costo_Estimado') ?? 0
+        );
+        const costoReal =
+          (idUpper ? gastoPorHabitoRef.get(idUpper) || 0 : 0) +
+          (codUpper && codUpper !== idUpper ? gastoPorHabitoRef.get(codUpper) || 0 : 0);
+        const pct = costoEstimado > 0 ? Math.round((costoReal / costoEstimado) * 100) : 0;
+        return {
+          id: act.id,
+          nombre: act.nombre_actividad || 'Actividad',
+          codigo: act.codigo_legado || 'ACT',
+          costoEstimado,
+          costoReal,
+          pct
+        };
+      })
+      .filter((h) => h.costoEstimado > 0 || h.costoReal > 0)
+      .slice(0, 6);
+  }, [actividadesRaw, gastosPeriodo]);
 
   // Suscripción reactiva ligera a hitos y tareas para imputación relacional de gastos
   const rawHitosLive = useLiveQuery(() => db.hitos_wbs.toArray(), []) ?? [];
@@ -187,13 +231,39 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
     return { tareasAProyectoMap: tMap, hitosAProyectoMap: hMap };
   }, [rawHitosLive, rawTareasLive]);
 
-  // Memoización de matriz de proyectos (Burn Rate Matrix)
+  // Memoización de matriz de proyectos (Burn Rate + Rentabilidad e Ingresos reales vinculados)
   const proyectosBurnRate = useMemo(() => {
     return proyectosRaw.map((p) => {
-      const bac = Number(p.presupuesto_tope || 5000);
+      const bac = Number(p.presupuesto_tope || 0);
       const { ac, cantidadGastos } = resolverCostoEjecutadoProyecto(p, gastosRaw, tareasAProyectoMap, hitosAProyectoMap);
-      const burnRate = Math.round((ac / (bac || 1)) * 100);
-      const remanente = Math.max(bac - ac, 0);
+      const burnRate = bac > 0 ? Math.round((ac / bac) * 100) : 0;
+      const remanente = bac > 0 ? Number((bac - ac).toFixed(2)) : 0;
+
+      const pIdUpper = String(p.id || '').trim().toUpperCase();
+      const pCodUpper = String(p.codigo_legado || '').trim().toUpperCase();
+      let ingresosProyectoPen = 0;
+
+      for (const ing of ingresosRaw) {
+        const est = (ing.estado_cobro || '').toUpperCase();
+        if (est !== 'COBRADO' && est !== 'REAL') continue;
+        const idProy = String(ing.id_proyecto || '').trim().toUpperCase();
+        const idOrig = String(ing.id_origen_vinculado || ing.ID_Origen_Vinculado || '').trim().toUpperCase();
+        const tipoOrig = String(ing.tipo_origen || '').trim().toUpperCase();
+        const coincide =
+          (idProy && (idProy === pIdUpper || idProy === pCodUpper)) ||
+          (tipoOrig === 'PROYECTO' && idOrig && (idOrig === pIdUpper || idOrig === pCodUpper));
+        if (!coincide) continue;
+        const montoPen =
+          Number.isFinite(Number(ing.monto_pen)) && Number(ing.monto_pen) > 0
+            ? Number(ing.monto_pen)
+            : convertirAPen(Number(ing.monto_original || 0), ing.moneda_original || 'PEN', tipoCambioUsd, tipoCambioEur);
+        ingresosProyectoPen += montoPen;
+      }
+
+      ingresosProyectoPen = Number(ingresosProyectoPen.toFixed(2));
+      const balanceNeto = Number((ingresosProyectoPen - ac).toFixed(2));
+      const roiPct = ac > 0 ? Number((((ingresosProyectoPen - ac) / ac) * 100).toFixed(1)) : ingresosProyectoPen > 0 ? 100 : 0;
+
       return {
         id: p.id,
         codigo: p.codigo_legado || 'PROY',
@@ -202,10 +272,13 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
         ac,
         burnRate,
         remanente,
-        cantidadGastos
+        cantidadGastos,
+        ingresosProyectoPen,
+        balanceNeto,
+        roiPct
       };
     });
-  }, [proyectosRaw, gastosRaw, tareasAProyectoMap, hitosAProyectoMap]);
+  }, [proyectosRaw, gastosRaw, ingresosRaw, tareasAProyectoMap, hitosAProyectoMap, tipoCambioUsd, tipoCambioEur]);
 
   return (
     <div id="vista-fin-tab-presupuesto" className="tab-fin-view p-4 md:p-6 space-y-5 flex-1 animate-in fade-in duration-150">
@@ -248,6 +321,10 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
           {categoriasCalculadas.map((pItem) => {
             const tokens = getBurnRateTokens(pItem.pct);
             const disponible = pItem.asignado - pItem.consumido;
+            const hoy = new Date();
+            const ultimoDiaMes = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0).getDate();
+            const diasRestantesMes = Math.max(1, ultimoDiaMes - hoy.getDate() + 1);
+            const ritmoDiarioPermitido = disponible / diasRestantesMes;
 
             return (
               <div
@@ -266,7 +343,7 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
                   </span>
                 </div>
 
-                {/* Sub-caja Financiera Interna (Tope vs Gastado vs Disponible) */}
+                {/* Sub-caja Financiera Interna (Tope vs Gastado vs Disponible + Ritmo Diario) */}
                 <div className="bg-[#040711]/60 border border-slate-800/80 rounded-xl p-2.5 font-mono tabular-nums space-y-2">
                   <div className="w-full bg-slate-800/60 h-1.5 rounded-full overflow-hidden">
                     <div
@@ -290,6 +367,20 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
                       </span>
                     </div>
                   </div>
+                  {periodo === 'MES_ACTUAL' && pItem.asignado > 0 && (
+                    <div className="pt-1.5 border-t border-slate-800/70 flex items-center justify-between text-[10.5px]">
+                      <span className="font-sans text-slate-400">Ritmo diario</span>
+                      {disponible < 0 ? (
+                        <span className="text-rose-400 font-bold">
+                          Excedido en S/ {Math.abs(disponible).toFixed(2)}
+                        </span>
+                      ) : (
+                        <span className="text-sky-300 font-semibold">
+                          Te quedan S/ {ritmoDiarioPermitido.toFixed(2)}/día
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -430,7 +521,7 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
                       <h5 className="text-xs font-bold text-slate-100 line-clamp-1">{p.nombre}</h5>
                     </div>
                     <span className={`text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded border shrink-0 ${tokens.badge}`}>
-                      {p.burnRate}% BAC
+                      {p.bac > 0 ? `${p.burnRate}% BAC` : 'Sin tope'}
                     </span>
                   </div>
 
@@ -445,7 +536,9 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
                     <div className="grid grid-cols-3 gap-1.5 text-[10.5px]">
                       <div>
                         <span className="text-slate-400 font-sans block text-[9.5px]">Tope (BAC)</span>
-                        <strong className="text-slate-200 font-semibold">S/ {p.bac.toFixed(0)}</strong>
+                        <strong className="text-slate-200 font-semibold">
+                          {p.bac > 0 ? `S/ ${p.bac.toFixed(0)}` : 'Sin tope'}
+                        </strong>
                       </div>
                       <div className="text-center">
                         <span className="text-slate-400 font-sans block text-[9.5px]">Gastado (AC)</span>
@@ -453,11 +546,36 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
                       </div>
                       <div className="text-right">
                         <span className="text-slate-400 font-sans block text-[9.5px]">Disponible</span>
-                        <strong className={p.burnRate > 100 ? 'text-rose-400' : 'text-emerald-400'}>
-                          S/ {p.remanente.toFixed(0)}
+                        <strong className={p.remanente < 0 ? 'text-rose-400' : 'text-emerald-400'}>
+                          {p.bac > 0
+                            ? `${p.remanente < 0 ? '-S/ ' : 'S/ '}${Math.abs(p.remanente).toFixed(0)}`
+                            : '—'}
                         </strong>
                       </div>
                     </div>
+
+                    {p.ingresosProyectoPen > 0 && (
+                      <div className="grid grid-cols-3 gap-1.5 text-[10.5px] pt-2 border-t border-slate-800/70">
+                        <div>
+                          <span className="text-slate-400 font-sans block text-[9.5px]">Ingresos</span>
+                          <strong className="text-emerald-400 font-semibold">
+                            S/ {p.ingresosProyectoPen.toFixed(0)}
+                          </strong>
+                        </div>
+                        <div className="text-center">
+                          <span className="text-slate-400 font-sans block text-[9.5px]">Balance Neto</span>
+                          <strong className={p.balanceNeto >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                            {p.balanceNeto >= 0 ? '+' : '-'}S/ {Math.abs(p.balanceNeto).toFixed(0)}
+                          </strong>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-slate-400 font-sans block text-[9.5px]">ROI</span>
+                          <strong className={p.roiPct >= 0 ? 'text-sky-300' : 'text-rose-400'}>
+                            {p.roiPct >= 0 ? '+' : ''}{p.roiPct}%
+                          </strong>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               );

@@ -9,33 +9,44 @@
  * ============================================================================
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ModalMotionShell } from '../UI/ModalMotionShell';
-import { db } from '../../db/db';
+import { db, obtenerConfiguracion } from '../../db/db';
+import {
+  TIPO_CAMBIO_CONFIG_KEY,
+  DEFAULT_TIPO_CAMBIO,
+  type TipoCambioConfig
+} from '../../utils/finanzasHelpers';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
-import type { IngresoRecord } from '../../types';
+import type { IngresoRecord, FrecuenciaRecurrenciaFinanciera } from '../../types';
 import type { CalendarSlotPrefill } from '../../hooks/useCalendarEngine';
 import {
   X,
   Clock,
   Save,
   Trash2,
-  FolderKanban
+  FolderKanban,
+  Repeat
 } from 'lucide-react';
 import { useUndoDelete } from '../../hooks/useUndoDelete';
 import { crearIngresoDetallado, actualizarIngreso, eliminarIngreso } from '../../services/ingresosService';
+import {
+  crearReglaRecurrencia,
+  actualizarReglaRecurrencia
+} from '../../services/recurrenciaFinancieraService';
+import { generateSafeUUID } from '../../utils/uuidGenerator';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import { formatFechaIsoLocal } from '../../utils/timeFormatters';
 import { SwitchCobalt } from '../UI/SwitchCobalt';
 import { SelectIconicoCobalt } from '../UI/SelectIconicoCobalt';
 import { InputFechaCobalt } from '../UI/InputFechaCobalt';
 import { InputHoraCobalt } from '../UI/InputHoraCobalt';
+import { SeccionNotasVinculadasModal } from '../Notas/SeccionNotasVinculadasModal';
 import {
   OPCIONES_MONEDA_COBALT,
   OPCIONES_CATEGORIA_INGRESO_COBALT,
-  OPCIONES_CUENTA_DESTINO_COBALT,
-  OPCIONES_FRECUENCIA_COBALT
+  OPCIONES_CUENTA_DESTINO_COBALT
 } from '../../constants/uiMappers';
 
 export interface ModalIngresoProps {
@@ -71,14 +82,24 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
   const [montoOriginal, setMontoOriginal] = useState<string>('');
   const [moneda, setMoneda] = useState<'PEN' | 'USD' | 'EUR'>('PEN');
   const [tipoCambio, setTipoCambio] = useState<number>(1.0);
+  const [tcConfig, setTcConfig] = useState<TipoCambioConfig>(DEFAULT_TIPO_CAMBIO);
   const [fecha, setFecha] = useState('');
   const [hora, setHora] = useState('09:00');
-  const [frecuencia, setFrecuencia] = useState<'UNICA' | 'SEMANAL' | 'QUINCENAL' | 'MENSUAL'>('UNICA');
+  const [esRecurrente, setEsRecurrente] = useState(false);
+  const [frecuenciaRecurrencia, setFrecuenciaRecurrencia] = useState<FrecuenciaRecurrenciaFinanciera>('MENSUAL');
+  const [fechaFinRecurrencia, setFechaFinRecurrencia] = useState('');
+  const [alcanceEdicion, setAlcanceEdicion] = useState<'SOLO_ESTE' | 'ESTE_Y_FUTUROS'>('SOLO_ESTE');
   const [agendarCalendar, setAgendarCalendar] = useState(true);
   const [cuentaDestino, setCuentaDestino] = useState('BCP');
+  const [cuentaId, setCuentaId] = useState<string>('');
 
-  // Proyectos disponibles en Dexie
+  // Proyectos y Cuentas disponibles en Dexie
   const listaProyectos = useLiveQuery(() => db.proyectos.toArray()) || [];
+  const cuentasLive = useLiveQuery(() => db.cuentas_financieras.toArray(), []) ?? [];
+  const cuentasActivas = useMemo(
+    () => cuentasLive.filter((c) => c.activa !== false && c.tipo_cuenta !== 'TARJETA_CREDITO'),
+    [cuentasLive]
+  );
 
   const opcionesProyectos = useMemo(() => [
     { valor: 'PERSONAL', etiqueta: 'Ingreso Personal / Libre', subtitulo: 'Sin vinculación a proyecto', badge: 'LIBRE', colorBadge: 'bg-emerald-950/60 text-emerald-300 border-emerald-500/40 font-mono font-bold' },
@@ -92,12 +113,36 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
     }))
   ], [listaProyectos]);
 
-  // Actualizar tipo de cambio según moneda
+  // Cargar TC persistido al abrir modal
   useEffect(() => {
-    if (moneda === 'PEN') setTipoCambio(1.0);
-    else if (moneda === 'USD') setTipoCambio(3.75);
-    else if (moneda === 'EUR') setTipoCambio(4.10);
-  }, [moneda]);
+    if (!isOpen) return;
+    let activo = true;
+    obtenerConfiguracion<TipoCambioConfig>(TIPO_CAMBIO_CONFIG_KEY, DEFAULT_TIPO_CAMBIO)
+      .then((cfg) => {
+        if (!activo || !cfg) return;
+        setTcConfig({
+          usd: Number.isFinite(Number(cfg.usd)) && Number(cfg.usd) > 0 ? Number(cfg.usd) : DEFAULT_TIPO_CAMBIO.usd,
+          eur: Number.isFinite(Number(cfg.eur)) && Number(cfg.eur) > 0 ? Number(cfg.eur) : DEFAULT_TIPO_CAMBIO.eur,
+          updated_at: cfg.updated_at || DEFAULT_TIPO_CAMBIO.updated_at
+        });
+      })
+      .catch(() => {});
+    return () => {
+      activo = false;
+    };
+  }, [isOpen]);
+
+  // Cambio manual de moneda: usa TC persistido sin sobrescribir el TC histórico al editar
+  const handleMonedaChange = useCallback((nuevaMoneda: 'PEN' | 'USD' | 'EUR') => {
+    setMoneda(nuevaMoneda);
+    if (nuevaMoneda === 'PEN') {
+      setTipoCambio(1.0);
+    } else if (nuevaMoneda === 'USD') {
+      setTipoCambio(tcConfig.usd);
+    } else {
+      setTipoCambio(tcConfig.eur);
+    }
+  }, [tcConfig]);
 
   // Carga o reset
   useEffect(() => {
@@ -128,7 +173,12 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
       }
       setFecha(ingresoEditar.fecha_ingreso || '');
       setHora(ingresoEditar.hora_inicio || '09:00');
+      setEsRecurrente(Boolean(ingresoEditar.recurrencia_id));
+      setFrecuenciaRecurrencia('MENSUAL');
+      setFechaFinRecurrencia('');
+      setAlcanceEdicion('SOLO_ESTE');
       setCuentaDestino(ingresoEditar.cuenta_destino || 'BCP');
+      setCuentaId(ingresoEditar.cuenta_id || '');
       setModoDual(ingresoEditar.estado_cobro === 'PENDIENTE' ? 'PROGRAMADO' : 'REAL');
     } else {
       setDescripcion(initialSlot?.titulo?.trim() || '');
@@ -152,9 +202,13 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
       const fechaInicial = initialSlot?.fecha || hoy;
       setFecha(fechaInicial);
       setHora(initialSlot?.horaInicio || '09:00');
-      setFrecuencia('UNICA');
+      setEsRecurrente(false);
+      setFrecuenciaRecurrencia('MENSUAL');
+      setFechaFinRecurrencia('');
+      setAlcanceEdicion('SOLO_ESTE');
       setAgendarCalendar(true);
       setCuentaDestino('BCP');
+      setCuentaId('');
       setModoDual(fechaInicial > hoy ? 'PROGRAMADO' : 'REAL');
     }
   }, [isOpen, ingresoEditar, initialSlot, initialProyectoId, initialProyectoCodigo, listaProyectos]);
@@ -189,6 +243,9 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
         )
       : undefined;
 
+    const fechaIngresoFinal = fecha || formatFechaIsoLocal(new Date());
+    const nuevaReglaId = !ingresoEditar && esRecurrente ? generateSafeUUID() : null;
+
     const payloadDatos: Partial<IngresoRecord> & { hora_inicio?: string } = {
       tipo_origen: esProyecto ? 'PROYECTO' : 'LIBRE_CORRIENTE',
       id_proyecto: esProyecto
@@ -197,8 +254,12 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
       id_origen_vinculado: esProyecto
         ? proySeleccionado?.codigo_legado || initialProyectoCodigo || proyectoAsociado
         : undefined,
+      cuenta_id: cuentaId || null,
+      ...(nuevaReglaId
+        ? { recurrencia_id: nuevaReglaId, fecha_ocurrencia_original: fechaIngresoFinal }
+        : {}),
       categoria_ingreso: categoriaIngreso,
-      fecha_ingreso: fecha || formatFechaIsoLocal(new Date()),
+      fecha_ingreso: fechaIngresoFinal,
       hora_inicio: hora || '09:00',
       descripcion_ingreso: descripcion.trim(),
       moneda_original: moneda,
@@ -214,9 +275,47 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
     let resultado: IngresoRecord;
     if (ingresoEditar) {
       resultado = await actualizarIngreso(ingresoEditar.id, payloadDatos);
+      if (ingresoEditar.recurrencia_id && alcanceEdicion === 'ESTE_Y_FUTUROS') {
+        await actualizarReglaRecurrencia(
+          ingresoEditar.recurrencia_id,
+          {
+            descripcion: descripcion.trim(),
+            categoria: categoriaIngreso,
+            moneda_original: moneda,
+            monto_original: montoNum,
+            tipo_cambio: tipoCambio,
+            cuenta_id: cuentaId || null,
+            metodo_pago: cuentaDestino
+          },
+          'REGLA_Y_FUTURAS_PROGRAMADAS'
+        );
+      }
     } else {
       const { ingreso, calendarResult } = await crearIngresoDetallado(payloadDatos);
       resultado = ingreso;
+
+      if (nuevaReglaId) {
+        await crearReglaRecurrencia(
+          {
+            id: nuevaReglaId,
+            tipo_flujo: 'INGRESO',
+            descripcion: descripcion.trim(),
+            categoria: categoriaIngreso,
+            moneda_original: moneda,
+            monto_original: montoNum,
+            tipo_cambio: tipoCambio,
+            cuenta_id: cuentaId || null,
+            metodo_pago: cuentaDestino,
+            frecuencia: frecuenciaRecurrencia,
+            fecha_inicio: fechaIngresoFinal,
+            fecha_fin: fechaFinRecurrencia.trim() || null,
+            proxima_fecha_generacion: fechaIngresoFinal,
+            activa: true
+          },
+          { omitirPrimeraFecha: fechaIngresoFinal }
+        );
+      }
+
       if (agendarCalendar && calendarResult) {
         if (calendarResult.success && calendarResult.mode === 'API_V3') {
           mostrarToastCobalt('Ingreso sincronizado en Google Calendar', 'success');
@@ -387,7 +486,7 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
                 <div className="w-36 shrink-0">
                   <SelectIconicoCobalt<'PEN' | 'USD' | 'EUR'>
                     valor={moneda}
-                    onChange={(nuevaMoneda) => setMoneda(nuevaMoneda)}
+                    onChange={handleMonedaChange}
                     opciones={OPCIONES_MONEDA_COBALT}
                   />
                 </div>
@@ -446,6 +545,28 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
               </div>
             </div>
 
+            {/* Selector opcional de Cuenta Bancaria / Billetera */}
+            {cuentasActivas.length > 0 && (
+              <div>
+                <label htmlFor="select-cuenta-ingreso" className="block font-semibold text-slate-300 mb-1">
+                  Cuenta Destino Vinculada (Opcional)
+                </label>
+                <select
+                  id="select-cuenta-ingreso"
+                  value={cuentaId}
+                  onChange={(e) => setCuentaId(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#040711] border border-slate-800 focus:border-sky-500/70 text-slate-100 text-xs font-medium outline-none cursor-pointer"
+                >
+                  <option value="" className="bg-[#0D1526]">Sin cuenta vinculada</option>
+                  {cuentasActivas.map((c) => (
+                    <option key={c.id} value={c.id} className="bg-[#0D1526]">
+                      {c.nombre} ({c.moneda})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {/* Fecha y TC */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -468,9 +589,20 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
                   <input
                     type="number"
                     step="0.001"
+                    min="0.001"
                     value={tipoCambio}
-                    readOnly
-                    className="w-full bg-[#040711] border border-slate-800 text-slate-400 rounded-xl p-2 font-mono tabular-nums font-bold select-none outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    disabled={moneda === 'PEN'}
+                    onChange={(e) => {
+                      const parsed = parseFloat(e.target.value);
+                      if (Number.isFinite(parsed) && parsed > 0) {
+                        setTipoCambio(parsed);
+                      }
+                    }}
+                    className={`w-full bg-[#040711] border border-slate-800 rounded-xl p-2 font-mono tabular-nums font-bold outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
+                      moneda === 'PEN'
+                        ? 'text-slate-500 cursor-not-allowed'
+                        : 'text-slate-100 focus:border-sky-500/70 focus:ring-1 focus:ring-sky-500/40'
+                    }`}
                   />
                   {moneda !== 'PEN' && (
                     <span className="text-[11px] font-mono font-bold text-emerald-400 shrink-0">
@@ -480,6 +612,100 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* RECURRENCIA REAL (Creación) O ALCANCE DE EDICIÓN (Edición de recurrente) */}
+            {!ingresoEditar ? (
+              <div className="p-3.5 rounded-2xl bg-[#040711]/80 border border-slate-800/80 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
+                    <Repeat className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Periodicidad del Ingreso</span>
+                  </span>
+                  <div className="grid grid-cols-2 p-0.5 rounded-lg bg-[#0D1526] border border-slate-800 gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setEsRecurrente(false)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                        !esRecurrente
+                          ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                          : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                      }`}
+                    >
+                      Puntual
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEsRecurrente(true)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                        esRecurrente
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                          : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                      }`}
+                    >
+                      Recurrente
+                    </button>
+                  </div>
+                </div>
+
+                {esRecurrente && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800/60">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-400 mb-1">Frecuencia</label>
+                      <select
+                        value={frecuenciaRecurrencia}
+                        onChange={(e) => setFrecuenciaRecurrencia(e.target.value as FrecuenciaRecurrenciaFinanciera)}
+                        className="w-full min-h-[42px] px-3 rounded-xl bg-[#0D1526] border border-slate-800 text-slate-100 text-xs font-medium outline-none focus:border-emerald-500/60 cursor-pointer"
+                      >
+                        <option value="SEMANAL" className="bg-[#0D1526]">Semanal (cada 7 días)</option>
+                        <option value="QUINCENAL" className="bg-[#0D1526]">Quincenal (cada 15 días)</option>
+                        <option value="MENSUAL" className="bg-[#0D1526]">Mensual</option>
+                        <option value="BIMESTRAL" className="bg-[#0D1526]">Bimestral (cada 2 meses)</option>
+                        <option value="ANUAL" className="bg-[#0D1526]">Anual</option>
+                      </select>
+                    </div>
+                    <div>
+                      <InputFechaCobalt
+                        label="Fecha Fin (Opcional)"
+                        value={fechaFinRecurrencia}
+                        onChange={setFechaFinRecurrencia}
+                        className="min-h-[42px] rounded-xl px-3 py-2"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : ingresoEditar.recurrencia_id ? (
+              <div className="p-3.5 rounded-2xl bg-emerald-950/20 border border-emerald-500/30 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-200">
+                  <Repeat className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Alcance de edición (Ingreso Recurrente)</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAlcanceEdicion('SOLO_ESTE')}
+                    className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                      alcanceEdicion === 'SOLO_ESTE'
+                        ? 'bg-sky-500/15 text-sky-200 border-sky-500/40'
+                        : 'bg-[#040711]/70 text-slate-400 border-slate-800'
+                    }`}
+                  >
+                    Solo este movimiento
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlcanceEdicion('ESTE_Y_FUTUROS')}
+                    className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                      alcanceEdicion === 'ESTE_Y_FUTUROS'
+                        ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40'
+                        : 'bg-[#040711]/70 text-slate-400 border-slate-800'
+                    }`}
+                  >
+                    Este y futuros programados
+                  </button>
+                </div>
+              </div>
+            ) : null}
 
             {/* BLOQUE EXCLUSIVO PARA INGRESOS PROGRAMADOS */}
             {modoDual === 'PROGRAMADO' && (
@@ -492,25 +718,13 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
                   <span>Parámetros de Cobro Proyectado</span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <InputHoraCobalt
-                      label="Hora Prevista de Cobro"
-                      value={hora}
-                      onChange={setHora}
-                      className="p-2 rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <SelectIconicoCobalt
-                      label="Recurrencia / Frecuencia"
-                      valor={frecuencia}
-                      onChange={(nuevaFrec) =>
-                        setFrecuencia(nuevaFrec as 'UNICA' | 'SEMANAL' | 'QUINCENAL' | 'MENSUAL')
-                      }
-                      opciones={OPCIONES_FRECUENCIA_COBALT}
-                    />
-                  </div>
+                <div>
+                  <InputHoraCobalt
+                    label="Hora Prevista de Cobro"
+                    value={hora}
+                    onChange={setHora}
+                    className="p-2 rounded-lg"
+                  />
                 </div>
 
                 <div className="pt-1 border-t border-amber-800/40">
@@ -535,6 +749,15 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
                 opciones={OPCIONES_CUENTA_DESTINO_COBALT}
               />
             </div>
+
+            {/* Notas Vinculadas (Facturas, Recibos, Contratos) en modo edición */}
+            {ingresoEditar?.codigo_legado && (
+              <SeccionNotasVinculadasModal
+                codigoEntidad={ingresoEditar.codigo_legado}
+                tipoEntidad="INGRESO"
+                tituloEntidad={descripcion || ingresoEditar.descripcion_ingreso}
+              />
+            )}
           </div>
 
           {/* Footer de Acciones */}

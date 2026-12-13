@@ -24,7 +24,10 @@ import type {
   HitoPlanRecord,
   HabitoMetaVinculo,
   HabitoLogRecord,
-  IdeaRecord
+  IdeaRecord,
+  CuentaFinancieraRecord,
+  TransferenciaFinancieraRecord,
+  ReglaRecurrenciaFinancieraRecord
 } from '../types';
 
 export type RemoteRow = Record<string, unknown>;
@@ -918,6 +921,9 @@ export function sanitizarGastoPayload(raw: GastoRecord, userId: string = DEFAULT
     codigo_legado: raw.codigo_legado,
     tipo_origen: raw.tipo_origen || 'PERSONAL',
     id_origen_vinculado: raw.id_origen_vinculado || null,
+    cuenta_id: raw.cuenta_id && isUuid(raw.cuenta_id) ? raw.cuenta_id : null,
+    recurrencia_id: raw.recurrencia_id && isUuid(raw.recurrencia_id) ? raw.recurrencia_id : null,
+    fecha_ocurrencia_original: raw.fecha_ocurrencia_original ? sanitizeDate(raw.fecha_ocurrencia_original) : null,
     categoria_gasto: raw.categoria_gasto || 'General',
     fecha_gasto: sanitizeDate(raw.fecha_gasto) || new Date().toISOString().split('T')[0],
     fecha_ejecucion_real: sanitizeDate(raw.fecha_ejecucion_real || ((raw as unknown as Record<string, unknown>).Fecha_Ejecucion_Real as string)) || null,
@@ -947,6 +953,9 @@ export function sanitizarIngresoPayload(raw: IngresoRecord, userId: string = DEF
     codigo_legado: raw.codigo_legado,
     tipo_origen: raw.tipo_origen || 'HONORARIO',
     id_origen_vinculado: raw.id_origen_vinculado || raw.id_proyecto || null,
+    cuenta_id: raw.cuenta_id && isUuid(raw.cuenta_id) ? raw.cuenta_id : null,
+    recurrencia_id: raw.recurrencia_id && isUuid(raw.recurrencia_id) ? raw.recurrencia_id : null,
+    fecha_ocurrencia_original: raw.fecha_ocurrencia_original ? sanitizeDate(raw.fecha_ocurrencia_original) : null,
     categoria_ingreso: raw.categoria_ingreso || 'General',
     fecha_ingreso: sanitizeDate(raw.fecha_ingreso) || new Date().toISOString().split('T')[0],
     fecha_ejecucion_real: sanitizeDate(raw.fecha_ejecucion_real || ((raw as unknown as Record<string, unknown>).Fecha_Ejecucion_Real as string)) || null,
@@ -974,6 +983,7 @@ export function sanitizarCuotaPayload(raw: CuotaRecord, userId: string = DEFAULT
     user_id: resolverUserIdSeguro(raw.user_id, userId),
     codigo_legado: raw.codigo_legado,
     id_credito_padre: raw.id_credito_padre || null,
+    cuenta_id: raw.cuenta_id && isUuid(raw.cuenta_id) ? raw.cuenta_id : null,
     entidad_financiera: raw.entidad_financiera || 'Banco',
     numero_cuota: Math.max(1, Number(raw.numero_cuota) || 1),
     total_cuotas: Math.max(1, Number(raw.total_cuotas) || 1),
@@ -1332,4 +1342,139 @@ export function sanitizarIdeaInbound(
     updated_at: sanitizeTimestamp(remoto.updated_at) || sanitizeTimestamp(localPrevio?.updated_at) || nowIso,
     sync_status: 'synced'
   } as unknown as IdeaRecord;
+}
+
+// ============================================================================
+// 11. SANITIZADORES DE CUENTAS FINANCIERAS Y TRANSFERENCIAS (REQ-FINANZAS-03)
+// ============================================================================
+
+export function sanitizarCuentaFinancieraPayload(
+  raw: CuentaFinancieraRecord,
+  userId: string = DEFAULT_USER_ID
+) {
+  const nowIso = new Date().toISOString();
+  const monedasValidas = new Set(['PEN', 'USD', 'EUR']);
+  const moneda = monedasValidas.has(raw.moneda) ? raw.moneda : 'PEN';
+  const tiposValidos = new Set([
+    'EFECTIVO',
+    'BANCO_AHORRO',
+    'BANCO_CORRIENTE',
+    'BILLETERA_DIGITAL',
+    'TARJETA_CREDITO'
+  ]);
+  const tipoCuenta = tiposValidos.has(raw.tipo_cuenta) ? raw.tipo_cuenta : 'BANCO_AHORRO';
+  const desgValidos = new Set(['NINGUNO', 'FIJO', 'PORCENTAJE']);
+  const desgTipo = raw.desgravamen_tipo && desgValidos.has(raw.desgravamen_tipo)
+    ? raw.desgravamen_tipo
+    : 'NINGUNO';
+
+  const toFiniteOrNull = (val: unknown): number | null => {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  return {
+    id: isUuid(raw.id) ? raw.id : undefined,
+    user_id: isUuid(raw.user_id) ? raw.user_id : (isUuid(userId) ? userId : DEFAULT_USER_ID),
+    codigo_legado: raw.codigo_legado || 'CTA-000',
+    nombre: truncar(raw.nombre || 'Cuenta sin nombre', 120),
+    tipo_cuenta: tipoCuenta,
+    entidad_financiera: raw.entidad_financiera ? truncar(raw.entidad_financiera, 120) : null,
+    moneda,
+    saldo_inicial: Number.isFinite(Number(raw.saldo_inicial)) ? Number(raw.saldo_inicial) : 0,
+    linea_credito_total: toFiniteOrNull(raw.linea_credito_total),
+    dia_corte: toFiniteOrNull(raw.dia_corte),
+    dia_pago: toFiniteOrNull(raw.dia_pago),
+    desgravamen_tipo: desgTipo,
+    desgravamen_valor: toFiniteOrNull(raw.desgravamen_valor),
+    desgravamen_exonerar_saldo_cero: raw.desgravamen_exonerar_saldo_cero !== false,
+    membresia_anual: toFiniteOrNull(raw.membresia_anual),
+    tea_referencial: toFiniteOrNull(raw.tea_referencial),
+    es_predeterminada: Boolean(raw.es_predeterminada),
+    activa: raw.activa !== false,
+    notas: raw.notas ? truncar(raw.notas, 500) : null,
+    version: Math.max(1, Number(raw.version) || 1),
+    sync_status: 'synced',
+    created_at: sanitizeTimestamp(raw.created_at) || nowIso,
+    updated_at: sanitizeTimestamp(raw.updated_at) || nowIso
+  };
+}
+
+export function sanitizarTransferenciaFinancieraPayload(
+  raw: TransferenciaFinancieraRecord,
+  userId: string = DEFAULT_USER_ID
+) {
+  const nowIso = new Date().toISOString();
+  const monedasValidas = new Set(['PEN', 'USD', 'EUR']);
+  const monedaOrigen = monedasValidas.has(raw.moneda_origen) ? raw.moneda_origen : 'PEN';
+  const monedaDestino = monedasValidas.has(raw.moneda_destino) ? raw.moneda_destino : 'PEN';
+  const tipoTransferencia = raw.tipo_transferencia === 'PAGO_TARJETA' ? 'PAGO_TARJETA' : 'TRANSFERENCIA';
+
+  return {
+    id: isUuid(raw.id) ? raw.id : undefined,
+    user_id: isUuid(raw.user_id) ? raw.user_id : (isUuid(userId) ? userId : DEFAULT_USER_ID),
+    codigo_legado: raw.codigo_legado || 'TRF-000',
+    tipo_transferencia: tipoTransferencia,
+    cuenta_origen_id: raw.cuenta_origen_id,
+    cuenta_destino_id: raw.cuenta_destino_id,
+    monto_origen: Number.isFinite(Number(raw.monto_origen)) ? Math.max(0, Number(raw.monto_origen)) : 0,
+    moneda_origen: monedaOrigen,
+    monto_destino: Number.isFinite(Number(raw.monto_destino)) ? Math.max(0, Number(raw.monto_destino)) : 0,
+    moneda_destino: monedaDestino,
+    tipo_cambio: Number.isFinite(Number(raw.tipo_cambio)) && Number(raw.tipo_cambio) > 0 ? Number(raw.tipo_cambio) : 1,
+    fecha: sanitizeDate(raw.fecha) || nowIso.split('T')[0],
+    descripcion: raw.descripcion ? truncar(raw.descripcion, 255) : null,
+    version: Math.max(1, Number(raw.version) || 1),
+    sync_status: 'synced',
+    created_at: sanitizeTimestamp(raw.created_at) || nowIso,
+    updated_at: sanitizeTimestamp(raw.updated_at) || nowIso
+  };
+}
+
+// ============================================================================
+// 12. SANITIZADOR DE REGLAS DE RECURRENCIA FINANCIERA (REQ-FINANZAS-04)
+// ============================================================================
+
+export function sanitizarReglaRecurrenciaFinancieraPayload(
+  raw: ReglaRecurrenciaFinancieraRecord,
+  userId: string = DEFAULT_USER_ID
+) {
+  const nowIso = new Date().toISOString();
+  const monedasValidas = new Set(['PEN', 'USD', 'EUR']);
+  const moneda = monedasValidas.has(raw.moneda_original) ? raw.moneda_original : 'PEN';
+  const frecuenciasValidas = new Set(['SEMANAL', 'QUINCENAL', 'MENSUAL', 'BIMESTRAL', 'ANUAL']);
+  const frecuencia = frecuenciasValidas.has(raw.frecuencia) ? raw.frecuencia : 'MENSUAL';
+  const tipoFlujo = raw.tipo_flujo === 'INGRESO' ? 'INGRESO' : 'GASTO';
+  const hoyIso = nowIso.split('T')[0];
+
+  const diaNum = raw.dia_del_mes !== null && raw.dia_del_mes !== undefined
+    ? Math.min(31, Math.max(1, Math.round(Number(raw.dia_del_mes))))
+    : null;
+
+  return {
+    id: isUuid(raw.id) ? raw.id : undefined,
+    user_id: isUuid(raw.user_id) ? raw.user_id : (isUuid(userId) ? userId : DEFAULT_USER_ID),
+    codigo_legado: raw.codigo_legado || 'REC-000',
+    tipo_flujo: tipoFlujo,
+    descripcion: truncar(raw.descripcion || 'Movimiento recurrente', 200),
+    categoria: truncar(raw.categoria || 'Varios', 120),
+    moneda_original: moneda,
+    monto_original: Number.isFinite(Number(raw.monto_original)) ? Math.max(0, Number(raw.monto_original)) : 0,
+    tipo_cambio: Number.isFinite(Number(raw.tipo_cambio)) && Number(raw.tipo_cambio) > 0 ? Number(raw.tipo_cambio) : 1,
+    cuenta_id: raw.cuenta_id && isUuid(raw.cuenta_id) ? raw.cuenta_id : null,
+    metodo_pago: raw.metodo_pago ? truncar(raw.metodo_pago, 100) : null,
+    frecuencia,
+    dia_del_mes: diaNum && Number.isFinite(diaNum) ? diaNum : null,
+    fecha_inicio: sanitizeDate(raw.fecha_inicio) || hoyIso,
+    fecha_fin: raw.fecha_fin ? sanitizeDate(raw.fecha_fin) : null,
+    proxima_fecha_generacion: sanitizeDate(raw.proxima_fecha_generacion) || sanitizeDate(raw.fecha_inicio) || hoyIso,
+    horizonte_meses: Math.min(12, Math.max(1, Number(raw.horizonte_meses) || 3)),
+    activa: raw.activa !== false,
+    notas: raw.notas ? truncar(raw.notas, 500) : null,
+    version: Math.max(1, Number(raw.version) || 1),
+    sync_status: 'synced',
+    created_at: sanitizeTimestamp(raw.created_at) || nowIso,
+    updated_at: sanitizeTimestamp(raw.updated_at) || nowIso
+  };
 }
