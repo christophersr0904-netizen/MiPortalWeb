@@ -1,0 +1,391 @@
+/**
+ * ============================================================================
+ * ARCHIVO: src/components/Calendario/CalendarMobileTimeline.tsx
+ * SISTEMA: PMO Personal Modular & Life OS
+ * REQUISITO: REQ-CALENDARIO-02 (Fase 2 — Vista Horario Móvil + Huecos Libres)
+ * DESCRIPCIÓN: Línea de tiempo horaria vertical táctil (05:00–23:59, 56px/h)
+ *              con sección colapsable All-Day, anti-solapamiento en columnas,
+ *              línea de hora actual con auto-scroll y bloques interactivos de
+ *              "Hueco Libre" para agendar en 1 toque.
+ * ============================================================================
+ */
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import {
+  horaAMinutos,
+  type CalendarEventItem,
+  type PositionedCalendarEvent
+} from '../../hooks/useCalendarEngine';
+import {
+  calcularHuecosLibresDia,
+  formatearDuracionHueco
+} from '../../utils/calendarHuecosHelpers';
+import { triggerHaptic } from '../../utils/haptics';
+import { esCompletableEnAgenda } from './CalendarMobileAgenda';
+import {
+  CALENDAR_ENTITY_STYLES,
+  EXTERNAL_GCAL_STRIPE_STYLE,
+  resolverBordeEstadoEvento
+} from './calendarStyles';
+import type { PopoverAnchorPosition } from './CalendarEventPopover';
+
+const HORA_INICIO_TIMELINE = 5; // 05:00
+const HORA_FIN_TIMELINE = 24; // hasta 23:59
+const PX_POR_HORA = 56;
+const PX_POR_MINUTO = PX_POR_HORA / 60;
+const TOTAL_HORAS = HORA_FIN_TIMELINE - HORA_INICIO_TIMELINE;
+const ALTURA_TOTAL_PX = TOTAL_HORAS * PX_POR_HORA;
+
+export interface CalendarMobileTimelineProps {
+  fechaSeleccionada: string;
+  hoyIso: string;
+  eventosPorFecha: Map<
+    string,
+    { allDay: CalendarEventItem[]; timed: PositionedCalendarEvent[] }
+  >;
+  onSelectEvent: (evento: CalendarEventItem, anchor: PopoverAnchorPosition) => void;
+  onToggleCompletar?: (evento: CalendarEventItem) => void;
+  onSeleccionarHuecoLibre: (
+    fechaIso: string,
+    horaInicio: string,
+    duracionMinutos: number
+  ) => void;
+}
+
+export const CalendarMobileTimeline: React.FC<CalendarMobileTimelineProps> = ({
+  fechaSeleccionada,
+  hoyIso,
+  eventosPorFecha,
+  onSelectEvent,
+  onToggleCompletar,
+  onSeleccionarHuecoLibre
+}) => {
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const [allDayExpandido, setAllDayExpandido] = useState(true);
+  const [ahoraMin, setAhoraMin] = useState<number>(() => {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes();
+  });
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const now = new Date();
+      setAhoraMin(now.getHours() * 60 + now.getMinutes());
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const bucket = eventosPorFecha.get(fechaSeleccionada);
+  const allDayEvents = bucket?.allDay ?? [];
+  const timedEvents = bucket?.timed ?? [];
+  const esHoy = fechaSeleccionada === hoyIso;
+
+  const huecosLibres = useMemo(
+    () =>
+      calcularHuecosLibresDia(timedEvents, {
+        horaInicioJornada: 7 * 60,
+        horaFinJornada: 22 * 60,
+        duracionMinimaMin: 30
+      }),
+    [timedEvents]
+  );
+
+  // Auto-scroll inicial suave hacia la hora actual (si es hoy) o primera actividad del día
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    let objetivoMin = 8 * 60;
+    if (esHoy && ahoraMin >= HORA_INICIO_TIMELINE * 60) {
+      objetivoMin = Math.max(HORA_INICIO_TIMELINE * 60, ahoraMin - 60);
+    } else if (timedEvents.length > 0) {
+      const primerInicio = Math.min(
+        ...timedEvents.map((ev) => horaAMinutos(ev.horaInicio || '08:00'))
+      );
+      objetivoMin = Math.max(HORA_INICIO_TIMELINE * 60, primerInicio - 45);
+    }
+
+    const topPx = Math.max(0, (objetivoMin - HORA_INICIO_TIMELINE * 60) * PX_POR_MINUTO);
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    el.scrollTo({
+      top: topPx,
+      behavior: reduced ? 'auto' : 'smooth'
+    });
+  }, [fechaSeleccionada, esHoy]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const marcasHoras = useMemo(
+    () => Array.from({ length: TOTAL_HORAS }, (_, idx) => HORA_INICIO_TIMELINE + idx),
+    []
+  );
+
+  const lineaAhoraTopPx =
+    esHoy && ahoraMin >= HORA_INICIO_TIMELINE * 60 && ahoraMin <= HORA_FIN_TIMELINE * 60
+      ? (ahoraMin - HORA_INICIO_TIMELINE * 60) * PX_POR_MINUTO
+      : null;
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0 rounded-2xl bg-[#040711] border border-slate-800/50 overflow-hidden">
+      {/* Sección colapsable All-Day */}
+      {allDayEvents.length > 0 && (
+        <div className="shrink-0 bg-[#0D1526]/90 border-b border-slate-800/50 px-2.5 py-2">
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('selection');
+              setAllDayExpandido((prev) => !prev);
+            }}
+            aria-expanded={allDayExpandido}
+            className="w-full flex items-center justify-between text-[11px] font-medium text-slate-300 cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              {allDayExpandido ? (
+                <ChevronDown className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
+              )}
+              <span>Todo el día</span>
+            </span>
+            <span className="font-mono tabular-nums text-[10px] text-slate-400">
+              {allDayEvents.length}
+            </span>
+          </button>
+
+          {allDayExpandido && (
+            <div className="mt-1.5 space-y-1 max-h-28 overflow-y-auto custom-scrollbar">
+              {allDayEvents.map((ev) => {
+                const style = CALENDAR_ENTITY_STYLES[ev.entidad];
+                const bordeEstado = resolverBordeEstadoEvento(ev);
+                const completable = Boolean(onToggleCompletar && esCompletableEnAgenda(ev));
+                return (
+                  <div
+                    key={`tl-allday-${ev.id}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={(e) => onSelectEvent(ev, { x: e.clientX, y: e.clientY })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        onSelectEvent(ev, { x: rect.left + 12, y: rect.top + 12 });
+                      }
+                    }}
+                    style={ev.entidad === 'externo_gcal' ? EXTERNAL_GCAL_STRIPE_STYLE : undefined}
+                    className={`px-2 py-1.5 rounded-lg border border-l-[3px] ${style.bgClass} ${style.borderClass} ${bordeEstado} flex items-center gap-2 text-left cursor-pointer ${
+                      ev.completado ? 'opacity-45 saturate-50' : ''
+                    }`}
+                  >
+                    {completable && onToggleCompletar && (
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={ev.completado}
+                        aria-label={ev.completado ? `Reabrir ${ev.titulo}` : `Completar ${ev.titulo}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          triggerHaptic('light');
+                          onToggleCompletar(ev);
+                        }}
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition cursor-pointer ${
+                          ev.completado
+                            ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                            : 'border-white/30 text-transparent hover:border-sky-400'
+                        }`}
+                      >
+                        {ev.completado && <Check className="w-2.5 h-2.5" strokeWidth={2.5} aria-hidden="true" />}
+                      </button>
+                    )}
+                    <span
+                      className={`text-[11px] font-semibold truncate flex-1 ${
+                        ev.completado ? 'line-through text-slate-400' : style.textClass
+                      }`}
+                    >
+                      {ev.titulo}
+                    </span>
+                    <span className={`px-1 py-0.5 rounded border text-[9px] uppercase shrink-0 ${style.badgeClass}`}>
+                      {style.shortLabel}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Línea de tiempo horaria vertical 05:00–23:59 */}
+      <div
+        ref={scrollContainerRef}
+        className="flex-1 overflow-y-auto custom-scrollbar relative pb-20"
+      >
+        <div
+          className="relative flex"
+          style={{ height: `${ALTURA_TOTAL_PX}px` }}
+        >
+          {/* Columna de marcas de hora */}
+          <div className="w-12 shrink-0 border-r border-white/[0.05] relative select-none bg-[#040711]">
+            {marcasHoras.map((hora) => (
+              <div
+                key={`tl-h-${hora}`}
+                style={{
+                  top: `${(hora - HORA_INICIO_TIMELINE) * PX_POR_HORA}px`,
+                  height: `${PX_POR_HORA}px`
+                }}
+                className="absolute inset-x-0 pr-1.5 flex items-start justify-end"
+              >
+                <span className="-mt-2 font-mono tabular-nums text-[10px] text-slate-500">
+                  {String(hora).padStart(2, '0')}:00
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {/* Carril de eventos y huecos libres */}
+          <div className="flex-1 relative min-w-0">
+            {/* Líneas guía por hora */}
+            {marcasHoras.map((hora) => (
+              <div
+                key={`tl-line-${hora}`}
+                style={{
+                  top: `${(hora - HORA_INICIO_TIMELINE) * PX_POR_HORA}px`,
+                  height: `${PX_POR_HORA}px`
+                }}
+                className="absolute inset-x-0 border-t border-white/[0.05] pointer-events-none"
+              />
+            ))}
+
+            {/* Bloques explícitos de Hueco Libre */}
+            {huecosLibres.map((hueco) => {
+              const topPx = (hueco.inicioMin - HORA_INICIO_TIMELINE * 60) * PX_POR_MINUTO;
+              const heightPx = Math.max(24, hueco.duracionMinutos * PX_POR_MINUTO - 4);
+              const compacto = heightPx < 36;
+              return (
+                <button
+                  key={`hueco-${hueco.inicioMin}-${hueco.finMin}`}
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    onSeleccionarHuecoLibre(
+                      fechaSeleccionada,
+                      hueco.horaInicio,
+                      Math.min(hueco.duracionMinutos, 60)
+                    );
+                  }}
+                  style={{
+                    top: `${topPx + 2}px`,
+                    height: `${heightPx}px`
+                  }}
+                  className="absolute left-1.5 right-1.5 rounded-xl border border-dashed border-sky-500/25 bg-sky-500/[0.04] hover:bg-sky-500/10 active:scale-[0.99] px-2.5 flex items-center justify-between gap-2 text-left transition cursor-pointer z-[1]"
+                  aria-label={`Agendar en hueco libre de ${hueco.horaInicio} a ${hueco.horaFin}`}
+                >
+                  <div className="min-w-0 flex items-center gap-1.5">
+                    <Plus className="w-3.5 h-3.5 text-sky-400/80 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="font-mono tabular-nums text-[11px] text-sky-300/80 truncate">
+                      {hueco.horaInicio} – {hueco.horaFin}
+                      {!compacto && ` · ${formatearDuracionHueco(hueco.duracionMinutos)} libre`}
+                    </span>
+                  </div>
+                  {compacto && (
+                    <span className="font-mono tabular-nums text-[10px] text-sky-400/75 shrink-0">
+                      {formatearDuracionHueco(hueco.duracionMinutos)}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+
+            {/* Bloques de Eventos con anti-solapamiento en columnas */}
+            {timedEvents.map((ev) => {
+              const inicioMin = horaAMinutos(ev.horaInicio || '08:00');
+              const durMin = Math.max(20, ev.duracionMinutos ?? 30);
+              const topPx = Math.max(0, (inicioMin - HORA_INICIO_TIMELINE * 60) * PX_POR_MINUTO);
+              const heightPx = Math.max(30, durMin * PX_POR_MINUTO - 3);
+              const colWidthPct = 100 / Math.max(1, ev.totalColumns);
+              const leftPct = ev.columnIndex * colWidthPct;
+              const style = CALENDAR_ENTITY_STYLES[ev.entidad];
+              const bordeEstado = resolverBordeEstadoEvento(ev);
+              const completable = Boolean(onToggleCompletar && esCompletableEnAgenda(ev));
+
+              return (
+                <div
+                  key={`tl-ev-${ev.id}`}
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => onSelectEvent(ev, { x: e.clientX, y: e.clientY })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      onSelectEvent(ev, { x: rect.left + 12, y: rect.top + 12 });
+                    }
+                  }}
+                  style={{
+                    top: `${topPx + 1}px`,
+                    height: `${heightPx}px`,
+                    left: `calc(${leftPct}% + 4px)`,
+                    width: `calc(${colWidthPct}% - 8px)`,
+                    ...(ev.entidad === 'externo_gcal' ? EXTERNAL_GCAL_STRIPE_STYLE : {})
+                  }}
+                  className={`absolute z-[2] rounded-xl border border-l-[3px] ${style.bgClass} ${style.hoverBgClass} ${style.borderClass} ${bordeEstado} px-2 py-1.5 flex items-start gap-1.5 overflow-hidden text-left shadow-sm active:scale-[0.99] transition cursor-pointer ${
+                    ev.completado ? 'opacity-45 saturate-50' : ''
+                  }`}
+                >
+                  {completable && onToggleCompletar && (
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={ev.completado}
+                      aria-label={ev.completado ? `Reabrir ${ev.titulo}` : `Completar ${ev.titulo}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        triggerHaptic('light');
+                        onToggleCompletar(ev);
+                      }}
+                      className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition cursor-pointer ${
+                        ev.completado
+                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                          : 'border-white/30 text-transparent hover:border-sky-400'
+                      }`}
+                    >
+                      {ev.completado && <Check className="w-2.5 h-2.5" strokeWidth={2.5} aria-hidden="true" />}
+                    </button>
+                  )}
+
+                  <div className="min-w-0 flex-1 leading-tight">
+                    <p
+                      className={`text-[11px] font-semibold truncate ${
+                        ev.completado ? 'line-through text-slate-400' : style.textClass
+                      }`}
+                    >
+                      {ev.titulo}
+                    </p>
+                    {heightPx >= 42 && (
+                      <p className="font-mono tabular-nums text-[10px] text-slate-400 truncate mt-0.5">
+                        {ev.horaInicio}–{ev.horaFin}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Línea en vivo de la hora actual */}
+            {lineaAhoraTopPx !== null && (
+              <div
+                style={{ top: `${lineaAhoraTopPx}px` }}
+                className="absolute inset-x-0 z-[3] flex items-center pointer-events-none"
+                aria-hidden="true"
+              >
+                <span className="w-2 h-2 rounded-full bg-rose-500 -ml-1 shadow-[0_0_8px_rgba(244,63,94,0.8)]" />
+                <div className="flex-1 h-[1.5px] bg-rose-500/80" />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

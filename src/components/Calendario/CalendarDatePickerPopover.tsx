@@ -130,7 +130,7 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
             transition: { duration: 0.11, ease: EASE_IOS_EXIT }
           }}
           style={{ transformOrigin: 'top left' }}
-          className="absolute left-0 top-full mt-1.5 w-[276px] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 z-[9990] text-slate-200 select-none transform-gpu will-change-[transform,opacity]"
+          className="fixed inset-x-3 top-28 mx-auto max-w-[320px] md:absolute md:inset-x-auto md:left-0 md:top-full md:mt-1.5 md:w-[276px] md:mx-0 bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 z-[9990] text-slate-200 select-none transform-gpu will-change-[transform,opacity]"
         >
       {/* Cabecera de navegación interna + cierre unificado */}
       <div className="flex items-center justify-between gap-1 mb-2.5">

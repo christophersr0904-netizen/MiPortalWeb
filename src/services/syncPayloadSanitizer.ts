@@ -914,10 +914,24 @@ export function sanitizarSubtareaInbound(
 // 7. SANITIZADOR DE GASTOS
 // ============================================================================
 
+/**
+ * REQ-FINANZAS-08: Prioriza el `userId` de sesión autenticada activa (distinto de DEFAULT_USER_ID)
+ * sobre cualquier `raw.user_id` local antiguo, sintético o `'local-user'` para cumplir RLS (`auth.uid() = user_id`).
+ */
+export function resolverUserIdFinanzas(
+  rawUserId?: string | null,
+  activeUserId: string = DEFAULT_USER_ID
+): string {
+  if (activeUserId && activeUserId !== DEFAULT_USER_ID && isUuid(activeUserId)) {
+    return activeUserId;
+  }
+  return resolverUserIdSeguro(rawUserId, activeUserId);
+}
+
 export function sanitizarGastoPayload(raw: GastoRecord, userId: string = DEFAULT_USER_ID) {
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: resolverUserIdSeguro(raw.user_id, userId),
+    user_id: resolverUserIdFinanzas(raw.user_id, userId),
     codigo_legado: raw.codigo_legado,
     tipo_origen: raw.tipo_origen || 'PERSONAL',
     id_origen_vinculado: raw.id_origen_vinculado || null,
@@ -949,7 +963,7 @@ export function sanitizarGastoPayload(raw: GastoRecord, userId: string = DEFAULT
 export function sanitizarIngresoPayload(raw: IngresoRecord, userId: string = DEFAULT_USER_ID) {
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: resolverUserIdSeguro(raw.user_id, userId),
+    user_id: resolverUserIdFinanzas(raw.user_id, userId),
     codigo_legado: raw.codigo_legado,
     tipo_origen: raw.tipo_origen || 'HONORARIO',
     id_origen_vinculado: raw.id_origen_vinculado || raw.id_proyecto || null,
@@ -980,7 +994,7 @@ export function sanitizarIngresoPayload(raw: IngresoRecord, userId: string = DEF
 export function sanitizarCuotaPayload(raw: CuotaRecord, userId: string = DEFAULT_USER_ID) {
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: resolverUserIdSeguro(raw.user_id, userId),
+    user_id: resolverUserIdFinanzas(raw.user_id, userId),
     codigo_legado: raw.codigo_legado,
     id_credito_padre: raw.id_credito_padre || null,
     cuenta_id: raw.cuenta_id && isUuid(raw.cuenta_id) ? raw.cuenta_id : null,
@@ -1376,7 +1390,7 @@ export function sanitizarCuentaFinancieraPayload(
 
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: isUuid(raw.user_id) ? raw.user_id : (isUuid(userId) ? userId : DEFAULT_USER_ID),
+    user_id: resolverUserIdFinanzas(raw.user_id, userId),
     codigo_legado: raw.codigo_legado || 'CTA-000',
     nombre: truncar(raw.nombre || 'Cuenta sin nombre', 120),
     tipo_cuenta: tipoCuenta,
@@ -1413,7 +1427,7 @@ export function sanitizarTransferenciaFinancieraPayload(
 
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: isUuid(raw.user_id) ? raw.user_id : (isUuid(userId) ? userId : DEFAULT_USER_ID),
+    user_id: resolverUserIdFinanzas(raw.user_id, userId),
     codigo_legado: raw.codigo_legado || 'TRF-000',
     tipo_transferencia: tipoTransferencia,
     cuenta_origen_id: raw.cuenta_origen_id,
@@ -1454,7 +1468,7 @@ export function sanitizarReglaRecurrenciaFinancieraPayload(
 
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: isUuid(raw.user_id) ? raw.user_id : (isUuid(userId) ? userId : DEFAULT_USER_ID),
+    user_id: resolverUserIdFinanzas(raw.user_id, userId),
     codigo_legado: raw.codigo_legado || 'REC-000',
     tipo_flujo: tipoFlujo,
     descripcion: truncar(raw.descripcion || 'Movimiento recurrente', 200),

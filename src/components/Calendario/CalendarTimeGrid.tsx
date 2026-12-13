@@ -30,6 +30,7 @@ import {
   CALENDAR_DRAG_MIME,
   type CalendarDragPayload
 } from './CalendarBacklogPanel';
+import { obtenerEtiquetaZonaHorariaLocal } from '../../utils/calendarConfigHelpers';
 
 const HORA_INICIO_GRID = 5; // 05:00
 const HORA_FIN_GRID = 23; // 23:00
@@ -293,8 +294,8 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
         className="grid border-b border-white/[0.06] bg-[#0D1526]/90 shrink-0"
         style={{ gridTemplateColumns: `60px repeat(${fechas.length}, minmax(0, 1fr))` }}
       >
-        <div className="h-11 flex items-center justify-center border-r border-white/[0.05] text-[10px] font-mono text-slate-500">
-          GMT-5
+        <div className="h-11 flex items-center justify-center border-r border-white/[0.05] text-[10px] font-mono tabular-nums text-slate-500">
+          {obtenerEtiquetaZonaHorariaLocal()}
         </div>
         {fechas.map((fechaIso) => {
           const [y, m, d] = fechaIso.split('-').map(Number);

@@ -6,20 +6,36 @@
  * ============================================================================
  */
 
-import React from 'react';
-import { Clock, Check, CalendarDays, Plus } from 'lucide-react';
-import type {
-  CalendarEventItem,
-  PositionedCalendarEvent
+import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Clock, Check, CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
+import { triggerHaptic } from '../../utils/haptics';
+import {
+  obtenerRangoVisible,
+  type CalendarEventItem,
+  type PositionedCalendarEvent
 } from '../../hooks/useCalendarEngine';
 import {
   CALENDAR_ENTITY_STYLES,
   DIAS_SEMANA_CORTOS,
   EXTERNAL_GCAL_STRIPE_STYLE,
+  MESES_ES,
   formatearFechaCortaEs,
   resolverBordeEstadoEvento
 } from './calendarStyles';
 import type { PopoverAnchorPosition } from './CalendarEventPopover';
+
+export interface CalendarMobileWeekStripProps {
+  fechasSemana: string[];
+  fechaSeleccionada: string;
+  hoyIso: string;
+  eventosPorFecha: Map<
+    string,
+    { allDay: CalendarEventItem[]; timed: PositionedCalendarEvent[] }
+  >;
+  onSelectDay: (fechaIso: string) => void;
+}
 
 interface CalendarMobileAgendaProps {
   fechasSemana: string[];
@@ -32,11 +48,24 @@ interface CalendarMobileAgendaProps {
   onSelectDay: (fechaIso: string) => void;
   onSelectEvent: (evento: CalendarEventItem, anchor: PopoverAnchorPosition) => void;
   onToggleCompletar?: (evento: CalendarEventItem) => void;
-  onCrearEnDia?: (fechaIso: string, anchor: PopoverAnchorPosition) => void;
+  ocultarTiraSuperior?: boolean;
 }
 
-function esCompletableEnAgenda(ev: CalendarEventItem): boolean {
-  return ev.entidad === 'tarea' || ev.entidad === 'habito';
+export function esCompletableEnAgenda(ev: CalendarEventItem): boolean {
+  if (ev.rawRef.kind === 'tarjeta_tc' || ev.rawRef.kind === 'externo_gcal') {
+    return false;
+  }
+  return (
+    ev.rawRef.kind === 'tarea' ||
+    ev.rawRef.kind === 'habito' ||
+    ev.rawRef.kind === 'actividad' ||
+    ev.rawRef.kind === 'gasto' ||
+    ev.rawRef.kind === 'ingreso' ||
+    ev.rawRef.kind === 'cuota' ||
+    ev.rawRef.kind === 'hito' ||
+    ev.rawRef.kind === 'hito_plan' ||
+    ev.rawRef.kind === 'meta_plan'
+  );
 }
 
 function obtenerPuntosDensidad(eventos: CalendarEventItem[]): string[] {
@@ -57,6 +86,210 @@ function obtenerPuntosDensidad(eventos: CalendarEventItem[]): string[] {
     .map((ev) => CALENDAR_ENTITY_STYLES[ev.entidad].dotClass);
 }
 
+export const CalendarMobileWeekStrip: React.FC<CalendarMobileWeekStripProps> = ({
+  fechasSemana,
+  fechaSeleccionada,
+  hoyIso,
+  eventosPorFecha,
+  onSelectDay
+}) => {
+  const [mesExpandido, setMesExpandido] = useState(false);
+
+  const [anioSel, mesSelIdx] = useMemo(() => {
+    const [y, m] = fechaSeleccionada.split('-').map(Number);
+    return [Number.isFinite(y) ? y : new Date().getFullYear(), Number.isFinite(m) ? m - 1 : new Date().getMonth()];
+  }, [fechaSeleccionada]);
+
+  const [cursorMes, setCursorMes] = useState<{ anio: number; mes: number }>({
+    anio: anioSel,
+    mes: mesSelIdx
+  });
+
+  useEffect(() => {
+    setCursorMes({ anio: anioSel, mes: mesSelIdx });
+  }, [anioSel, mesSelIdx]);
+
+  const fechasMes = useMemo(() => {
+    const ancla = new Date(cursorMes.anio, cursorMes.mes, 1, 12, 0, 0);
+    return obtenerRangoVisible(ancla, 'mes').fechas;
+  }, [cursorMes.anio, cursorMes.mes]);
+
+  const navegarMes = (delta: number) => {
+    triggerHaptic('selection');
+    setCursorMes((prev) => {
+      const dt = new Date(prev.anio, prev.mes + delta, 1, 12, 0, 0);
+      return { anio: dt.getFullYear(), mes: dt.getMonth() };
+    });
+  };
+
+  return (
+    <div className="rounded-2xl bg-[#0D1526] border border-slate-800/60 p-1.5 shrink-0 space-y-1.5">
+      {/* Cabecera compacta para desplegar/colapsar mini-calendario mensual */}
+      <div className="flex items-center justify-between px-1.5 pt-0.5">
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic('selection');
+            setMesExpandido((prev) => !prev);
+          }}
+          aria-expanded={mesExpandido}
+          className="inline-flex items-center gap-1.5 py-0.5 px-1.5 rounded-lg text-xs font-semibold text-slate-200 hover:text-sky-300 hover:bg-white/[0.04] transition cursor-pointer"
+        >
+          <CalendarDays className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+          <span className="capitalize">
+            {MESES_ES[cursorMes.mes]} <span className="font-mono tabular-nums">{cursorMes.anio}</span>
+          </span>
+          <ChevronDown
+            className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${
+              mesExpandido ? 'rotate-180 text-sky-400' : ''
+            }`}
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+        </button>
+
+        {mesExpandido && (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => navegarMes(-1)}
+              className="w-7 h-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+              aria-label="Mes anterior"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => navegarMes(1)}
+              className="w-7 h-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+              aria-label="Mes siguiente"
+            >
+              <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Tira Semanal Táctil (7 días) */}
+      {!mesExpandido && (
+        <div className="grid grid-cols-7 gap-1">
+          {fechasSemana.map((fechaIso) => {
+            const [y, m, d] = fechaIso.split('-').map(Number);
+            const dt = new Date(y, m - 1, d, 12, 0, 0);
+            const idxLun = (dt.getDay() + 6) % 7;
+            const esSeleccionado = fechaIso === fechaSeleccionada;
+            const esHoy = fechaIso === hoyIso;
+            const b = eventosPorFecha.get(fechaIso);
+            const todosDia = [...(b?.allDay ?? []), ...(b?.timed ?? [])];
+            const puntos = obtenerPuntosDensidad(todosDia);
+
+            return (
+              <button
+                key={`mob-${fechaIso}`}
+                type="button"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  onSelectDay(fechaIso);
+                }}
+                className={`min-h-[54px] py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition cursor-pointer active:scale-95 ${
+                  esSeleccionado
+                    ? 'bg-sky-500/20 border border-sky-500/45 text-sky-200'
+                    : esHoy
+                    ? 'bg-sky-950/30 border border-sky-800/40 text-sky-300'
+                    : 'border border-transparent text-slate-400 hover:bg-white/[0.03]'
+                }`}
+              >
+                <span className="text-[10px] font-semibold uppercase tracking-wider">
+                  {DIAS_SEMANA_CORTOS[idxLun]}
+                </span>
+                <span className="font-mono tabular-nums text-sm font-semibold">
+                  {String(d).padStart(2, '0')}
+                </span>
+                <div className="flex items-center justify-center gap-0.5 h-1.5 mt-0.5">
+                  {puntos.map((dotClass, idx) => (
+                    <span
+                      key={`${fechaIso}-dot-${idx}`}
+                      className={`w-1 h-1 rounded-full ${dotClass}`}
+                    />
+                  ))}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Mini-Calendario Mensual Desplegable Integrado (0 desbordes en 360px) */}
+      <AnimatePresence initial={false}>
+        {mesExpandido && (
+          <motion.div
+            key="mobile-inline-month-grid"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0, transition: SPRING_IOS_TIGHT }}
+            exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }}
+            className="pt-1 pb-0.5 space-y-1 transform-gpu"
+          >
+            <div className="grid grid-cols-7 gap-1 px-0.5">
+              {DIAS_SEMANA_CORTOS.map((dia) => (
+                <div
+                  key={`hdr-${dia}`}
+                  className="text-center text-[10px] font-semibold uppercase tracking-wider text-slate-500 py-0.5"
+                >
+                  {dia}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1">
+              {fechasMes.map((fechaIso) => {
+                const [, m, d] = fechaIso.split('-').map(Number);
+                const esMesActual = m - 1 === cursorMes.mes;
+                const esSeleccionado = fechaIso === fechaSeleccionada;
+                const esHoy = fechaIso === hoyIso;
+                const b = eventosPorFecha.get(fechaIso);
+                const todosDia = [...(b?.allDay ?? []), ...(b?.timed ?? [])];
+                const puntos = obtenerPuntosDensidad(todosDia);
+
+                return (
+                  <button
+                    key={`mes-${fechaIso}`}
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      onSelectDay(fechaIso);
+                      setMesExpandido(false);
+                    }}
+                    className={`min-h-[38px] py-1 rounded-lg flex flex-col items-center justify-center gap-0.5 transition cursor-pointer active:scale-95 ${
+                      esSeleccionado
+                        ? 'bg-sky-500/25 border border-sky-400/50 text-sky-100 font-bold'
+                        : esHoy
+                        ? 'bg-sky-950/35 border border-sky-700/50 text-sky-300'
+                        : esMesActual
+                        ? 'border border-transparent text-slate-300 hover:bg-white/[0.04]'
+                        : 'border border-transparent text-slate-600 hover:bg-white/[0.02]'
+                    }`}
+                  >
+                    <span className="font-mono tabular-nums text-xs leading-none">
+                      {String(d).padStart(2, '0')}
+                    </span>
+                    <div className="flex items-center justify-center gap-0.5 h-1">
+                      {puntos.map((dotClass, idx) => (
+                        <span
+                          key={`${fechaIso}-mdot-${idx}`}
+                          className={`w-1 h-1 rounded-full ${dotClass}`}
+                        />
+                      ))}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
+
 export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
   fechasSemana,
   fechaSeleccionada,
@@ -65,7 +298,7 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
   onSelectDay,
   onSelectEvent,
   onToggleCompletar,
-  onCrearEnDia
+  ocultarTiraSuperior = false
 }) => {
   const bucket = eventosPorFecha.get(fechaSeleccionada);
   const allDayEvents = bucket?.allDay ?? [];
@@ -103,48 +336,16 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 gap-3 relative">
-      {/* Tira Semanal Táctil Superior con Indicadores de Densidad (hasta 3 micro-puntos) */}
-      <div className="grid grid-cols-7 gap-1 p-1.5 rounded-2xl bg-[#0D1526] border border-white/[0.06] shrink-0">
-        {fechasSemana.map((fechaIso) => {
-          const [y, m, d] = fechaIso.split('-').map(Number);
-          const dt = new Date(y, m - 1, d, 12, 0, 0);
-          const idxLun = (dt.getDay() + 6) % 7;
-          const esSeleccionado = fechaIso === fechaSeleccionada;
-          const esHoy = fechaIso === hoyIso;
-          const b = eventosPorFecha.get(fechaIso);
-          const todosDia = [...(b?.allDay ?? []), ...(b?.timed ?? [])];
-          const puntos = obtenerPuntosDensidad(todosDia);
-
-          return (
-            <button
-              key={`mob-${fechaIso}`}
-              type="button"
-              onClick={() => onSelectDay(fechaIso)}
-              className={`min-h-[56px] py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition cursor-pointer active:scale-95 ${esSeleccionado
-                  ? 'bg-sky-500/20 border border-sky-500/45 text-sky-200'
-                  : esHoy
-                    ? 'bg-sky-950/30 border border-sky-800/40 text-sky-300'
-                    : 'border border-transparent text-slate-400 hover:bg-white/[0.03]'
-                }`}
-            >
-              <span className="text-[10px] font-semibold uppercase tracking-wider">
-                {DIAS_SEMANA_CORTOS[idxLun]}
-              </span>
-              <span className="font-mono tabular-nums text-sm font-semibold">
-                {String(d).padStart(2, '0')}
-              </span>
-              <div className="flex items-center justify-center gap-0.5 h-1.5 mt-0.5">
-                {puntos.map((dotClass, idx) => (
-                  <span
-                    key={`${fechaIso}-dot-${idx}`}
-                    className={`w-1 h-1 rounded-full ${dotClass}`}
-                  />
-                ))}
-              </div>
-            </button>
-          );
-        })}
-      </div>
+      {/* Tira Semanal + Mini-Calendario Mensual Desplegable */}
+      {!ocultarTiraSuperior && (
+        <CalendarMobileWeekStrip
+          fechasSemana={fechasSemana}
+          fechaSeleccionada={fechaSeleccionada}
+          hoyIso={hoyIso}
+          eventosPorFecha={eventosPorFecha}
+          onSelectDay={onSelectDay}
+        />
+      )}
 
       {/* Lista Cronológica del Día Seleccionado */}
       <div className="flex-1 overflow-y-auto custom-scrollbar space-y-2.5 pb-20">
@@ -304,25 +505,6 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
           </>
         )}
       </div>
-
-      {/* FAB Flotante Cobalt para Quick-Create de las 4 Entidades en Móvil (REQ-UX-CAL-11) */}
-      {onCrearEnDia && (
-        <button
-          type="button"
-          onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            onCrearEnDia(fechaSeleccionada, {
-              x: Math.max(12, rect.left - 280),
-              y: Math.max(72, rect.top - 260)
-            });
-          }}
-          className="fixed bottom-20 right-4 z-[9980] w-11 h-11 rounded-full bg-sky-500/90 hover:bg-sky-400 active:scale-95 text-white border border-sky-300/30 shadow-lg shadow-sky-500/25 flex items-center justify-center transition cursor-pointer"
-          aria-label={`Nuevo registro para ${formatearFechaCortaEs(fechaSeleccionada)}`}
-          title="Nuevo registro en este día"
-        >
-          <Plus className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
-        </button>
-      )}
     </div>
   );
 };

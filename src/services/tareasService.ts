@@ -132,9 +132,10 @@ type WhereClauseConAnyOf<T> = {
  */
 export async function actualizarTarea(
   tareaId: string,
-  cambios: Partial<TareaRecord>
+  cambios: Partial<TareaRecord>,
+  opciones?: { omitirSyncCalendar?: boolean }
 ): Promise<ResultadoOperacionTarea> {
-  const tareaActual = await db.tareas.get(tareaId);
+  const tareaActual = await db.tareas.get(tareaId).catch(() => undefined);
   const nowIso = new Date().toISOString();
   const versionActual = Math.max(1, Number((tareaActual as (TareaRecord & { version?: number }) | undefined)?.version) || 1);
 
@@ -173,6 +174,7 @@ export async function actualizarTarea(
   // Sincronización polimórfica en Google Calendar (Actualizar o Eliminar si desmarcó Calendar)
   let calendarResult: ResultadoCalendarSync | undefined;
   if (
+    !opciones?.omitirSyncCalendar &&
     !esSoloCambioEstadoOCierre &&
     (tareaActualizada.agendado_calendar === 'Sí' || Boolean(tareaActual?.id_evento_calendar))
   ) {
@@ -198,7 +200,7 @@ export async function eliminarTarea(
   tareaId: string,
   codigoLegado?: string
 ): Promise<{ success: boolean; calendarResult?: ResultadoCalendarSync }> {
-  const tareaActual = await db.tareas.get(tareaId);
+  const tareaActual = await db.tareas.get(tareaId).catch(() => undefined);
   const codLegado = codigoLegado || tareaActual?.codigo_legado;
   const padresRef = Array.from(new Set([codLegado, tareaId].filter(Boolean) as string[]));
 

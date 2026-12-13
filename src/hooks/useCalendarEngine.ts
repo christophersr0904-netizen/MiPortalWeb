@@ -11,14 +11,28 @@
 
 import { useState, useMemo, useCallback, useEffect, useRef, useContext } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../db/db';
+import { db, guardarConfiguracion, registrarTombstone } from '../db/db';
 import { UndoDeleteContext } from '../context/UndoDeleteContext';
 import { syncManager } from '../services/syncManager';
-import { completarActividadPersonalLocal } from '../services/habitosService';
+import {
+  completarActividadPersonalLocal,
+  editarActividadConAlcance
+} from '../services/habitosService';
 import { conmutarHitoPlanLocal } from '../services/metasService';
-import { crearTarea } from '../services/tareasService';
-import { crearGastoDetallado } from '../services/gastosService';
-import { crearIngresoDetallado } from '../services/ingresosService';
+import { actualizarTarea, crearTarea } from '../services/tareasService';
+import { actualizarGasto, crearGastoDetallado } from '../services/gastosService';
+import { actualizarIngreso, crearIngresoDetallado } from '../services/ingresosService';
+import { actualizarCuota } from '../services/cuotasService';
+import {
+  CALENDARIO_CONFIG_KEY,
+  normalizarPreferenciasCalendario,
+  type CalendarioPreferenciasConfig
+} from '../utils/calendarConfigHelpers';
+import {
+  calcularMontoPenPorMoneda,
+  normalizarMonedaProyecto,
+  type MonedaProyecto
+} from '../utils/monedaHelpers';
 import {
   generarEventosTarjetasEnRango,
   type EventoTarjetaCalendario
@@ -41,7 +55,11 @@ import {
   type ResultadoCalendarSync,
   type ResultadoPushRetroactivoGcal
 } from '../services/calendarSyncService';
-import { esElementoArchivado, generarCodigoCorrelativoSeguro } from '../utils/entityNormalizer';
+import {
+  esElementoArchivado,
+  generarCodigoCorrelativoSeguro,
+  validarDoDSubtareas
+} from '../utils/entityNormalizer';
 import { generateSafeUUID } from '../utils/uuidGenerator';
 import {
   evaluarOcurrenciaEnFecha,
@@ -58,7 +76,9 @@ import type {
   MetaPlanRecord,
   CuotaRecord,
   GastoRecord,
-  IngresoRecord
+  IngresoRecord,
+  HabitoLogRecord,
+  AlcanceRecurrencia
 } from '../types';
 
 export type CalendarEntityType =
@@ -128,7 +148,35 @@ export type QuickCreateCalendarParams =
 
 export interface QuickCreateCalendarResult {
   ok: boolean;
+  createdId?: string;
+  codigoLegado?: string;
   calendarResult?: ResultadoCalendarSync;
+}
+
+export interface ToggleCompletarEventoOpciones {
+  forzarDoD?: boolean;
+}
+
+export interface ToggleCompletarEventoResult {
+  ok: boolean;
+  bloqueadoDoD?: boolean;
+  subtareasPendientes?: number;
+  subtareasTotal?: number;
+  noCompletable?: boolean;
+}
+
+export interface ReprogramarEventoResult {
+  ok: boolean;
+  requiereAlcance?: boolean;
+}
+
+export function esActividadRecurrenteCalendario(act?: Partial<ActividadPersonal> | null): boolean {
+  if (!act) return false;
+  const freq = String(act.frecuencia_ciclo || '').trim().toUpperCase();
+  const tieneFreq = Boolean(freq && freq !== 'NINGUNA' && freq !== 'PUNTUAL');
+  const tieneRegla = Boolean(act.regla_repeticion && act.regla_repeticion.trim() !== '');
+  const esHabitual = act.tipo_compromiso === 'HABITUAL';
+  return tieneFreq || tieneRegla || esHabitual;
 }
 
 export interface TareaUndoSnapshot {
@@ -148,6 +196,8 @@ export interface ActividadUndoSnapshot {
   ultima_fecha_completado?: string;
   proxima_fecha_programada?: string;
   historial_fechas?: string[];
+  fechaOcurrencia?: string;
+  logPrevio?: HabitoLogRecord | null;
 }
 
 export interface GastoUndoSnapshot {
@@ -164,20 +214,40 @@ export interface IngresoUndoSnapshot {
   fecha_ejecucion_real?: string;
 }
 
+export interface CuotaUndoSnapshot {
+  estado_cuota: CuotaRecord['estado_cuota'];
+}
+
+export interface HitoUndoSnapshot {
+  estado: HitoWbsRecord['estado'];
+  fecha_real_fin?: string;
+}
+
+export interface HitoPlanUndoSnapshot {
+  completado: boolean;
+}
+
+export interface MetaPlanUndoSnapshot {
+  estado: MetaPlanRecord['estado'];
+}
+
 export type CalendarUndoEntry =
   | {
+    accion?: 'restaurar';
     entidad: 'tarea';
     id: string;
     etiqueta: string;
     snapshot: TareaUndoSnapshot;
   }
   | {
+    accion?: 'restaurar';
     entidad: 'actividad' | 'habito';
     id: string;
     etiqueta: string;
     snapshot: ActividadUndoSnapshot;
   }
   | {
+    accion?: 'restaurar';
     entidad: 'gasto';
     id: string;
     etiqueta: string;
@@ -185,11 +255,46 @@ export type CalendarUndoEntry =
     propagarGcal?: boolean;
   }
   | {
+    accion?: 'restaurar';
     entidad: 'ingreso';
     id: string;
     etiqueta: string;
     snapshot: IngresoUndoSnapshot;
     propagarGcal?: boolean;
+  }
+  | {
+    accion?: 'restaurar';
+    entidad: 'cuota';
+    id: string;
+    etiqueta: string;
+    snapshot: CuotaUndoSnapshot;
+  }
+  | {
+    accion?: 'restaurar';
+    entidad: 'hito';
+    id: string;
+    etiqueta: string;
+    snapshot: HitoUndoSnapshot;
+  }
+  | {
+    accion?: 'restaurar';
+    entidad: 'hito_plan';
+    id: string;
+    etiqueta: string;
+    snapshot: HitoPlanUndoSnapshot;
+  }
+  | {
+    accion?: 'restaurar';
+    entidad: 'meta_plan';
+    id: string;
+    etiqueta: string;
+    snapshot: MetaPlanUndoSnapshot;
+  }
+  | {
+    accion: 'crear';
+    entidad: 'tarea' | 'actividad' | 'gasto' | 'ingreso';
+    id: string;
+    etiqueta: string;
   };
 
 const MAX_UNDO_STACK = 20;
@@ -593,13 +698,14 @@ export async function devolverTareaABacklogLocal(tareaId: string): Promise<boole
         Boolean(obtenerGoogleEventId(tareaActual)))
     );
 
-    const nowIso = new Date().toISOString();
-    await db.tareas.update(tareaId, {
-      hora_inicio: '',
-      ...(tieneVinculoGcal ? { id_evento_calendar: undefined } : {}),
-      updated_at: nowIso,
-      sync_status: 'pending'
-    });
+    await actualizarTarea(
+      tareaId,
+      {
+        hora_inicio: '',
+        ...(tieneVinculoGcal ? { id_evento_calendar: undefined } : {})
+      },
+      { omitirSyncCalendar: true }
+    );
 
     if (tareaActual && tieneVinculoGcal) {
       await sincronizarEliminacionCalendar(tareaActual, 'ALL').catch(() => { });
@@ -667,47 +773,18 @@ export async function reprogramarFinanzaLocal(
   if (!id || !fechaNorm) return false;
 
   const rangoCalc = calcularRangoReprogramado(horaAMinutos(nuevaHoraInicio), 30);
-  const nowIso = new Date().toISOString();
 
   try {
     if (tipo === 'gasto') {
-      const prev = await db.gastos.get(id);
-      await db.gastos.update(id, {
+      await actualizarGasto(id, {
         fecha_gasto: fechaNorm,
-        hora_inicio: rangoCalc.horaInicio,
-        updated_at: nowIso,
-        sync_status: 'pending'
+        hora_inicio: rangoCalc.horaInicio
       });
-
-      if (prev) {
-        const actualizado: GastoRecord = {
-          ...prev,
-          fecha_gasto: fechaNorm,
-          hora_inicio: rangoCalc.horaInicio,
-          updated_at: nowIso,
-          sync_status: 'pending'
-        };
-        void propagarCambioAGoogleCalendar('gasto', actualizado);
-      }
     } else {
-      const prev = await db.ingresos.get(id);
-      await db.ingresos.update(id, {
+      await actualizarIngreso(id, {
         fecha_ingreso: fechaNorm,
-        hora_inicio: rangoCalc.horaInicio,
-        updated_at: nowIso,
-        sync_status: 'pending'
+        hora_inicio: rangoCalc.horaInicio
       });
-
-      if (prev) {
-        const actualizado: IngresoRecord = {
-          ...prev,
-          fecha_ingreso: fechaNorm,
-          hora_inicio: rangoCalc.horaInicio,
-          updated_at: nowIso,
-          sync_status: 'pending'
-        };
-        void propagarCambioAGoogleCalendar('ingreso', actualizado);
-      }
     }
 
     void syncManager.sincronizarTodo().catch(() => { });
@@ -726,7 +803,8 @@ export async function reprogramarFinanzaLocal(
  * diagnóstico exacto (`calendarResult`) a la UI.
  */
 export async function crearEventoRapidoLocal(
-  params: QuickCreateCalendarParams
+  params: QuickCreateCalendarParams,
+  monedaPredeterminada: MonedaProyecto = 'PEN'
 ): Promise<QuickCreateCalendarResult> {
   const tituloLimpio = params.titulo.trim();
   const fechaNorm = normalizarFechaIso(params.fecha);
@@ -734,6 +812,8 @@ export async function crearEventoRapidoLocal(
 
   try {
     let calendarResult: ResultadoCalendarSync | undefined;
+    let createdId: string | undefined;
+    let codigoLegado: string | undefined;
 
     if (params.tipo === 'tarea') {
       const rangoCalc = calcularRangoReprogramado(
@@ -751,6 +831,8 @@ export async function crearEventoRapidoLocal(
         agendado_calendar: 'Sí'
       });
       calendarResult = resTarea.calendarResult;
+      createdId = resTarea.tarea.id;
+      codigoLegado = resTarea.tarea.codigo_legado;
     } else if (params.tipo === 'actividad') {
       const esMicro = !Number.isFinite(params.duracionMinutos) || params.duracionMinutos <= 0;
       const inicioSnapMin = snapMinutos15(horaAMinutos(params.horaInicio), 0, 23 * 60 + 45);
@@ -758,7 +840,7 @@ export async function crearEventoRapidoLocal(
         ? { horaInicio: minutosAHoraStr(inicioSnapMin), horasDecimal: 0 }
         : calcularRangoReprogramado(horaAMinutos(params.horaInicio), params.duracionMinutos);
       const nowIso = new Date().toISOString();
-      const codigoLegado = await generarCodigoCorrelativoSeguro(
+      const codigoLegadoAct = await generarCodigoCorrelativoSeguro(
         db.actividades_personales,
         'ACT',
         3
@@ -766,7 +848,7 @@ export async function crearEventoRapidoLocal(
       const nuevaActividad: ActividadPersonal = {
         id: generateSafeUUID(),
         user_id: '00000000-0000-0000-0000-000000000001',
-        codigo_legado: codigoLegado,
+        codigo_legado: codigoLegadoAct,
         nombre_actividad: tituloLimpio,
         tipo_compromiso: 'PUNTUAL',
         categoria_vida: '',
@@ -783,6 +865,8 @@ export async function crearEventoRapidoLocal(
         sync_status: 'pending'
       };
       await db.actividades_personales.put(nuevaActividad);
+      createdId = nuevaActividad.id;
+      codigoLegado = nuevaActividad.codigo_legado;
       calendarResult = await sincronizarCreacionCalendar(nuevaActividad).catch((err) => {
         console.warn('[useCalendarEngine] Error al sincronizar actividad rápida con Google Calendar:', err);
         return undefined;
@@ -791,14 +875,19 @@ export async function crearEventoRapidoLocal(
     } else if (params.tipo === 'gasto') {
       const montoSeguro = Math.max(0, Number(params.monto) || 0);
       const horaNorm = normalizarHora24(params.horaInicio, '09:00');
+      const monedaResuelta = normalizarMonedaProyecto(params.moneda || monedaPredeterminada);
+      const { monedaOriginal, tipoCambio, montoPen } = calcularMontoPenPorMoneda(
+        montoSeguro,
+        monedaResuelta
+      );
       const resGasto = await crearGastoDetallado({
         descripcion_gasto: tituloLimpio,
         fecha_gasto: fechaNorm,
         hora_inicio: horaNorm,
         monto_original: montoSeguro,
-        monto_pen: montoSeguro,
-        moneda_original: params.moneda || 'PEN',
-        tipo_cambio: 1,
+        monto_pen: montoPen,
+        moneda_original: monedaOriginal,
+        tipo_cambio: tipoCambio,
         estado_pago: 'PENDIENTE',
         tipo_origen: 'Personal',
         categoria_gasto: 'General',
@@ -806,18 +895,25 @@ export async function crearEventoRapidoLocal(
         agendado_calendar: 'Sí'
       });
       calendarResult = resGasto.calendarResult;
+      createdId = resGasto.gasto.id;
+      codigoLegado = resGasto.gasto.codigo_legado;
       void syncManager.sincronizarTodo().catch(() => { });
     } else if (params.tipo === 'ingreso') {
       const montoSeguro = Math.max(0, Number(params.monto) || 0);
       const horaNorm = normalizarHora24(params.horaInicio, '09:00');
+      const monedaResuelta = normalizarMonedaProyecto(params.moneda || monedaPredeterminada);
+      const { monedaOriginal, tipoCambio, montoPen } = calcularMontoPenPorMoneda(
+        montoSeguro,
+        monedaResuelta
+      );
       const resIngreso = await crearIngresoDetallado({
         descripcion_ingreso: tituloLimpio,
         fecha_ingreso: fechaNorm,
         hora_inicio: horaNorm,
         monto_original: montoSeguro,
-        monto_pen: montoSeguro,
-        moneda_original: params.moneda || 'PEN',
-        tipo_cambio: 1,
+        monto_pen: montoPen,
+        moneda_original: monedaOriginal,
+        tipo_cambio: tipoCambio,
         estado_cobro: 'PENDIENTE',
         tipo_origen: 'Honorario',
         categoria_ingreso: 'Principal',
@@ -825,10 +921,12 @@ export async function crearEventoRapidoLocal(
         agendado_calendar: 'Sí'
       });
       calendarResult = resIngreso.calendarResult;
+      createdId = resIngreso.ingreso.id;
+      codigoLegado = resIngreso.ingreso.codigo_legado;
       void syncManager.sincronizarTodo().catch(() => { });
     }
 
-    return { ok: true, calendarResult };
+    return { ok: true, createdId, codigoLegado, calendarResult };
   } catch (err) {
     console.error('[useCalendarEngine] Error al crear evento rápido:', err);
     return { ok: false };
@@ -837,12 +935,48 @@ export async function crearEventoRapidoLocal(
 
 /**
  * Restaura en Dexie el snapshot previo de un `CalendarUndoEntry`, marca `sync_status: 'pending'`,
+ * revierte logs de cumplimiento o elimina creaciones recientes con tombstone,
  * dispara sincronización multi-dispositivo y propaga la reversión a Google Calendar.
  */
 export async function aplicarUndoEntryLocal(entry: CalendarUndoEntry): Promise<boolean> {
   const nowIso = new Date().toISOString();
 
   try {
+    if (entry.accion === 'crear') {
+      if (entry.entidad === 'tarea') {
+        const reg = await db.tareas.get(entry.id).catch(() => undefined);
+        await registrarTombstone('tareas', entry.id);
+        await db.tareas.delete(entry.id);
+        if (reg && (reg.id_evento_calendar || obtenerGoogleEventId(reg))) {
+          void sincronizarEliminacionCalendar(reg, 'ALL').catch(() => { });
+        }
+      } else if (entry.entidad === 'actividad') {
+        const reg = await db.actividades_personales.get(entry.id).catch(() => undefined);
+        await registrarTombstone('actividades_personales', entry.id);
+        await db.actividades_personales.delete(entry.id);
+        if (reg && (reg.id_evento_calendar || obtenerGoogleEventId(reg))) {
+          void sincronizarEliminacionCalendar(reg, 'ALL').catch(() => { });
+        }
+      } else if (entry.entidad === 'gasto') {
+        const reg = await db.gastos.get(entry.id).catch(() => undefined);
+        await registrarTombstone('gastos', entry.id);
+        await db.gastos.delete(entry.id);
+        if (reg) {
+          void sincronizarGastoCalendar(reg, 'DELETE').catch(() => { });
+        }
+      } else if (entry.entidad === 'ingreso') {
+        const reg = await db.ingresos.get(entry.id).catch(() => undefined);
+        await registrarTombstone('ingresos', entry.id);
+        await db.ingresos.delete(entry.id);
+        if (reg) {
+          void sincronizarIngresoCalendar(reg, 'DELETE').catch(() => { });
+        }
+      }
+
+      void syncManager.syncPendingRecords().catch(() => { });
+      return true;
+    }
+
     if (entry.entidad === 'tarea') {
       await db.tareas.update(entry.id, {
         fecha_programada: entry.snapshot.fecha_programada,
@@ -890,6 +1024,29 @@ export async function aplicarUndoEntryLocal(entry: CalendarUndoEntry): Promise<b
           void propagarCambioAGoogleCalendar('ingreso', ingresoRestaurado);
         }
       }
+    } else if (entry.entidad === 'cuota') {
+      await actualizarCuota(entry.id, {
+        estado_cuota: entry.snapshot.estado_cuota
+      });
+    } else if (entry.entidad === 'hito') {
+      await db.hitos_wbs.update(entry.id, {
+        estado: entry.snapshot.estado,
+        fecha_real_fin: entry.snapshot.fecha_real_fin,
+        updated_at: nowIso,
+        sync_status: 'pending'
+      });
+    } else if (entry.entidad === 'hito_plan') {
+      await db.planes_accion_hitos.update(entry.id, {
+        completado: entry.snapshot.completado,
+        updated_at: nowIso,
+        sync_status: 'pending'
+      });
+    } else if (entry.entidad === 'meta_plan') {
+      await db.metas_planes.update(entry.id, {
+        estado: entry.snapshot.estado,
+        updated_at: nowIso,
+        sync_status: 'pending'
+      });
     } else {
       await db.actividades_personales.update(entry.id, {
         fecha_programada: entry.snapshot.fecha_programada,
@@ -904,6 +1061,28 @@ export async function aplicarUndoEntryLocal(entry: CalendarUndoEntry): Promise<b
         sync_status: 'pending'
       });
 
+      // REQ-CALENDARIO-01: Revertir también `habito_cumplimiento_logs` si el Undo viene de un check-in
+      if (entry.snapshot.fechaOcurrencia) {
+        if (entry.snapshot.logPrevio) {
+          await db.habito_cumplimiento_logs.put({
+            ...entry.snapshot.logPrevio,
+            updated_at: nowIso,
+            sync_status: 'pending'
+          });
+        } else {
+          const logsAEliminar = await db.habito_cumplimiento_logs
+            .where('habito_id')
+            .equals(entry.id)
+            .filter((l) => l.fecha_registro === entry.snapshot.fechaOcurrencia)
+            .toArray()
+            .catch(() => [] as HabitoLogRecord[]);
+          for (const log of logsAEliminar) {
+            await registrarTombstone('habito_cumplimiento_logs', log.id);
+            await db.habito_cumplimiento_logs.delete(log.id);
+          }
+        }
+      }
+
       const actRestaurada = await db.actividades_personales.get(entry.id);
       if (actRestaurada) {
         void propagarCambioAGoogleCalendar(entry.entidad, actRestaurada);
@@ -915,6 +1094,361 @@ export async function aplicarUndoEntryLocal(entry: CalendarUndoEntry): Promise<b
   } catch (err) {
     console.error('[useCalendarEngine] Error al restaurar snapshot Undo:', err);
     return false;
+  }
+}
+
+/**
+ * Helper puro/directo para validar DoD y completar un evento del calendario.
+ * Permite prueba unitaria directa y reutilización desde `useCalendarEngine`.
+ */
+export async function toggleCompletarEventoLocal(
+  item: CalendarEventItem,
+  opciones?: ToggleCompletarEventoOpciones,
+  onPushUndo?: (entry: CalendarUndoEntry) => void
+): Promise<ToggleCompletarEventoResult> {
+  if (item.rawRef.kind === 'tarjeta_tc' || item.rawRef.kind === 'externo_gcal') {
+    return { ok: false, noCompletable: true };
+  }
+
+  const nowIso = new Date().toISOString();
+  const hoyIso = formatFechaIsoLocal(new Date());
+
+  try {
+    if (item.rawRef.kind === 'tarea') {
+      const prevRec = (await db.tareas.get(item.sourceId)) ?? item.rawRef.record;
+      const nuevoEstado = item.completado ? '02_Por_Hacer' : '04_Completado';
+
+      if (nuevoEstado === '04_Completado' && !opciones?.forzarDoD) {
+        const subtareas = await db.subtareas_pasos.toArray().catch(() => []);
+        const idClaveDoD = prevRec.codigo_legado || item.codigoLegado || item.sourceId;
+        const resultadoDoD = validarDoDSubtareas(idClaveDoD, subtareas);
+        if (!resultadoDoD.valido) {
+          return {
+            ok: false,
+            bloqueadoDoD: true,
+            subtareasPendientes: resultadoDoD.pendientes,
+            subtareasTotal: resultadoDoD.total
+          };
+        }
+      }
+
+      onPushUndo?.({
+        entidad: 'tarea',
+        id: item.sourceId,
+        etiqueta: `Estado de ${prevRec.codigo_legado || item.codigoLegado}`,
+        snapshot: {
+          fecha_programada: prevRec.fecha_programada,
+          hora_inicio: prevRec.hora_inicio,
+          horas_estimadas: prevRec.horas_estimadas,
+          estado_tarea: prevRec.estado_tarea,
+          fecha_completado: prevRec.fecha_completado
+        }
+      });
+
+      await actualizarTarea(item.sourceId, {
+        estado_tarea: nuevoEstado,
+        fecha_completado: nuevoEstado === '04_Completado' ? hoyIso : ''
+      });
+    } else if (item.rawRef.kind === 'habito' || item.rawRef.kind === 'actividad') {
+      const prevAct =
+        (await db.actividades_personales.get(item.sourceId)) ?? item.rawRef.record;
+      const fechaOcurrencia = item.fecha || hoyIso;
+      const logPrevio = await db.habito_cumplimiento_logs
+        .where('habito_id')
+        .equals(item.sourceId)
+        .filter((l) => l.fecha_registro === fechaOcurrencia)
+        .first()
+        .catch(() => undefined);
+
+      onPushUndo?.({
+        entidad: item.rawRef.kind,
+        id: item.sourceId,
+        etiqueta: `Estado de ${prevAct.codigo_legado || item.codigoLegado}`,
+        snapshot: {
+          fecha_programada: prevAct.fecha_programada,
+          hora_inicio: prevAct.hora_inicio,
+          duracion_horas: prevAct.duracion_horas,
+          estado: prevAct.estado,
+          racha_actual: prevAct.racha_actual,
+          ultima_fecha_completado: prevAct.ultima_fecha_completado,
+          proxima_fecha_programada: prevAct.proxima_fecha_programada,
+          historial_fechas: prevAct.historial_fechas ? [...prevAct.historial_fechas] : undefined,
+          fechaOcurrencia,
+          logPrevio: logPrevio ?? null
+        }
+      });
+
+      await completarActividadPersonalLocal(item.rawRef.record, !item.completado);
+    } else if (item.rawRef.kind === 'hito') {
+      const prevHito = (await db.hitos_wbs.get(item.sourceId)) ?? item.rawRef.record;
+      onPushUndo?.({
+        entidad: 'hito',
+        id: item.sourceId,
+        etiqueta: `Estado de ${prevHito.codigo_legado || item.codigoLegado}`,
+        snapshot: {
+          estado: prevHito.estado,
+          fecha_real_fin: prevHito.fecha_real_fin
+        }
+      });
+      const nuevoEstado = item.completado ? '01_Pendiente' : '03_Completado';
+      await db.hitos_wbs.update(item.sourceId, {
+        estado: nuevoEstado,
+        fecha_real_fin: nuevoEstado === '03_Completado' ? hoyIso : undefined,
+        updated_at: nowIso,
+        sync_status: 'pending'
+      });
+    } else if (item.rawRef.kind === 'hito_plan') {
+      const prevHitoPlan = (await db.planes_accion_hitos.get(item.sourceId)) ?? item.rawRef.record;
+      onPushUndo?.({
+        entidad: 'hito_plan',
+        id: item.sourceId,
+        etiqueta: `Estado de ${item.titulo}`,
+        snapshot: {
+          completado: Boolean(prevHitoPlan.completado)
+        }
+      });
+      await conmutarHitoPlanLocal(item.sourceId, !item.completado);
+    } else if (item.rawRef.kind === 'meta_plan') {
+      const prevMeta = (await db.metas_planes.get(item.sourceId)) ?? item.rawRef.record;
+      onPushUndo?.({
+        entidad: 'meta_plan',
+        id: item.sourceId,
+        etiqueta: `Estado de ${prevMeta.codigo_legado || item.codigoLegado}`,
+        snapshot: {
+          estado: prevMeta.estado
+        }
+      });
+      const nuevoEstado = item.completado ? '02_En_Progreso' : '03_Completado';
+      await db.metas_planes.update(item.sourceId, {
+        estado: nuevoEstado,
+        updated_at: nowIso,
+        sync_status: 'pending'
+      });
+    } else if (item.rawRef.kind === 'cuota') {
+      const prevCuota = (await db.cuotas.get(item.sourceId)) ?? item.rawRef.record;
+      onPushUndo?.({
+        entidad: 'cuota',
+        id: item.sourceId,
+        etiqueta: `Estado de ${prevCuota.codigo_legado || item.codigoLegado}`,
+        snapshot: {
+          estado_cuota: prevCuota.estado_cuota
+        }
+      });
+      const nuevoEstado = item.completado ? 'PENDIENTE' : 'PAGADO';
+      await actualizarCuota(item.sourceId, { estado_cuota: nuevoEstado });
+    } else if (item.rawRef.kind === 'gasto') {
+      const prevGasto = (await db.gastos.get(item.sourceId)) ?? item.rawRef.record;
+      onPushUndo?.({
+        entidad: 'gasto',
+        id: item.sourceId,
+        etiqueta: `Estado de ${prevGasto.codigo_legado || item.codigoLegado}`,
+        propagarGcal: false,
+        snapshot: {
+          fecha_gasto: prevGasto.fecha_gasto,
+          hora_inicio: prevGasto.hora_inicio,
+          estado_pago: prevGasto.estado_pago,
+          fecha_ejecucion_real: prevGasto.fecha_ejecucion_real
+        }
+      });
+      const nuevoEstado = item.completado ? 'PENDIENTE' : 'PAGADO';
+      await actualizarGasto(item.sourceId, {
+        estado_pago: nuevoEstado,
+        fecha_ejecucion_real: nuevoEstado === 'PAGADO' ? hoyIso : ''
+      });
+    } else if (item.rawRef.kind === 'ingreso') {
+      const prevIngreso = (await db.ingresos.get(item.sourceId)) ?? item.rawRef.record;
+      onPushUndo?.({
+        entidad: 'ingreso',
+        id: item.sourceId,
+        etiqueta: `Estado de ${prevIngreso.codigo_legado || item.codigoLegado}`,
+        propagarGcal: false,
+        snapshot: {
+          fecha_ingreso: prevIngreso.fecha_ingreso,
+          hora_inicio: prevIngreso.hora_inicio,
+          estado_cobro: prevIngreso.estado_cobro,
+          fecha_ejecucion_real: prevIngreso.fecha_ejecucion_real
+        }
+      });
+      const nuevoEstado = item.completado ? 'PENDIENTE' : 'COBRADO';
+      await actualizarIngreso(item.sourceId, {
+        estado_cobro: nuevoEstado,
+        fecha_ejecucion_real: nuevoEstado === 'COBRADO' ? hoyIso : ''
+      });
+    }
+
+    void syncManager.sincronizarTodo().catch(() => { });
+    return { ok: true };
+  } catch (err) {
+    console.error('[useCalendarEngine] Error al actualizar estado del evento:', err);
+    return { ok: false };
+  }
+}
+
+/**
+ * Helper puro/directo para reprogramar un evento en Drag & Drop o Resize.
+ * Protege series recurrentes exigiendo `alcance` (`SINGLE` | `FUTURE` | `ALL`)
+ * antes de delegar a `editarActividadConAlcance`.
+ */
+export async function reprogramarEventoLocal(
+  evento: CalendarEventItem,
+  nuevaFecha: string,
+  nuevaHoraInicio: string,
+  nuevaDuracionMinutos?: number,
+  alcance?: AlcanceRecurrencia,
+  onPushUndo?: (entry: CalendarUndoEntry) => void
+): Promise<ReprogramarEventoResult> {
+  const fechaNorm = normalizarFechaIso(nuevaFecha);
+  if (!fechaNorm) return { ok: false };
+
+  const inicioMin = horaAMinutos(nuevaHoraInicio);
+  const durBase = nuevaDuracionMinutos ?? evento.duracionMinutos ?? 60;
+  const rangoCalc = calcularRangoReprogramado(inicioMin, durBase);
+  const nowIso = new Date().toISOString();
+  const esSoloResize =
+    fechaNorm === evento.fecha && rangoCalc.horaInicio === evento.horaInicio;
+
+  try {
+    if (evento.rawRef.kind === 'tarea') {
+      const prevRec = (await db.tareas.get(evento.sourceId)) ?? evento.rawRef.record;
+      onPushUndo?.({
+        entidad: 'tarea',
+        id: evento.sourceId,
+        etiqueta: `${esSoloResize ? 'Duración' : 'Reprogramación'} de ${prevRec.codigo_legado || evento.codigoLegado}`,
+        snapshot: {
+          fecha_programada: prevRec.fecha_programada,
+          hora_inicio: prevRec.hora_inicio,
+          horas_estimadas: prevRec.horas_estimadas,
+          estado_tarea: prevRec.estado_tarea,
+          fecha_completado: prevRec.fecha_completado
+        }
+      });
+
+      await actualizarTarea(evento.sourceId, {
+        fecha_programada: fechaNorm,
+        hora_inicio: rangoCalc.horaInicio,
+        horas_estimadas: rangoCalc.horasDecimal
+      });
+    } else if (evento.rawRef.kind === 'actividad' || evento.rawRef.kind === 'habito') {
+      const prevAct =
+        (await db.actividades_personales.get(evento.sourceId)) ?? evento.rawRef.record;
+      const esRecurrente = esActividadRecurrenteCalendario(prevAct);
+
+      if (esRecurrente && !alcance) {
+        return { ok: false, requiereAlcance: true };
+      }
+
+      const esMicroPreservado =
+        !esSoloResize &&
+        (Number(prevAct.duracion_horas) || 0) <= 0 &&
+        (nuevaDuracionMinutos === undefined || nuevaDuracionMinutos <= 1);
+      const duracionHorasFinal = esMicroPreservado ? 0 : rangoCalc.horasDecimal;
+
+      if (esRecurrente && alcance) {
+        if (alcance === 'ALL') {
+          onPushUndo?.({
+            entidad: evento.rawRef.kind,
+            id: evento.sourceId,
+            etiqueta: `${esSoloResize ? 'Duración' : 'Reprogramación'} de ${prevAct.codigo_legado || evento.codigoLegado}`,
+            snapshot: {
+              fecha_programada: prevAct.fecha_programada,
+              hora_inicio: prevAct.hora_inicio,
+              duracion_horas: prevAct.duracion_horas,
+              estado: prevAct.estado,
+              racha_actual: prevAct.racha_actual,
+              ultima_fecha_completado: prevAct.ultima_fecha_completado,
+              proxima_fecha_programada: prevAct.proxima_fecha_programada,
+              historial_fechas: prevAct.historial_fechas ? [...prevAct.historial_fechas] : undefined
+            }
+          });
+        }
+        await editarActividadConAlcance(
+          prevAct,
+          {
+            fecha_programada: fechaNorm,
+            hora_inicio: rangoCalc.horaInicio,
+            duracion_horas: duracionHorasFinal
+          },
+          alcance,
+          evento.fecha
+        );
+        void syncManager.sincronizarTodo().catch(() => { });
+        return { ok: true };
+      }
+
+      onPushUndo?.({
+        entidad: evento.rawRef.kind,
+        id: evento.sourceId,
+        etiqueta: `${esSoloResize ? 'Duración' : 'Reprogramación'} de ${prevAct.codigo_legado || evento.codigoLegado}`,
+        snapshot: {
+          fecha_programada: prevAct.fecha_programada,
+          hora_inicio: prevAct.hora_inicio,
+          duracion_horas: prevAct.duracion_horas,
+          estado: prevAct.estado,
+          racha_actual: prevAct.racha_actual,
+          ultima_fecha_completado: prevAct.ultima_fecha_completado,
+          proxima_fecha_programada: prevAct.proxima_fecha_programada,
+          historial_fechas: prevAct.historial_fechas ? [...prevAct.historial_fechas] : undefined
+        }
+      });
+
+      await db.actividades_personales.update(evento.sourceId, {
+        fecha_programada: fechaNorm,
+        hora_inicio: rangoCalc.horaInicio,
+        duracion_horas: duracionHorasFinal,
+        updated_at: nowIso,
+        sync_status: 'pending'
+      });
+
+      const actActualizada: ActividadPersonal = {
+        ...prevAct,
+        fecha_programada: fechaNorm,
+        hora_inicio: rangoCalc.horaInicio,
+        duracion_horas: duracionHorasFinal,
+        updated_at: nowIso,
+        sync_status: 'pending'
+      };
+      void propagarCambioAGoogleCalendar(evento.rawRef.kind, actActualizada);
+    } else if (evento.rawRef.kind === 'gasto') {
+      const prevGasto = (await db.gastos.get(evento.sourceId)) ?? evento.rawRef.record;
+      onPushUndo?.({
+        entidad: 'gasto',
+        id: evento.sourceId,
+        etiqueta: `Reprogramación de ${prevGasto.codigo_legado || evento.codigoLegado}`,
+        propagarGcal: true,
+        snapshot: {
+          fecha_gasto: prevGasto.fecha_gasto,
+          hora_inicio: prevGasto.hora_inicio,
+          estado_pago: prevGasto.estado_pago,
+          fecha_ejecucion_real: prevGasto.fecha_ejecucion_real
+        }
+      });
+      const ok = await reprogramarFinanzaLocal('gasto', evento.sourceId, fechaNorm, rangoCalc.horaInicio);
+      return { ok };
+    } else if (evento.rawRef.kind === 'ingreso') {
+      const prevIngreso = (await db.ingresos.get(evento.sourceId)) ?? evento.rawRef.record;
+      onPushUndo?.({
+        entidad: 'ingreso',
+        id: evento.sourceId,
+        etiqueta: `Reprogramación de ${prevIngreso.codigo_legado || evento.codigoLegado}`,
+        propagarGcal: true,
+        snapshot: {
+          fecha_ingreso: prevIngreso.fecha_ingreso,
+          hora_inicio: prevIngreso.hora_inicio,
+          estado_cobro: prevIngreso.estado_cobro,
+          fecha_ejecucion_real: prevIngreso.fecha_ejecucion_real
+        }
+      });
+      const ok = await reprogramarFinanzaLocal('ingreso', evento.sourceId, fechaNorm, rangoCalc.horaInicio);
+      return { ok };
+    } else {
+      return { ok: false };
+    }
+
+    void syncManager.sincronizarTodo().catch(() => { });
+    return { ok: true };
+  } catch (err) {
+    console.error('[useCalendarEngine] Error al reprogramar evento:', err);
+    return { ok: false };
   }
 }
 
@@ -1208,6 +1742,36 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     },
     [],
     []
+  );
+
+  // Preferencias del Calendario desde `configuracion_usuario` (REQ-CALENDARIO-01)
+  const configCalendarioRaw = useLiveQuery(
+    async () => {
+      if (!db.configuracion_usuario || typeof db.configuracion_usuario.get !== 'function') {
+        return undefined;
+      }
+      return db.configuracion_usuario.get(CALENDARIO_CONFIG_KEY).catch(() => undefined);
+    },
+    [],
+    undefined
+  );
+
+  const preferenciasCalendario = useMemo<CalendarioPreferenciasConfig>(
+    () => normalizarPreferenciasCalendario(configCalendarioRaw?.valor),
+    [configCalendarioRaw]
+  );
+
+  const guardarPreferenciasCalendario = useCallback(
+    async (parcial: Partial<CalendarioPreferenciasConfig>): Promise<CalendarioPreferenciasConfig> => {
+      const siguiente = normalizarPreferenciasCalendario({
+        ...preferenciasCalendario,
+        ...parcial
+      });
+      await guardarConfiguracion(CALENDARIO_CONFIG_KEY, siguiente);
+      void syncManager.syncPendingRecords().catch(() => { });
+      return siguiente;
+    },
+    [preferenciasCalendario]
   );
 
   const transferenciasFinancieras = useLiveQuery(
@@ -1725,10 +2289,10 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     [todosEventos, filtrosEntidad, estaOcultoUndo]
   );
 
-  // Carga diaria comprometida vs capacidad base (8h) (REQ-FEAT-CAL-03)
+  // Carga diaria comprometida vs capacidad configurada (REQ-FEAT-CAL-03 / REQ-CALENDARIO-01)
   const cargaDiariaPorFecha = useMemo(
-    () => calcularCargaDiariaPorFecha(fechas, eventosVisibles, 8),
-    [fechas, eventosVisibles]
+    () => calcularCargaDiariaPorFecha(fechas, eventosVisibles, preferenciasCalendario.capacidadDiariaHoras),
+    [fechas, eventosVisibles, preferenciasCalendario.capacidadDiariaHoras]
   );
 
   // Agrupación por fecha para acceso O(1) en grillas (Semana, Día, Mes y Agenda Móvil)
@@ -1794,266 +2358,34 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     return ok ? { ok: true, mensaje: ultimo.etiqueta } : { ok: false };
   }, []);
 
-  // Toggle rápido de completado en Dexie + Undo + sincronización en segundo plano
+  // Toggle rápido de completado en Dexie + DoD + Servicios Canónicos + Undo (REQ-CALENDARIO-01)
   const toggleCompletarEvento = useCallback(
-    async (item: CalendarEventItem): Promise<boolean> => {
-      const nowIso = new Date().toISOString();
-      const hoyIso = formatFechaIsoLocal(new Date());
-
-      try {
-        if (item.rawRef.kind === 'tarea') {
-          const prevRec = (await db.tareas.get(item.sourceId)) ?? item.rawRef.record;
-          pushUndoEntry({
-            entidad: 'tarea',
-            id: item.sourceId,
-            etiqueta: `Estado de ${prevRec.codigo_legado || item.codigoLegado}`,
-            snapshot: {
-              fecha_programada: prevRec.fecha_programada,
-              hora_inicio: prevRec.hora_inicio,
-              horas_estimadas: prevRec.horas_estimadas,
-              estado_tarea: prevRec.estado_tarea,
-              fecha_completado: prevRec.fecha_completado
-            }
-          });
-
-          const nuevoEstado = item.completado ? '02_Por_Hacer' : '04_Completado';
-          await db.tareas.update(item.sourceId, {
-            estado_tarea: nuevoEstado,
-            fecha_completado: nuevoEstado === '04_Completado' ? hoyIso : undefined,
-            updated_at: nowIso,
-            sync_status: 'pending'
-          });
-        } else if (item.rawRef.kind === 'habito' || item.rawRef.kind === 'actividad') {
-          const prevAct =
-            (await db.actividades_personales.get(item.sourceId)) ?? item.rawRef.record;
-          pushUndoEntry({
-            entidad: item.rawRef.kind,
-            id: item.sourceId,
-            etiqueta: `Estado de ${prevAct.codigo_legado || item.codigoLegado}`,
-            snapshot: {
-              fecha_programada: prevAct.fecha_programada,
-              hora_inicio: prevAct.hora_inicio,
-              duracion_horas: prevAct.duracion_horas,
-              estado: prevAct.estado,
-              racha_actual: prevAct.racha_actual,
-              ultima_fecha_completado: prevAct.ultima_fecha_completado,
-              proxima_fecha_programada: prevAct.proxima_fecha_programada,
-              historial_fechas: prevAct.historial_fechas ? [...prevAct.historial_fechas] : undefined
-            }
-          });
-
-          await completarActividadPersonalLocal(item.rawRef.record, !item.completado);
-        } else if (item.rawRef.kind === 'hito') {
-          const nuevoEstado = item.completado ? '01_Pendiente' : '03_Completado';
-          await db.hitos_wbs.update(item.sourceId, {
-            estado: nuevoEstado,
-            fecha_real_fin: nuevoEstado === '03_Completado' ? hoyIso : undefined,
-            updated_at: nowIso,
-            sync_status: 'pending'
-          });
-        } else if (item.rawRef.kind === 'hito_plan') {
-          await conmutarHitoPlanLocal(item.sourceId, !item.completado);
-        } else if (item.rawRef.kind === 'meta_plan') {
-          const nuevoEstado = item.completado ? '02_En_Progreso' : '03_Completado';
-          await db.metas_planes.update(item.sourceId, {
-            estado: nuevoEstado,
-            updated_at: nowIso,
-            sync_status: 'pending'
-          });
-        } else if (item.rawRef.kind === 'cuota') {
-          const nuevoEstado = item.completado ? 'PENDIENTE' : 'PAGADO';
-          await db.cuotas.update(item.sourceId, {
-            estado_cuota: nuevoEstado,
-            updated_at: nowIso,
-            sync_status: 'pending'
-          });
-        } else if (item.rawRef.kind === 'gasto') {
-          const prevGasto = (await db.gastos.get(item.sourceId)) ?? item.rawRef.record;
-          pushUndoEntry({
-            entidad: 'gasto',
-            id: item.sourceId,
-            etiqueta: `Estado de ${prevGasto.codigo_legado || item.codigoLegado}`,
-            propagarGcal: false,
-            snapshot: {
-              fecha_gasto: prevGasto.fecha_gasto,
-              hora_inicio: prevGasto.hora_inicio,
-              estado_pago: prevGasto.estado_pago,
-              fecha_ejecucion_real: prevGasto.fecha_ejecucion_real
-            }
-          });
-          const nuevoEstado = item.completado ? 'PENDIENTE' : 'PAGADO';
-          await db.gastos.update(item.sourceId, {
-            estado_pago: nuevoEstado,
-            fecha_ejecucion_real: nuevoEstado === 'PAGADO' ? hoyIso : undefined,
-            updated_at: nowIso,
-            sync_status: 'pending'
-          });
-        } else if (item.rawRef.kind === 'ingreso') {
-          const prevIngreso = (await db.ingresos.get(item.sourceId)) ?? item.rawRef.record;
-          pushUndoEntry({
-            entidad: 'ingreso',
-            id: item.sourceId,
-            etiqueta: `Estado de ${prevIngreso.codigo_legado || item.codigoLegado}`,
-            propagarGcal: false,
-            snapshot: {
-              fecha_ingreso: prevIngreso.fecha_ingreso,
-              hora_inicio: prevIngreso.hora_inicio,
-              estado_cobro: prevIngreso.estado_cobro,
-              fecha_ejecucion_real: prevIngreso.fecha_ejecucion_real
-            }
-          });
-          const nuevoEstado = item.completado ? 'PENDIENTE' : 'COBRADO';
-          await db.ingresos.update(item.sourceId, {
-            estado_cobro: nuevoEstado,
-            fecha_ejecucion_real: nuevoEstado === 'COBRADO' ? hoyIso : undefined,
-            updated_at: nowIso,
-            sync_status: 'pending'
-          });
-        }
-
-        void syncManager.sincronizarTodo().catch(() => { });
-        return true;
-      } catch (err) {
-        console.error('[useCalendarEngine] Error al actualizar estado del evento:', err);
-        return false;
-      }
+    async (
+      item: CalendarEventItem,
+      opciones?: ToggleCompletarEventoOpciones
+    ): Promise<ToggleCompletarEventoResult> => {
+      return toggleCompletarEventoLocal(item, opciones, pushUndoEntry);
     },
     [pushUndoEntry]
   );
 
-  // Reprogramación optimista en Dexie por Drag & Drop o Resize + Undo + Propagación GCal (REQ-FEAT-CAL-02 / CAL-07)
+  // Reprogramación optimista en Dexie por Drag & Drop o Resize + Protección Recurrencias + Undo (REQ-CALENDARIO-01)
   const reprogramarEvento = useCallback(
     async (
       evento: CalendarEventItem,
       nuevaFecha: string,
       nuevaHoraInicio: string,
-      nuevaDuracionMinutos?: number
-    ): Promise<boolean> => {
-      const fechaNorm = normalizarFechaIso(nuevaFecha);
-      if (!fechaNorm) return false;
-
-      const inicioMin = horaAMinutos(nuevaHoraInicio);
-      const durBase = nuevaDuracionMinutos ?? evento.duracionMinutos ?? 60;
-      const rangoCalc = calcularRangoReprogramado(inicioMin, durBase);
-      const nowIso = new Date().toISOString();
-      const esSoloResize =
-        fechaNorm === evento.fecha && rangoCalc.horaInicio === evento.horaInicio;
-
-      try {
-        if (evento.rawRef.kind === 'tarea') {
-          const prevRec = (await db.tareas.get(evento.sourceId)) ?? evento.rawRef.record;
-          pushUndoEntry({
-            entidad: 'tarea',
-            id: evento.sourceId,
-            etiqueta: `${esSoloResize ? 'Duración' : 'Reprogramación'} de ${prevRec.codigo_legado || evento.codigoLegado}`,
-            snapshot: {
-              fecha_programada: prevRec.fecha_programada,
-              hora_inicio: prevRec.hora_inicio,
-              horas_estimadas: prevRec.horas_estimadas,
-              estado_tarea: prevRec.estado_tarea,
-              fecha_completado: prevRec.fecha_completado
-            }
-          });
-
-          await db.tareas.update(evento.sourceId, {
-            fecha_programada: fechaNorm,
-            hora_inicio: rangoCalc.horaInicio,
-            horas_estimadas: rangoCalc.horasDecimal,
-            updated_at: nowIso,
-            sync_status: 'pending'
-          });
-
-          const tareaActualizada: TareaRecord = {
-            ...prevRec,
-            fecha_programada: fechaNorm,
-            hora_inicio: rangoCalc.horaInicio,
-            horas_estimadas: rangoCalc.horasDecimal,
-            updated_at: nowIso,
-            sync_status: 'pending'
-          };
-          void propagarCambioAGoogleCalendar('tarea', tareaActualizada);
-        } else if (evento.rawRef.kind === 'actividad' || evento.rawRef.kind === 'habito') {
-          const prevAct =
-            (await db.actividades_personales.get(evento.sourceId)) ?? evento.rawRef.record;
-          pushUndoEntry({
-            entidad: evento.rawRef.kind,
-            id: evento.sourceId,
-            etiqueta: `${esSoloResize ? 'Duración' : 'Reprogramación'} de ${prevAct.codigo_legado || evento.codigoLegado}`,
-            snapshot: {
-              fecha_programada: prevAct.fecha_programada,
-              hora_inicio: prevAct.hora_inicio,
-              duracion_horas: prevAct.duracion_horas,
-              estado: prevAct.estado,
-              racha_actual: prevAct.racha_actual,
-              ultima_fecha_completado: prevAct.ultima_fecha_completado,
-              proxima_fecha_programada: prevAct.proxima_fecha_programada,
-              historial_fechas: prevAct.historial_fechas ? [...prevAct.historial_fechas] : undefined
-            }
-          });
-
-          const esMicroPreservado =
-            !esSoloResize &&
-            (Number(prevAct.duracion_horas) || 0) <= 0 &&
-            (nuevaDuracionMinutos === undefined || nuevaDuracionMinutos <= 1);
-          const duracionHorasFinal = esMicroPreservado ? 0 : rangoCalc.horasDecimal;
-
-          await db.actividades_personales.update(evento.sourceId, {
-            fecha_programada: fechaNorm,
-            hora_inicio: rangoCalc.horaInicio,
-            duracion_horas: duracionHorasFinal,
-            updated_at: nowIso,
-            sync_status: 'pending'
-          });
-
-          const actActualizada: ActividadPersonal = {
-            ...prevAct,
-            fecha_programada: fechaNorm,
-            hora_inicio: rangoCalc.horaInicio,
-            duracion_horas: duracionHorasFinal,
-            updated_at: nowIso,
-            sync_status: 'pending'
-          };
-          void propagarCambioAGoogleCalendar(evento.rawRef.kind, actActualizada);
-        } else if (evento.rawRef.kind === 'gasto') {
-          const prevGasto = (await db.gastos.get(evento.sourceId)) ?? evento.rawRef.record;
-          pushUndoEntry({
-            entidad: 'gasto',
-            id: evento.sourceId,
-            etiqueta: `Reprogramación de ${prevGasto.codigo_legado || evento.codigoLegado}`,
-            propagarGcal: true,
-            snapshot: {
-              fecha_gasto: prevGasto.fecha_gasto,
-              hora_inicio: prevGasto.hora_inicio,
-              estado_pago: prevGasto.estado_pago,
-              fecha_ejecucion_real: prevGasto.fecha_ejecucion_real
-            }
-          });
-          return reprogramarFinanzaLocal('gasto', evento.sourceId, fechaNorm, rangoCalc.horaInicio);
-        } else if (evento.rawRef.kind === 'ingreso') {
-          const prevIngreso = (await db.ingresos.get(evento.sourceId)) ?? evento.rawRef.record;
-          pushUndoEntry({
-            entidad: 'ingreso',
-            id: evento.sourceId,
-            etiqueta: `Reprogramación de ${prevIngreso.codigo_legado || evento.codigoLegado}`,
-            propagarGcal: true,
-            snapshot: {
-              fecha_ingreso: prevIngreso.fecha_ingreso,
-              hora_inicio: prevIngreso.hora_inicio,
-              estado_cobro: prevIngreso.estado_cobro,
-              fecha_ejecucion_real: prevIngreso.fecha_ejecucion_real
-            }
-          });
-          return reprogramarFinanzaLocal('ingreso', evento.sourceId, fechaNorm, rangoCalc.horaInicio);
-        } else {
-          return false;
-        }
-
-        void syncManager.sincronizarTodo().catch(() => { });
-        return true;
-      } catch (err) {
-        console.error('[useCalendarEngine] Error al reprogramar evento:', err);
-        return false;
-      }
+      nuevaDuracionMinutos?: number,
+      alcance?: AlcanceRecurrencia
+    ): Promise<ReprogramarEventoResult> => {
+      return reprogramarEventoLocal(
+        evento,
+        nuevaFecha,
+        nuevaHoraInicio,
+        nuevaDuracionMinutos,
+        alcance,
+        pushUndoEntry
+      );
     },
     [pushUndoEntry]
   );
@@ -2090,27 +2422,13 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
           duracionMinutos ??
           Math.max(30, Math.round((Number(tareaActual.horas_estimadas) || 1) * 60));
         const rangoCalc = calcularRangoReprogramado(horaAMinutos(horaInicio), duracionBase);
-        const nowIso = new Date().toISOString();
 
-        await db.tareas.update(tareaId, {
+        await actualizarTarea(tareaId, {
           fecha_programada: fechaNorm,
           hora_inicio: rangoCalc.horaInicio,
           horas_estimadas: rangoCalc.horasDecimal,
-          agendado_calendar: 'Sí',
-          updated_at: nowIso,
-          sync_status: 'pending'
+          agendado_calendar: 'Sí'
         });
-
-        const tareaActualizada: TareaRecord = {
-          ...tareaActual,
-          fecha_programada: fechaNorm,
-          hora_inicio: rangoCalc.horaInicio,
-          horas_estimadas: rangoCalc.horasDecimal,
-          agendado_calendar: 'Sí',
-          updated_at: nowIso,
-          sync_status: 'pending'
-        };
-        void propagarCambioAGoogleCalendar('tarea', tareaActualizada);
         void syncManager.sincronizarTodo().catch(() => { });
         return true;
       } catch (err) {
@@ -2121,12 +2439,29 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     [pushUndoEntry]
   );
 
-  // Creación rápida de las 4 entidades desde el Calendario (REQ-FEAT-CAL-02 / REQ-FIX-CAL-INTERNO-GCAL-01)
+  // Creación rápida de las 4 entidades desde el Calendario + Undo (REQ-CALENDARIO-01)
   const crearEventoRapido = useCallback(
     async (params: QuickCreateCalendarParams): Promise<QuickCreateCalendarResult> => {
-      return crearEventoRapidoLocal(params);
+      const res = await crearEventoRapidoLocal(params, preferenciasCalendario.monedaPredeterminada);
+      if (res.ok && res.createdId) {
+        const etiquetaTipo =
+          params.tipo === 'tarea'
+            ? 'tarea'
+            : params.tipo === 'actividad'
+            ? 'actividad'
+            : params.tipo === 'gasto'
+            ? 'gasto'
+            : 'ingreso';
+        pushUndoEntry({
+          accion: 'crear',
+          entidad: params.tipo,
+          id: res.createdId,
+          etiqueta: `Creación de ${etiquetaTipo} ${res.codigoLegado || params.titulo.trim()}`
+        });
+      }
+      return res;
     },
-    []
+    [preferenciasCalendario.monedaPredeterminada, pushUndoEntry]
   );
 
   // Devolver tarea agendada a "Por Agendar" limpiando su hora_inicio + Undo (REQ-UX-CAL-05 / CAL-07)
@@ -2173,6 +2508,8 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     tareasVencidasReprogramar,
     tareasSinHora,
     cargaDiariaPorFecha,
+    preferenciasCalendario,
+    guardarPreferenciasCalendario,
     gcalExternoEstado,
     recargarEventosExternos,
     sincronizarGoogleCalendarBidireccional,

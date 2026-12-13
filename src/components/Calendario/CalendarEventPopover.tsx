@@ -6,9 +6,14 @@
  * ============================================================================
  */
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { DURATION_MICRO, EASE_IOS, EASE_IOS_EXIT } from '../../constants/motionPresets';
+import {
+  DURATION_MICRO,
+  EASE_IOS,
+  EASE_IOS_EXIT,
+  SPRING_IOS_TIGHT
+} from '../../constants/motionPresets';
 import {
   X,
   Clock,
@@ -82,6 +87,18 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
   procesandoCompletado = false
 }) => {
   const popoverRef = useRef<HTMLDivElement>(null);
+  const [esMovil, setEsMovil] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const actualizar = () => setEsMovil(mq.matches);
+    actualizar();
+    mq.addEventListener('change', actualizar);
+    return () => mq.removeEventListener('change', actualizar);
+  }, []);
 
   useEffect(() => {
     if (!evento) return;
@@ -140,27 +157,57 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
   return (
     <AnimatePresence>
       {activo && evento && (
-        <motion.div
-          key={`cal-event-popover-${evento.id}`}
-          ref={popoverRef}
-          role="dialog"
-          aria-label={`Detalle de ${evento.titulo}`}
-          initial={{ opacity: 0, scale: 0.97, y: 4 }}
-          animate={{
-            opacity: 1,
-            scale: 1,
-            y: 0,
-            transition: { duration: DURATION_MICRO, ease: EASE_IOS }
-          }}
-          exit={{
-            opacity: 0,
-            scale: 0.97,
-            y: 3,
-            transition: { duration: 0.11, ease: EASE_IOS_EXIT }
-          }}
-          style={{ top, left, width }}
-          className={`fixed z-[9995] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] border-l-[3px] ${bordeIzq} rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none transform-gpu will-change-[transform,opacity]`}
-        >
+        <>
+          {esMovil && (
+            <motion.div
+              key="cal-event-sheet-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1, transition: { duration: 0.16, ease: EASE_IOS } }}
+              exit={{ opacity: 0, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
+              onClick={onClose}
+              aria-hidden="true"
+              className="fixed inset-0 z-[9994] bg-slate-950/60 backdrop-blur-[2px]"
+            />
+          )}
+          <motion.div
+            key={`cal-event-popover-${evento.id}`}
+            ref={popoverRef}
+            role="dialog"
+            aria-label={`Detalle de ${evento.titulo}`}
+            initial={esMovil ? { opacity: 0, y: '100%' } : { opacity: 0, scale: 0.97, y: 4 }}
+            animate={
+              esMovil
+                ? { opacity: 1, y: 0, transition: SPRING_IOS_TIGHT }
+                : {
+                    opacity: 1,
+                    scale: 1,
+                    y: 0,
+                    transition: { duration: DURATION_MICRO, ease: EASE_IOS }
+                  }
+            }
+            exit={
+              esMovil
+                ? { opacity: 0, y: '100%', transition: { duration: 0.16, ease: EASE_IOS_EXIT } }
+                : {
+                    opacity: 0,
+                    scale: 0.97,
+                    y: 3,
+                    transition: { duration: 0.11, ease: EASE_IOS_EXIT }
+                  }
+            }
+            style={esMovil ? undefined : { top, left, width }}
+            className={
+              esMovil
+                ? `fixed inset-x-0 bottom-0 z-[9995] rounded-t-2xl bg-[#0D1526] border-t border-slate-800/60 border-l-[3px] ${bordeIzq} shadow-2xl shadow-black/60 px-4 pt-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))] max-h-[85dvh] overflow-y-auto text-slate-200 select-none transform-gpu will-change-[transform,opacity]`
+                : `fixed z-[9995] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] border-l-[3px] ${bordeIzq} rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none transform-gpu will-change-[transform,opacity]`
+            }
+          >
+            {esMovil && (
+              <div
+                aria-hidden="true"
+                className="w-10 h-1 rounded-full bg-slate-700/80 mx-auto mb-3 shrink-0"
+              />
+            )}
       {/* Cabecera: Micro-badge editorial de entidad + Código + Cerrar */}
       <div className="flex items-center justify-between gap-2 mb-2.5">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -327,7 +374,8 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
           )}
         </div>
       )}
-        </motion.div>
+          </motion.div>
+        </>
       )}
     </AnimatePresence>
   );

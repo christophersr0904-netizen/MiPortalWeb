@@ -5,6 +5,7 @@ interface ModalDoDAdvertenciaProps {
   isOpen: boolean;
   onClose: () => void;
   onConfirmar: () => void;
+  onAbrirTarea?: () => void;
   tareaCodigo: string;
   tareaNombre: string;
   pendientes: number;
@@ -15,6 +16,7 @@ export const ModalDoDAdvertencia: React.FC<ModalDoDAdvertenciaProps> = ({
   isOpen,
   onClose,
   onConfirmar,
+  onAbrirTarea,
   tareaCodigo,
   tareaNombre,
   pendientes,
@@ -89,7 +91,7 @@ export const ModalDoDAdvertencia: React.FC<ModalDoDAdvertenciaProps> = ({
         </p>
 
         {/* Botonera de Acción */}
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800/80">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-800/80">
           <button
             type="button"
             onClick={onClose}
@@ -97,6 +99,15 @@ export const ModalDoDAdvertencia: React.FC<ModalDoDAdvertenciaProps> = ({
           >
             Cancelar
           </button>
+          {onAbrirTarea && (
+            <button
+              type="button"
+              onClick={onAbrirTarea}
+              className="px-3.5 py-1.5 rounded-xl border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 hover:text-sky-200 text-xs font-semibold transition active:scale-95 cursor-pointer"
+            >
+              Abrir tarea
+            </button>
+          )}
           <button
             type="button"
             onClick={onConfirmar}

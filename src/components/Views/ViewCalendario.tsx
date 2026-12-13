@@ -36,7 +36,8 @@ import {
   TrendingDown,
   TrendingUp,
   ExternalLink,
-  Undo2
+  Undo2,
+  List
 } from 'lucide-react';
 import {
   useCalendarEngine,
@@ -47,10 +48,14 @@ import {
   type CalendarViewMode
 } from '../../hooks/useCalendarEngine';
 import { useCockpitPomodoro } from '../../hooks/useCockpitPomodoro';
-import type { DailyScheduleItem } from '../../hooks/useDailySchedule';
+import { sumarMinutosAHora, type DailyScheduleItem } from '../../hooks/useDailySchedule';
 import { formatFechaIsoLocal } from '../../utils/timeFormatters';
+import { triggerHaptic } from '../../utils/haptics';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
-import type { ActividadPersonal, GastoRecord, IngresoRecord } from '../../types';
+import { obtenerSimboloMoneda, type MonedaProyecto } from '../../utils/monedaHelpers';
+import type { ActividadPersonal, AlcanceRecurrencia, GastoRecord, IngresoRecord } from '../../types';
+import { ModalDoDAdvertencia } from '../Modals/ModalDoDAdvertencia';
+import { ModalAlcanceRecurrencia } from '../Modals/ModalAlcanceRecurrencia';
 import type { VistaGlobal } from '../Layout/HeaderMaestro';
 import {
   MESES_ES,
@@ -65,7 +70,11 @@ import {
   type EmptySlotSelection
 } from '../Calendario/CalendarTimeGrid';
 import { CalendarMonthGrid } from '../Calendario/CalendarMonthGrid';
-import { CalendarMobileAgenda } from '../Calendario/CalendarMobileAgenda';
+import {
+  CalendarMobileAgenda,
+  CalendarMobileWeekStrip
+} from '../Calendario/CalendarMobileAgenda';
+import { CalendarMobileTimeline } from '../Calendario/CalendarMobileTimeline';
 import {
   CalendarBacklogPanel,
   type CalendarDragPayload
@@ -180,6 +189,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     tareasVencidasReprogramar,
     tareasSinHora,
     cargaDiariaPorFecha,
+    preferenciasCalendario,
     gcalExternoEstado,
     sincronizarGoogleCalendarBidireccional,
     puedeDeshacer,
@@ -194,6 +204,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
   const [esMovil, setEsMovil] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
+  const [vistaMovil, setVistaMovil] = useState<'agenda' | 'horario'>('agenda');
 
   // Panel lateral "Por Agendar"
   const [panelBacklogAbierto, setPanelBacklogAbierto] = useState<boolean>(() =>
@@ -216,8 +227,25 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
   const [tipoNuevoEvento, setTipoNuevoEvento] = useState<'tarea' | 'actividad' | 'gasto' | 'ingreso'>('tarea');
   const [tituloNuevoEvento, setTituloNuevoEvento] = useState('');
   const [montoNuevoEvento, setMontoNuevoEvento] = useState('');
+  const [monedaNuevoEvento, setMonedaNuevoEvento] = useState<MonedaProyecto>(
+    preferenciasCalendario.monedaPredeterminada
+  );
   const [creandoEvento, setCreandoEvento] = useState(false);
   const quickCreateRef = useRef<HTMLDivElement>(null);
+
+  // Modales de integridad (DoD en tareas y Alcance en series recurrentes) (REQ-CALENDARIO-01)
+  const [alertaDoD, setAlertaDoD] = useState<{
+    evento: CalendarEventItem;
+    pendientes: number;
+    total: number;
+  } | null>(null);
+  const [reprogramacionRecurrentePendiente, setReprogramacionRecurrentePendiente] = useState<{
+    evento: CalendarEventItem;
+    nuevaFecha: string;
+    nuevaHoraInicio: string;
+    nuevaDuracionMinutos?: number;
+    esResize: boolean;
+  } | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -515,13 +543,23 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
       const evExistente = mapaEventosPorId.get(payload.id);
       if (!evExistente) return;
 
-      const ok = await reprogramarEvento(
+      const res = await reprogramarEvento(
         evExistente,
         nuevaFecha,
         nuevaHoraInicio,
         payload.duracionMinutos
       );
-      if (ok) {
+      if (res.requiereAlcance) {
+        setReprogramacionRecurrentePendiente({
+          evento: evExistente,
+          nuevaFecha,
+          nuevaHoraInicio,
+          nuevaDuracionMinutos: payload.duracionMinutos,
+          esResize: false
+        });
+        return;
+      }
+      if (res.ok) {
         mostrarToastCobalt(
           `Reprogramado: ${formatearFechaCortaEs(nuevaFecha)} · ${nuevaHoraInicio}`,
           'success'
@@ -533,17 +571,61 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
 
   const handleResizeEvent = useCallback(
     async (evento: CalendarEventItem, nuevaDuracionMinutos: number) => {
-      const ok = await reprogramarEvento(
+      const horaBase = evento.horaInicio || '09:00';
+      const res = await reprogramarEvento(
         evento,
         evento.fecha,
-        evento.horaInicio || '09:00',
+        horaBase,
         nuevaDuracionMinutos
       );
-      if (ok) {
+      if (res.requiereAlcance) {
+        setReprogramacionRecurrentePendiente({
+          evento,
+          nuevaFecha: evento.fecha,
+          nuevaHoraInicio: horaBase,
+          nuevaDuracionMinutos,
+          esResize: true
+        });
+        return;
+      }
+      if (res.ok) {
         mostrarToastCobalt(`Duración ajustada a ${nuevaDuracionMinutos} min`, 'info');
       }
     },
     [reprogramarEvento]
+  );
+
+  const handleConfirmarAlcanceReprogramacion = useCallback(
+    async (alcance: AlcanceRecurrencia) => {
+      if (!reprogramacionRecurrentePendiente) return;
+      const pendiente = reprogramacionRecurrentePendiente;
+      setReprogramacionRecurrentePendiente(null);
+
+      const res = await reprogramarEvento(
+        pendiente.evento,
+        pendiente.nuevaFecha,
+        pendiente.nuevaHoraInicio,
+        pendiente.nuevaDuracionMinutos,
+        alcance
+      );
+      if (res.ok) {
+        const etiquetaAlcance =
+          alcance === 'SINGLE'
+            ? 'solo esta ocurrencia'
+            : alcance === 'FUTURE'
+            ? 'esta y las siguientes'
+            : 'toda la serie';
+        mostrarToastCobalt(
+          pendiente.esResize
+            ? `Duración ajustada (${etiquetaAlcance})`
+            : `Reprogramado (${etiquetaAlcance}): ${formatearFechaCortaEs(pendiente.nuevaFecha)} · ${pendiente.nuevaHoraInicio}`,
+          'success'
+        );
+      } else {
+        mostrarToastCobalt('No se pudo reprogramar la actividad recurrente', 'error');
+      }
+    },
+    [reprogramacionRecurrentePendiente, reprogramarEvento]
   );
 
   const handleSelectEmptySlot = useCallback((slot: EmptySlotSelection) => {
@@ -553,9 +635,10 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     setDatePickerAbierto(false);
     setTituloNuevoEvento('');
     setMontoNuevoEvento('');
+    setMonedaNuevoEvento(preferenciasCalendario.monedaPredeterminada);
     setTipoNuevoEvento('tarea');
     setSlotNuevo(slot);
-  }, []);
+  }, [preferenciasCalendario.monedaPredeterminada]);
 
   const handleAbrirNuevoEnDia = useCallback(
     (fechaIso: string, anchor: PopoverAnchorPosition) => {
@@ -574,6 +657,53 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     },
     [handleSelectEmptySlot]
   );
+
+  const handleSeleccionarHuecoLibre = useCallback(
+    (fechaIso: string, horaInicio: string, duracionMinutos: number) => {
+      const durSegura = Math.max(15, Math.min(480, Math.round(duracionMinutos || 60)));
+      handleSelectEmptySlot({
+        fecha: fechaIso,
+        horaInicio,
+        horaFin: sumarMinutosAHora(horaInicio, durSegura),
+        duracionMinutos: durSegura,
+        duracionHoras: Number((durSegura / 60).toFixed(2)),
+        anchor: { x: 16, y: 120 }
+      });
+    },
+    [handleSelectEmptySlot]
+  );
+
+  const handleActualizarSlotFecha = useCallback((nuevaFecha: string) => {
+    if (!nuevaFecha) return;
+    setSlotNuevo((prev) => (prev ? { ...prev, fecha: nuevaFecha } : prev));
+  }, []);
+
+  const handleActualizarSlotHora = useCallback((nuevaHora: string) => {
+    if (!/^\d{2}:\d{2}$/.test(nuevaHora)) return;
+    setSlotNuevo((prev) =>
+      prev
+        ? {
+            ...prev,
+            horaInicio: nuevaHora,
+            horaFin: sumarMinutosAHora(nuevaHora, prev.duracionMinutos)
+          }
+        : prev
+    );
+  }, []);
+
+  const handleActualizarSlotDuracion = useCallback((nuevosMinutos: number) => {
+    const durSegura = Math.max(15, Math.min(480, Math.round(nuevosMinutos || 30)));
+    setSlotNuevo((prev) =>
+      prev
+        ? {
+            ...prev,
+            duracionMinutos: durSegura,
+            duracionHoras: Number((durSegura / 60).toFixed(2)),
+            horaFin: sumarMinutosAHora(prev.horaInicio, durSegura)
+          }
+        : prev
+    );
+  }, []);
 
   const handleAbrirNuevoDesdeToolbar = useCallback(
     (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -607,7 +737,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
               fecha: slotNuevo.fecha,
               horaInicio: slotNuevo.horaInicio,
               monto: parseFloat(montoNuevoEvento.replace(',', '.')) || 0,
-              moneda: 'PEN'
+              moneda: monedaNuevoEvento
             });
 
       setCreandoEvento(false);
@@ -652,7 +782,15 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
         mostrarToastCobalt('No se pudo crear el registro en el calendario', 'error');
       }
     },
-    [slotNuevo, tituloNuevoEvento, montoNuevoEvento, creandoEvento, crearEventoRapido, tipoNuevoEvento]
+    [
+      slotNuevo,
+      tituloNuevoEvento,
+      montoNuevoEvento,
+      monedaNuevoEvento,
+      creandoEvento,
+      crearEventoRapido,
+      tipoNuevoEvento
+    ]
   );
 
   const handleAbrirMasDetalles = useCallback(() => {
@@ -807,9 +945,20 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
   const handleToggleCompletar = useCallback(
     async (ev: CalendarEventItem) => {
       setProcesandoCompletado(true);
-      const ok = await toggleCompletarEvento(ev);
+      const res = await toggleCompletarEvento(ev);
       setProcesandoCompletado(false);
-      if (ok) {
+      if (res.bloqueadoDoD) {
+        setAlertaDoD({
+          evento: ev,
+          pendientes: res.subtareasPendientes ?? 0,
+          total: res.subtareasTotal ?? 0
+        });
+        return;
+      }
+      if (res.noCompletable) {
+        return;
+      }
+      if (res.ok) {
         mostrarToastCobalt(
           ev.completado ? 'Evento reabierto' : 'Evento marcado como completado',
           'success'
@@ -821,6 +970,21 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     },
     [toggleCompletarEvento, handleCerrarPopover]
   );
+
+  const handleConfirmarForzarDoD = useCallback(async () => {
+    if (!alertaDoD) return;
+    const ev = alertaDoD.evento;
+    setAlertaDoD(null);
+    setProcesandoCompletado(true);
+    const res = await toggleCompletarEvento(ev, { forzarDoD: true });
+    setProcesandoCompletado(false);
+    if (res.ok) {
+      mostrarToastCobalt('Tarea marcada como completada (DoD omitido)', 'success');
+      handleCerrarPopover();
+    } else {
+      mostrarToastCobalt('No se pudo completar la tarea', 'error');
+    }
+  }, [alertaDoD, toggleCompletarEvento, handleCerrarPopover]);
 
   const handleDevolverABacklog = useCallback(
     async (ev: CalendarEventItem) => {
@@ -1275,15 +1439,58 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
           <button
             type="button"
             onClick={handleAbrirNuevoDesdeToolbar}
-            className="h-7 px-2 sm:px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer active:scale-95 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+            className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 md:h-7 px-2 sm:px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer active:scale-95 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
             title="Nuevo registro en Calendario (Tarea, Actividad, Gasto o Ingreso)"
             aria-label="Crear nuevo registro en calendario"
           >
-            <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <Plus className="w-4 h-4 md:w-3.5 md:h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <span className="hidden sm:inline">Nuevo</span>
           </button>
         </div>
       </div>
+
+      {/* Selector Dual Móvil (<768px): Agenda | Horario con Sliding Pill iOS (REQ-CALENDARIO-02) */}
+      {esMovil && (
+        <div
+          role="group"
+          aria-label="Modo de vista móvil del calendario"
+          className="flex md:hidden items-center gap-1 bg-[#0D1526] border border-slate-800/60 p-1 rounded-xl shrink-0"
+        >
+          {(
+            [
+              { id: 'agenda', label: 'Agenda', Icon: List },
+              { id: 'horario', label: 'Horario', Icon: Clock }
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const activo = vistaMovil === id;
+            return (
+              <button
+                key={`mob-view-${id}`}
+                type="button"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setVistaMovil(id);
+                }}
+                aria-pressed={activo}
+                className={`relative flex-1 min-h-[38px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  activo ? 'text-sky-200' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {activo && (
+                  <motion.span
+                    layoutId="calendario-vista-movil-pill"
+                    transition={SPRING_IOS_TIGHT}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-lg bg-sky-500/20 border border-sky-500/35 pointer-events-none"
+                  />
+                )}
+                <Icon className="relative z-10 w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span className="relative z-10">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* 2. ÁREA PRINCIPAL DEL CALENDARIO + PANEL LATERAL "POR AGENDAR" */}
       <div className="flex-1 flex min-h-0 gap-3">
@@ -1299,23 +1506,43 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
         )}
 
         <motion.div
-          key={`${esMovil ? 'movil' : vista}-${rango.fechas[0] ?? fechaAnclaIso}`}
+          key={`${esMovil ? `movil-${vistaMovil}` : vista}-${rango.fechas[0] ?? fechaAnclaIso}`}
           initial={{ opacity: 0.72, x: 4 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.12, ease: EASE_IOS }}
-          className="flex-1 flex min-w-0 min-h-0"
+          className="flex-1 flex flex-col min-w-0 min-h-0 gap-2.5"
         >
           {esMovil ? (
-            <CalendarMobileAgenda
-              fechasSemana={fechasSemanaMovil}
-              fechaSeleccionada={fechaAnclaIso}
-              hoyIso={hoyIso}
-              eventosPorFecha={eventosPorFecha}
-              onSelectDay={seleccionarFecha}
-              onSelectEvent={handleSeleccionarEvento}
-              onToggleCompletar={handleToggleCompletar}
-              onCrearEnDia={handleAbrirNuevoEnDia}
-            />
+            <>
+              <CalendarMobileWeekStrip
+                fechasSemana={fechasSemanaMovil}
+                fechaSeleccionada={fechaAnclaIso}
+                hoyIso={hoyIso}
+                eventosPorFecha={eventosPorFecha}
+                onSelectDay={seleccionarFecha}
+              />
+              {vistaMovil === 'agenda' ? (
+                <CalendarMobileAgenda
+                  fechasSemana={fechasSemanaMovil}
+                  fechaSeleccionada={fechaAnclaIso}
+                  hoyIso={hoyIso}
+                  eventosPorFecha={eventosPorFecha}
+                  onSelectDay={seleccionarFecha}
+                  onSelectEvent={handleSeleccionarEvento}
+                  onToggleCompletar={handleToggleCompletar}
+                  ocultarTiraSuperior
+                />
+              ) : (
+                <CalendarMobileTimeline
+                  fechaSeleccionada={fechaAnclaIso}
+                  hoyIso={hoyIso}
+                  eventosPorFecha={eventosPorFecha}
+                  onSelectEvent={handleSeleccionarEvento}
+                  onToggleCompletar={handleToggleCompletar}
+                  onSeleccionarHuecoLibre={handleSeleccionarHuecoLibre}
+                />
+              )}
+            </>
           ) : vista === 'mes' ? (
             <CalendarMonthGrid
               fechas={rango.fechas}
@@ -1363,57 +1590,91 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
         procesandoCompletado={procesandoCompletado}
       />
 
-      {/* 4. MINI-POPOVER DE CREACIÓN AL VUELO DE 4 ENTIDADES (UNIFICADO REQ-UX-CAL-10) */}
+      {/* 4. MINI-POPOVER / BOTTOM SHEET DE CREACIÓN AL VUELO DE 4 ENTIDADES (REQ-UX-CAL-10 / REQ-CALENDARIO-02) */}
       <AnimatePresence>
         {slotNuevo && quickCreatePosition && (
-          <motion.div
-            key="calendario-quick-create-popover"
-            ref={quickCreateRef}
-            role="dialog"
-            aria-label="Crear registro rápido en calendario"
-            initial={{ opacity: 0, scale: 0.97, y: 4 }}
-            animate={{
-              opacity: 1,
-              scale: 1,
-              y: 0,
-              transition: { duration: DURATION_MICRO, ease: EASE_IOS }
-            }}
-            exit={{
-              opacity: 0,
-              scale: 0.97,
-              y: 3,
-              transition: { duration: 0.11, ease: EASE_IOS_EXIT }
-            }}
-            style={{
-              top: quickCreatePosition.top,
-              left: quickCreatePosition.left,
-              width: 328
-            }}
-            className="fixed z-[9995] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none transform-gpu will-change-[transform,opacity]"
-          >
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <div className="flex items-center gap-1.5 text-xs font-mono tabular-nums text-slate-400 min-w-0">
-              <Clock className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span className="truncate">{formatearFechaCortaEs(slotNuevo.fecha)}</span>
-              {(tipoNuevoEvento === 'tarea' || tipoNuevoEvento === 'actividad') && (
-                <>
-                  <span className="text-slate-600">·</span>
-                  <span className="shrink-0">
-                    {slotNuevo.horaInicio}–{slotNuevo.horaFin}
-                  </span>
-                </>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setSlotNuevo(null)}
-              className="h-6 w-6 rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer shrink-0"
-              aria-label="Cerrar creación rápida"
-              title="Cerrar (Esc)"
+          <>
+            {esMovil && (
+              <motion.div
+                key="calendario-quick-create-backdrop"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1, transition: { duration: 0.16, ease: EASE_IOS } }}
+                exit={{ opacity: 0, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
+                onClick={() => setSlotNuevo(null)}
+                aria-hidden="true"
+                className="fixed inset-0 z-[9994] bg-slate-950/60 backdrop-blur-[2px]"
+              />
+            )}
+            <motion.div
+              key="calendario-quick-create-popover"
+              ref={quickCreateRef}
+              role="dialog"
+              aria-label="Crear registro rápido en calendario"
+              initial={esMovil ? { opacity: 0, y: '100%' } : { opacity: 0, scale: 0.97, y: 4 }}
+              animate={
+                esMovil
+                  ? { opacity: 1, y: 0, transition: SPRING_IOS_TIGHT }
+                  : {
+                      opacity: 1,
+                      scale: 1,
+                      y: 0,
+                      transition: { duration: DURATION_MICRO, ease: EASE_IOS }
+                    }
+              }
+              exit={
+                esMovil
+                  ? { opacity: 0, y: '100%', transition: { duration: 0.16, ease: EASE_IOS_EXIT } }
+                  : {
+                      opacity: 0,
+                      scale: 0.97,
+                      y: 3,
+                      transition: { duration: 0.11, ease: EASE_IOS_EXIT }
+                    }
+              }
+              style={
+                esMovil
+                  ? undefined
+                  : {
+                      top: quickCreatePosition.top,
+                      left: quickCreatePosition.left,
+                      width: 340
+                    }
+              }
+              className={
+                esMovil
+                  ? 'fixed inset-x-0 bottom-0 z-[9995] rounded-t-2xl bg-[#0D1526] border-t border-slate-800/60 shadow-2xl shadow-black/60 px-4 pt-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))] max-h-[88dvh] overflow-y-auto text-slate-200 select-none transform-gpu will-change-[transform,opacity]'
+                  : 'fixed z-[9995] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none transform-gpu will-change-[transform,opacity]'
+              }
             >
-              <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </div>
+              {esMovil && (
+                <div
+                  aria-hidden="true"
+                  className="w-10 h-1 rounded-full bg-slate-700/80 mx-auto mb-3 shrink-0"
+                />
+              )}
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-1.5 text-xs font-mono tabular-nums text-slate-400 min-w-0">
+                  <Clock className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">{formatearFechaCortaEs(slotNuevo.fecha)}</span>
+                  {(tipoNuevoEvento === 'tarea' || tipoNuevoEvento === 'actividad') && (
+                    <>
+                      <span className="text-slate-600">·</span>
+                      <span className="shrink-0">
+                        {slotNuevo.horaInicio}–{slotNuevo.horaFin}
+                      </span>
+                    </>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSlotNuevo(null)}
+                  className="h-7 w-7 rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer shrink-0"
+                  aria-label="Cerrar creación rápida"
+                  title="Cerrar (Esc)"
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
 
           <form onSubmit={handleConfirmarCrearRapido} className="space-y-3">
             {/* Selector Segmentado Compacto de 4 Entidades */}
@@ -1492,20 +1753,117 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
               />
 
               {(tipoNuevoEvento === 'gasto' || tipoNuevoEvento === 'ingreso') && (
-                <div className="relative w-24 shrink-0 flex items-center">
-                  <span className="absolute left-2 font-mono tabular-nums text-[11px] text-slate-400 pointer-events-none">
-                    S/
-                  </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <div
+                    className="flex items-center rounded-lg bg-white/[0.03] border border-white/[0.08] p-0.5"
+                    role="group"
+                    aria-label="Seleccionar moneda"
+                  >
+                    {(['PEN', 'USD', 'EUR'] as const).map((mon) => (
+                      <button
+                        key={mon}
+                        type="button"
+                        onClick={() => setMonedaNuevoEvento(mon)}
+                        className={`h-7 px-1.5 rounded text-[10px] font-mono tabular-nums font-semibold transition cursor-pointer ${
+                          monedaNuevoEvento === mon
+                            ? 'bg-sky-500/20 text-sky-300 border border-sky-500/35'
+                            : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                        }`}
+                      >
+                        {mon}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="relative w-24 shrink-0 flex items-center">
+                    <span className="absolute left-2 font-mono tabular-nums text-[11px] text-slate-400 pointer-events-none">
+                      {obtenerSimboloMoneda(monedaNuevoEvento)}
+                    </span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={montoNuevoEvento}
+                      onChange={(e) => setMontoNuevoEvento(e.target.value)}
+                      placeholder="0.00"
+                      aria-label={`Monto en ${monedaNuevoEvento}`}
+                      className="w-full h-8 bg-white/[0.03] border border-white/[0.08] focus:border-amber-400/60 rounded-lg pl-6 pr-2 text-xs font-mono tabular-nums text-slate-100 placeholder-slate-500 focus:outline-none transition"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Controles editables de Fecha, Hora inicio y Duración (REQ-CALENDARIO-02) */}
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-slate-400">
+                  <span>Fecha</span>
                   <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={montoNuevoEvento}
-                    onChange={(e) => setMontoNuevoEvento(e.target.value)}
-                    placeholder="0.00"
-                    aria-label="Monto en soles"
-                    className="w-full h-8 bg-white/[0.03] border border-white/[0.08] focus:border-amber-400/60 rounded-lg pl-6 pr-2 text-xs font-mono tabular-nums text-slate-100 placeholder-slate-500 focus:outline-none transition"
+                    type="date"
+                    value={slotNuevo.fecha}
+                    onChange={(e) => handleActualizarSlotFecha(e.target.value)}
+                    aria-label="Fecha del registro"
+                    className="w-full min-h-[40px] md:min-h-[32px] bg-white/[0.03] border border-white/[0.08] focus:border-sky-500/60 rounded-lg px-2 text-xs font-mono tabular-nums text-slate-100 focus:outline-none transition"
                   />
+                </label>
+                <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-slate-400">
+                  <span>Hora inicio</span>
+                  <input
+                    type="time"
+                    value={slotNuevo.horaInicio}
+                    onChange={(e) => handleActualizarSlotHora(e.target.value)}
+                    aria-label="Hora de inicio"
+                    className="w-full min-h-[40px] md:min-h-[32px] bg-white/[0.03] border border-white/[0.08] focus:border-sky-500/60 rounded-lg px-2 text-xs font-mono tabular-nums text-slate-100 focus:outline-none transition"
+                  />
+                </label>
+              </div>
+
+              {(tipoNuevoEvento === 'tarea' || tipoNuevoEvento === 'actividad') && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex items-center gap-1 flex-1" role="group" aria-label="Presets de duración">
+                    {(
+                      [
+                        { min: 30, label: '30m' },
+                        { min: 60, label: '1h' },
+                        { min: 90, label: '1.5h' },
+                        { min: 120, label: '2h' }
+                      ] as const
+                    ).map((preset) => {
+                      const activo = slotNuevo.duracionMinutos === preset.min;
+                      return (
+                        <button
+                          key={`dur-${preset.min}`}
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic('selection');
+                            handleActualizarSlotDuracion(preset.min);
+                          }}
+                          className={`flex-1 min-h-[40px] md:min-h-[30px] px-1.5 rounded-lg text-[11px] font-mono tabular-nums font-medium border transition cursor-pointer ${
+                            activo
+                              ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+                              : 'bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-slate-200'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="relative w-20 shrink-0 flex items-center">
+                    <input
+                      type="number"
+                      min="15"
+                      max="480"
+                      step="15"
+                      value={slotNuevo.duracionMinutos}
+                      onChange={(e) => handleActualizarSlotDuracion(Number(e.target.value))}
+                      aria-label="Duración en minutos"
+                      className="w-full min-h-[40px] md:min-h-[30px] bg-white/[0.03] border border-white/[0.08] focus:border-sky-500/60 rounded-lg pl-2 pr-6 text-xs font-mono tabular-nums text-slate-100 focus:outline-none transition"
+                    />
+                    <span className="absolute right-2 font-mono text-[10px] text-slate-500 pointer-events-none">
+                      m
+                    </span>
+                  </div>
                 </div>
               )}
             </div>
@@ -1531,8 +1889,9 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
                 <kbd className="font-mono text-[10px] text-sky-300/75 leading-none">↵</kbd>
               </button>
             </div>
-          </form>
-          </motion.div>
+            </form>
+            </motion.div>
+          </>
         )}
       </AnimatePresence>
 
@@ -1540,7 +1899,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
       {focoEvento && (
         <div
           id="calendario-pomodoro-pill"
-          className="fixed bottom-20 right-4 md:bottom-5 md:right-20 z-[9985] max-w-xs w-full sm:w-auto rounded-2xl bg-[#0D1526]/95 backdrop-blur-xl border border-sky-500/40 shadow-[0_10px_25px_-5px_rgba(2,6,23,0.85),0_0_18px_rgba(56,189,248,0.2)] px-3.5 py-2.5 flex items-center gap-3"
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-3 right-16 md:left-auto md:bottom-5 md:right-20 md:max-w-xs z-[9985] rounded-2xl bg-[#0D1526]/95 backdrop-blur-xl border border-sky-500/40 shadow-[0_10px_25px_-5px_rgba(2,6,23,0.85),0_0_18px_rgba(56,189,248,0.2)] px-3.5 py-2.5 flex items-center gap-3"
         >
           <div className="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
             <Timer
@@ -1604,6 +1963,39 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
           </div>
         </div>
       )}
+      {/* 6. MODALES DE INTEGRIDAD: DoD Y ALCANCE DE RECURRENCIA (REQ-CALENDARIO-01) */}
+      <ModalDoDAdvertencia
+        isOpen={Boolean(alertaDoD)}
+        onClose={() => setAlertaDoD(null)}
+        onConfirmar={() => {
+          void handleConfirmarForzarDoD();
+        }}
+        onAbrirTarea={
+          alertaDoD && onAbrirTarea
+            ? () => {
+                const tareaId = alertaDoD.evento.sourceId;
+                setAlertaDoD(null);
+                handleCerrarPopover();
+                onAbrirTarea(tareaId);
+              }
+            : undefined
+        }
+        tareaCodigo={alertaDoD?.evento.codigoLegado || ''}
+        tareaNombre={alertaDoD?.evento.titulo || ''}
+        pendientes={alertaDoD?.pendientes ?? 0}
+        total={alertaDoD?.total ?? 0}
+      />
+
+      <ModalAlcanceRecurrencia
+        isOpen={Boolean(reprogramacionRecurrentePendiente)}
+        accion="editar"
+        tituloActividad={reprogramacionRecurrentePendiente?.evento.titulo || ''}
+        fechaActual={reprogramacionRecurrentePendiente?.evento.fecha || ''}
+        onSeleccionarAlcance={(alcance) => {
+          void handleConfirmarAlcanceReprogramacion(alcance);
+        }}
+        onClose={() => setReprogramacionRecurrentePendiente(null)}
+      />
     </div>
   );
 };

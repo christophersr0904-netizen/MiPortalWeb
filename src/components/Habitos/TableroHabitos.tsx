@@ -106,7 +106,9 @@ function resolverConfigColumna(catKey: CategoriaColumnaTablero) {
 
 type ModoOrden = 'TIME' | 'GOAL' | 'ALPHA' | 'STREAK' | 'PRIORITY';
 type FiltroCompromiso = 'TODOS' | 'HABITUAL' | 'UNICO' | 'RACHA';
-type FiltroTemporal = 'HOY' | 'SEMANA' | 'TODOS';
+export type FiltroTemporal = 'HOY' | 'SEMANA' | 'TODOS';
+
+export const HORIZONTE_HABITOS_DEFAULT: FiltroTemporal = 'HOY';
 
 export const TIPOS_HABITO_INCLUSIVOS = [
   'HABITUAL',
@@ -118,6 +120,53 @@ export const TIPOS_HABITO_INCLUSIVOS = [
 export function esTipoHabitoRecurrente(tipo?: string): boolean {
   if (!tipo) return false;
   return (TIPOS_HABITO_INCLUSIVOS as readonly string[]).includes(tipo);
+}
+
+export function coincideActividadConHorizonte(
+  a: ActividadPersonal,
+  filtroTemporal: FiltroTemporal,
+  hoyStr: string,
+  diasSemanaActual: readonly string[]
+): boolean {
+  if (filtroTemporal === 'TODOS') return true;
+
+  const tieneRec = Boolean(
+    (a.frecuencia_ciclo && a.frecuencia_ciclo !== 'NINGUNA') ||
+    (a.regla_repeticion && a.regla_repeticion.trim() !== '')
+  );
+  const esRutinaria = esTipoHabitoRecurrente(a.tipo_compromiso) || tieneRec;
+
+  if (filtroTemporal === 'HOY') {
+    const fProgLimpia = (a.fecha_programada || '').split(/[\sT]/)[0];
+    const completadaHoy = esActividadCompletadaHoy(a, hoyStr);
+    const estaEnMora =
+      Boolean(fProgLimpia) &&
+      fProgLimpia < hoyStr &&
+      !completadaHoy &&
+      (!a.fecha_fin || fProgLimpia <= a.fecha_fin);
+
+    if (esRutinaria) {
+      const agendadaHoy = fProgLimpia === hoyStr;
+      const aplicaPorRecurrenciaHoy = evaluarOcurrenciaEnFecha(a, hoyStr);
+      return agendadaHoy || estaEnMora || completadaHoy || aplicaPorRecurrenciaHoy;
+    }
+
+    const fechaHoyRef = new Date(`${hoyStr}T12:00:00`);
+    return evaluarFiltroTemporal(a.fecha_programada, 'HOY', fechaHoyRef) || estaEnMora || completadaHoy;
+  }
+
+  if (filtroTemporal === 'SEMANA') {
+    const fechaHoyRef = new Date(`${hoyStr}T12:00:00`);
+    if (esRutinaria) {
+      return (
+        evaluarFiltroTemporal(a.fecha_programada, 'SEMANA', fechaHoyRef) ||
+        diasSemanaActual.some((fDia) => evaluarOcurrenciaEnFecha(a, fDia))
+      );
+    }
+    return evaluarFiltroTemporal(a.fecha_programada, 'SEMANA', fechaHoyRef);
+  }
+
+  return true;
 }
 
 export interface TableroHabitosProps {
@@ -163,7 +212,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
   const [filtroMetaId, setFiltroMetaId] = useState<string>('TODAS');
   const [meta360Id, setMeta360Id] = useState<string | null>(null);
   const [filtroCompromiso, setFiltroCompromiso] = useState<FiltroCompromiso>('TODOS');
-  const [filtroTemporal, setFiltroTemporal] = useState<FiltroTemporal>('TODOS');
+  const [filtroTemporal, setFiltroTemporal] = useState<FiltroTemporal>(HORIZONTE_HABITOS_DEFAULT);
   const [modoOrden, setModoOrden] = useState<ModoOrden>('TIME');
   const [modoVistaMovil, setModoVistaMovil] = useState<'MI_DIA' | 'PILARES'>('MI_DIA');
   const [filtrosPopoverAbierto, setFiltrosPopoverAbierto] = useState(false);
@@ -234,7 +283,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
 
   const limpiarFiltros = useCallback(() => {
     setFiltroTexto('');
-    setFiltroTemporal('TODOS');
+    setFiltroTemporal(HORIZONTE_HABITOS_DEFAULT);
     setFiltroMetaId('TODAS');
     setFiltroCompromiso('TODOS');
     setModoOrden('TIME');
@@ -376,30 +425,8 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
       if (filtroCompromiso === 'RACHA' && (!a.racha_actual || a.racha_actual <= 0)) return false;
 
       // 4. Filtro Temporal Canónico ('HOY' | 'SEMANA' | 'TODOS')
-      if (filtroTemporal !== 'TODOS') {
-        const esRutinaria = esRecurrente;
-
-        if (filtroTemporal === 'HOY') {
-          const fProgLimpia = (a.fecha_programada || '').split(/[\sT]/)[0];
-          const completadaHoy = esActividadCompletadaHoy(a, hoyStr);
-          const estaEnMora = fProgLimpia < hoyStr && !completadaHoy && (!a.fecha_fin || fProgLimpia <= a.fecha_fin);
-          if (esRutinaria) {
-            const agendadaHoy = fProgLimpia === hoyStr;
-            const aplicaPorRecurrenciaHoy = evaluarOcurrenciaEnFecha(a, hoyStr);
-            if (!agendadaHoy && !estaEnMora && !completadaHoy && !aplicaPorRecurrenciaHoy) return false;
-          } else {
-            if (!evaluarFiltroTemporal(a.fecha_programada, 'HOY') && !estaEnMora && !completadaHoy) return false;
-          }
-        } else if (filtroTemporal === 'SEMANA') {
-          if (esRutinaria) {
-            const aplicaSemana =
-              evaluarFiltroTemporal(a.fecha_programada, 'SEMANA') ||
-              diasSemanaActual.some((fDia) => evaluarOcurrenciaEnFecha(a, fDia));
-            if (!aplicaSemana) return false;
-          } else {
-            if (!evaluarFiltroTemporal(a.fecha_programada, 'SEMANA')) return false;
-          }
-        }
+      if (!coincideActividadConHorizonte(a, filtroTemporal, hoyStr, diasSemanaActual)) {
+        return false;
       }
 
       return true;
@@ -741,7 +768,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
 
   const hayFiltrosActivos =
     Boolean(filtroTexto.trim()) ||
-    filtroTemporal !== 'TODOS' ||
+    filtroTemporal !== HORIZONTE_HABITOS_DEFAULT ||
     filtrosSecundariosActivosCount > 0;
 
   const totalVisiblesTablero = useMemo(

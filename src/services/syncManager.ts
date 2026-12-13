@@ -2127,6 +2127,9 @@ class SyncManager {
         } else {
           this.registrarExitoRegistro(item.id);
           await refDexie.update(item.id, {
+            ...(typeof payloadFinal.user_id === 'string' && payloadFinal.user_id
+              ? { user_id: payloadFinal.user_id }
+              : {}),
             sync_status: 'synced',
             updated_at: new Date().toISOString()
           });
