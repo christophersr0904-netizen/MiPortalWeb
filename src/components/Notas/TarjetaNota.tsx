@@ -23,7 +23,9 @@ import {
   Copy,
   Check,
   Clock,
-  Paperclip
+  Paperclip,
+  CalendarCheck,
+  CreditCard
 } from 'lucide-react';
 
 export interface TarjetaNotaProps {
@@ -496,7 +498,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
           {nota.enlaces_entidades_json.map((v, i) => {
             const t = (v.tipo || 'PROYECTO').toUpperCase();
             const badgeColor =
-              t === 'TAREA'
+              t === 'TAREA' || t === 'EVENTO_GCAL'
                 ? 'bg-sky-500/10 text-sky-300 border-sky-500/30 hover:bg-sky-500/20 hover:border-sky-400'
                 : t === 'HABITO' || t === 'ACTIVIDAD'
                 ? 'bg-pink-500/10 text-pink-300 border-pink-500/30 hover:bg-pink-500/20 hover:border-pink-400'
@@ -506,13 +508,17 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
                 ? 'bg-indigo-500/10 text-indigo-300 border-indigo-500/30 hover:bg-indigo-500/20 hover:border-indigo-400'
                 : t === 'GASTO' || t === 'INGRESO' || t === 'FINANZAS'
                 ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20 hover:border-emerald-400'
+                : t === 'CUOTA'
+                ? 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 hover:border-amber-400'
                 : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 hover:border-amber-400';
 
             const renderIcono = () => {
               if (t === 'TAREA') return <CheckSquare className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
+              if (t === 'EVENTO_GCAL') return <CalendarCheck className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
               if (t === 'HABITO' || t === 'ACTIVIDAD') return <Activity className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
               if (t === 'META') return <Target className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
               if (t === 'PROYECTO') return <Briefcase className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
+              if (t === 'CUOTA') return <CreditCard className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
               if (t === 'GASTO' || t === 'INGRESO' || t === 'FINANZAS') return <DollarSign className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
               return <Link2 className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
             };

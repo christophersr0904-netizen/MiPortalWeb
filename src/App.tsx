@@ -233,13 +233,15 @@ const VistaCargandoFallback: React.FC = () => (
   </div>
 );
 
-/** Barra de estado flotante compacta para tareas en progreso y Pomodoro global (REQ-OPS-28 / REQ-KANBAN-08). */
+/** Barra de estado flotante compacta para tareas en progreso y Pomodoro global (REQ-OPS-28 / REQ-KANBAN-08 / REQ-CALENDARIO-05). */
 const BarraFocoTareasEnProgreso: React.FC<{
   onAbrirTarea: (tareaId: string) => void;
-}> = React.memo(({ onAbrirTarea }) => {
+  onAbrirHabitos?: () => void;
+}> = React.memo(({ onAbrirTarea, onAbrirHabitos }) => {
   const { estaOculto } = useUndoDelete();
   const {
     tareaActivaId,
+    entidadActiva,
     tituloActivo,
     segundosRestantes,
     enEjecucion,
@@ -284,9 +286,19 @@ const BarraFocoTareasEnProgreso: React.FC<{
         <div className="flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 min-h-[44px] rounded-full bg-[#0D1526]/95 backdrop-blur-xl border border-sky-500/40 shadow-[0_10px_25px_-5px_rgba(2,6,23,0.85),0_0_15px_rgba(56,189,248,0.18)] text-xs text-slate-100">
           <button
             type="button"
-            onClick={() => onAbrirTarea(tareaActivaId)}
+            onClick={() => {
+              if (entidadActiva === 'HABITO') {
+                onAbrirHabitos?.();
+              } else {
+                onAbrirTarea(tareaActivaId);
+              }
+            }}
             className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer active:scale-[0.98] transition-transform"
-            title={`Pomodoro activo: ${tituloActivo} (Clic para abrir tarea)`}
+            title={
+              entidadActiva === 'HABITO'
+                ? `Pomodoro activo: ${tituloActivo} (Clic para ir a Hábitos)`
+                : `Pomodoro activo: ${tituloActivo} (Clic para abrir tarea)`
+            }
           >
             <Timer className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <span className="font-mono tabular-nums text-xs font-bold text-sky-300 bg-sky-500/15 border border-sky-500/35 px-2 py-0.5 rounded-full shrink-0">
@@ -682,7 +694,9 @@ export const App: React.FC = () => {
         } else {
           handleCambiarVista('portafolio');
         }
-      } else if (t === 'GASTO' || t === 'INGRESO' || t === 'FINANZAS') {
+      } else if (t === 'EVENTO_GCAL' || v.codigo.trim().toUpperCase().startsWith('GCAL:')) {
+        handleCambiarVista('calendario');
+      } else if (t === 'GASTO' || t === 'INGRESO' || t === 'CUOTA' || t === 'FINANZAS') {
         handleCambiarVista('financiero');
       }
     };
@@ -873,7 +887,7 @@ export const App: React.FC = () => {
 
                     {vistaActiva === 'financiero' && (
                       <ViewErrorBoundary vistaNombre="Finanzas & Cashflow">
-                        <ViewFinanzas />
+                        <ViewFinanzas onNavegarCalendarioFecha={handleNavegarACalendarioConFecha} />
                       </ViewErrorBoundary>
                     )}
 
@@ -910,6 +924,7 @@ export const App: React.FC = () => {
               tareaId: id
             })
           }
+          onAbrirHabitos={() => handleCambiarVista('habitos')}
         />
 
         <WidgetIdeasBubble

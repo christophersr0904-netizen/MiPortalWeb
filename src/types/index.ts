@@ -376,6 +376,8 @@ export type TipoEntidadVinculable =
   | 'META'
   | 'GASTO'
   | 'INGRESO'
+  | 'CUOTA'
+  | 'EVENTO_GCAL'
   | 'IDEA'
   | 'FINANZAS';
 

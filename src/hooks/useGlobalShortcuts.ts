@@ -272,6 +272,9 @@ export function useGlobalShortcuts({
           case 'notas':
             onCambiarVista('notas');
             return;
+          case 'calendario':
+            onCambiarVista('calendario');
+            return;
           case 'quick-capture':
             window.dispatchEvent(new CustomEvent('pmo:open-quick-capture'));
             return;
@@ -319,14 +322,22 @@ export function useGlobalShortcuts({
           e.preventDefault();
           onCambiarVista('notas');
           break;
+        case '6':
+          if (!e.shiftKey) {
+            e.preventDefault();
+            onCambiarVista('calendario');
+          }
+          break;
 
         // ====================================================================
-        // 7. ATAJOS ESENCIALES GLOBALES (C, R, X, ?)
+        // 7. ATAJOS ESENCIALES GLOBALES (Shift+C, R, X, I, ?)
         // ====================================================================
         case 'c':
-          e.preventDefault();
-          // Abrir Google Calendar en pestaña nueva con paridad legacy
-          window.open('https://calendar.google.com/calendar/r', '_blank', 'noopener,noreferrer');
+          if (e.shiftKey) {
+            e.preventDefault();
+            // Abrir Google Calendar externo en pestaña nueva (REQ-CALENDARIO-05)
+            window.open('https://calendar.google.com/calendar/r', '_blank', 'noopener,noreferrer');
+          }
           break;
 
         case 'r':

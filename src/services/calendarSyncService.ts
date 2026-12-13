@@ -20,6 +20,7 @@ import {
   extraerCountDeRegla,
   generarArchivoICS,
   normalizarFechaIso,
+  normalizarHora24,
   type ActividadRecurrenciaInput,
   type EventoGoogleCalendarV3
 } from '../utils/recurrenceEngine';
@@ -1397,7 +1398,7 @@ export async function sincronizarEliminacionCalendar(
     };
   }
 
-  const token = await obtenerTokenGoogleCalendar();
+  let token = await obtenerTokenGoogleCalendar();
   if (!token) {
     const recInput = actividad as unknown as ActividadRecurrenciaInput;
     const eventoFallback = construirEventoGoogleCalendarV3(recInput);
@@ -1427,14 +1428,28 @@ export async function sincronizarEliminacionCalendar(
     const rrule = construirRRuleRFC5545(actConExcepcion);
 
     try {
-      const response = await fetch(`${eventsUrl}/${encodeURIComponent(eventId)}`, {
-        method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ recurrence: eventoConExdate.recurrence || [] })
-      });
+      const ejecutarPatchSingle = (bearer: string) =>
+        fetch(`${eventsUrl}/${encodeURIComponent(eventId)}`, {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${bearer}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ recurrence: eventoConExdate.recurrence || [] })
+        });
+
+      let response = await ejecutarPatchSingle(token);
+      if (response.status === 401 && leerLocalStorage(GCAL_BACKEND_LINKED_KEY) === '1') {
+        limpiarTokenGoogleCalendar(false);
+        const tokenRenovado = await obtenerTokenGoogleCalendar({
+          forzarBackend: true,
+          forceRefresh: true
+        });
+        if (tokenRenovado && tokenRenovado !== token) {
+          token = tokenRenovado;
+          response = await ejecutarPatchSingle(token);
+        }
+      }
 
       if (response.status === 401) {
         limpiarTokenGoogleCalendar();
@@ -1564,12 +1579,26 @@ export async function sincronizarEliminacionCalendar(
 
   // Eliminación total de evento o serie ('ALL')
   try {
-    const response = await fetch(`${eventsUrl}/${encodeURIComponent(eventId)}`, {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Bearer ${token}`
+    const ejecutarDeleteAll = (bearer: string) =>
+      fetch(`${eventsUrl}/${encodeURIComponent(eventId)}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${bearer}`
+        }
+      });
+
+    let response = await ejecutarDeleteAll(token);
+    if (response.status === 401 && leerLocalStorage(GCAL_BACKEND_LINKED_KEY) === '1') {
+      limpiarTokenGoogleCalendar(false);
+      const tokenRenovado = await obtenerTokenGoogleCalendar({
+        forzarBackend: true,
+        forceRefresh: true
+      });
+      if (tokenRenovado && tokenRenovado !== token) {
+        token = tokenRenovado;
+        response = await ejecutarDeleteAll(token);
       }
-    });
+    }
 
     if (response.status === 401) {
       limpiarTokenGoogleCalendar();
@@ -1668,6 +1697,7 @@ export async function sincronizarHitoCalendar(
         nombre: tituloEvento,
         fecha_programada: fechaLimite,
         hora_inicio: '',
+        allDay: true,
         agendado_calendar: agendado,
         notas_impedimentos: hito.criterio_dod || ''
       },
@@ -1815,6 +1845,8 @@ export function descargarICSActividad(actividad: ActividadRecurrenciaInput): voi
 
 export interface GoogleCalendarApiEventItem {
   id?: string;
+  etag?: string;
+  updated?: string;
   status?: string;
   summary?: string;
   description?: string;
@@ -1839,6 +1871,8 @@ export interface GoogleCalendarApiEventItem {
 
 export interface GoogleCalendarExternalEvent {
   id: string;
+  etag?: string;
+  updated?: string;
   summary: string;
   description?: string;
   location?: string;
@@ -1851,6 +1885,8 @@ export interface GoogleCalendarExternalEvent {
   allDay: boolean;
   status?: string;
 }
+
+export type EventoExternoGCalNormalizado = GoogleCalendarExternalEvent;
 
 function formatearFechaHoraLocalDesdeDate(d: Date): { fecha: string; hora: string } {
   const y = d.getFullYear();
@@ -1909,6 +1945,8 @@ export function normalizarEventosExternosGoogleCalendar(
 
       resultado.push({
         id: item.id,
+        etag: item.etag,
+        updated: item.updated,
         summary,
         description: item.description,
         location: item.location,
@@ -1927,6 +1965,8 @@ export function normalizarEventosExternosGoogleCalendar(
 
       resultado.push({
         id: item.id,
+        etag: item.etag,
+        updated: item.updated,
         summary,
         description: item.description,
         location: item.location,
@@ -1962,51 +2002,70 @@ export async function listarEventosExternosGoogleCalendar(
     const timeMaxDate = new Date(`${fechaFinIso}T23:59:59`);
     if (isNaN(timeMinDate.getTime()) || isNaN(timeMaxDate.getTime())) return [];
 
-    const params = new URLSearchParams({
-      timeMin: timeMinDate.toISOString(),
-      timeMax: timeMaxDate.toISOString(),
-      singleEvents: 'true',
-      orderBy: 'startTime',
-      maxResults: '250'
-    });
+    const todosItems: GoogleCalendarApiEventItem[] = [];
+    let pageToken: string | undefined;
+    const MAX_PAGES = 10;
 
-    const endpoint = `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`;
-    const ejecutarGet = (bearer: string) =>
-      fetch(endpoint, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${bearer}`,
-          Accept: 'application/json'
-        }
+    for (let pagina = 0; pagina < MAX_PAGES; pagina++) {
+      const params = new URLSearchParams({
+        timeMin: timeMinDate.toISOString(),
+        timeMax: timeMaxDate.toISOString(),
+        singleEvents: 'true',
+        orderBy: 'startTime',
+        maxResults: '250'
       });
-
-    let response = await ejecutarGet(token);
-
-    // REQ-FEAT-GCAL-SYNC-BIDIRECCIONAL-01 (Brecha 1B): reintento único con forceRefresh tras 401
-    if (response.status === 401 && leerLocalStorage(GCAL_BACKEND_LINKED_KEY) === '1') {
-      limpiarTokenGoogleCalendar(false);
-      const tokenRenovado = await obtenerTokenGoogleCalendar({
-        forzarBackend: true,
-        forceRefresh: true
-      });
-      if (tokenRenovado && tokenRenovado !== token) {
-        token = tokenRenovado;
-        response = await ejecutarGet(token);
+      if (pageToken) {
+        params.set('pageToken', pageToken);
       }
+
+      const endpoint = `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`;
+      const ejecutarGet = (bearer: string) =>
+        fetch(endpoint, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${bearer}`,
+            Accept: 'application/json'
+          }
+        });
+
+      let response = await ejecutarGet(token);
+
+      // REQ-FEAT-GCAL-SYNC-BIDIRECCIONAL-01 (Brecha 1B): reintento único con forceRefresh tras 401
+      if (response.status === 401 && leerLocalStorage(GCAL_BACKEND_LINKED_KEY) === '1') {
+        limpiarTokenGoogleCalendar(false);
+        const tokenRenovado = await obtenerTokenGoogleCalendar({
+          forzarBackend: true,
+          forceRefresh: true
+        });
+        if (tokenRenovado && tokenRenovado !== token) {
+          token = tokenRenovado;
+          response = await ejecutarGet(token);
+        }
+      }
+
+      if (response.status === 401 || response.status === 403) {
+        // Invalidar inmediatamente el token expirado/revocado para cortar cualquier bucle de 401
+        limpiarTokenGoogleCalendar(false);
+        return [];
+      }
+
+      if (!response.ok) {
+        break;
+      }
+
+      const data = (await response.json()) as {
+        items?: GoogleCalendarApiEventItem[];
+        nextPageToken?: string;
+      };
+      if (Array.isArray(data.items) && data.items.length > 0) {
+        todosItems.push(...data.items);
+      }
+
+      pageToken = data.nextPageToken;
+      if (!pageToken) break;
     }
 
-    if (response.status === 401 || response.status === 403) {
-      // Invalidar inmediatamente el token expirado/revocado para cortar cualquier bucle de 401
-      limpiarTokenGoogleCalendar(false);
-      return [];
-    }
-
-    if (!response.ok) {
-      return [];
-    }
-
-    const data = (await response.json()) as { items?: GoogleCalendarApiEventItem[] };
-    return normalizarEventosExternosGoogleCalendar(Array.isArray(data.items) ? data.items : []);
+    return normalizarEventosExternosGoogleCalendar(todosItems);
   } catch {
     return [];
   }
@@ -2149,11 +2208,18 @@ export async function sincronizarPendientesHaciaGoogleCalendar(): Promise<Result
     }
 
     // Paso 2: Selección segura de candidatos locales en Dexie
-    const [actividades, tareas, gastos, ingresos] = await Promise.all([
-      db.actividades_personales?.toArray ? db.actividades_personales.toArray().catch(() => []) : Promise.resolve([]),
-      db.tareas?.toArray ? db.tareas.toArray().catch(() => []) : Promise.resolve([]),
-      db.gastos?.toArray ? db.gastos.toArray().catch(() => []) : Promise.resolve([]),
-      db.ingresos?.toArray ? db.ingresos.toArray().catch(() => []) : Promise.resolve([])
+    const leerTablaSegura = <T,>(tabla?: { toArray?: () => Promise<T[]> }): Promise<T[]> =>
+      Promise.resolve()
+        .then(() => (tabla?.toArray ? tabla.toArray() : ([] as T[])))
+        .catch(() => [] as T[]);
+
+    const [actividades, tareas, gastos, ingresos, cuotas, hitosWbs] = await Promise.all([
+      leerTablaSegura<ActividadPersonal>(db.actividades_personales),
+      leerTablaSegura<TareaRecord>(db.tareas),
+      leerTablaSegura<GastoRecord>(db.gastos),
+      leerTablaSegura<IngresoRecord>(db.ingresos),
+      leerTablaSegura<CuotaRecord>(db.cuotas),
+      leerTablaSegura<HitoWbsRecord>(db.hitos_wbs)
     ]);
 
     const mapaLocal = obtenerMapaEventosGoogleCalendar();
@@ -2241,6 +2307,62 @@ export async function sincronizarPendientesHaciaGoogleCalendar(): Promise<Result
       });
     }
 
+    // REQ-CALENDARIO-04: Barrido de Cuotas e Hitos WBS pendientes de subir a Google Calendar
+    for (const c of cuotas) {
+      if (!c?.id) continue;
+      if (String(c.estado_cuota || '').toUpperCase() === '05_ARCHIVADO') continue;
+      const agFlag = (c as unknown as Record<string, unknown>).agendado_calendar;
+      const quiereAgendar = agFlag === true || agFlag === 'Sí' || agFlag === 'Si';
+      if (!quiereAgendar) continue;
+      if (!normalizarFechaIso(c.fecha_vencimiento)) continue;
+      if ((c.id_evento_calendar && c.id_evento_calendar.trim()) || mapaLocal[c.id]) continue;
+
+      const labelCuota = `[Cuota ${c.numero_cuota}/${c.total_cuotas}] ${c.entidad_financiera || 'Financiamiento'}`;
+      candidatos.push({
+        id: c.id,
+        payload: {
+          ...c,
+          tipo_entidad: 'CUOTA',
+          tipo_compromiso: 'PUNTUAL',
+          frecuencia_ciclo: 'NINGUNA',
+          nombre: labelCuota,
+          fecha_programada: c.fecha_vencimiento,
+          hora_inicio: '09:00',
+          duracion_horas: 0.5,
+          agendado_calendar: 'Sí'
+        }
+      });
+    }
+
+    for (const h of hitosWbs) {
+      if (!h?.id) continue;
+      const estadoHitoStr = String(h.estado || '');
+      if (estadoHitoStr === '04_Archivado' || estadoHitoStr === '05_Archivado' || esElementoArchivado(h, 'hitos_wbs')) continue;
+      const agFlag = (h as unknown as Record<string, unknown>).agendado_calendar;
+      const quiereAgendar = agFlag === true || agFlag === 'Sí' || agFlag === 'Si';
+      if (!quiereAgendar) continue;
+      const fechaLimite = normalizarFechaIso(h.fecha_limite || h.fecha_limite_plan);
+      if (!fechaLimite) continue;
+      if ((h.id_evento_calendar && h.id_evento_calendar.trim()) || mapaLocal[h.id]) continue;
+
+      const tituloHito = `[Hito ${h.codigo_legado}] ${h.nombre_elemento || h.nombre_hito || 'Entregable WBS'}`;
+      candidatos.push({
+        id: h.id,
+        payload: {
+          ...h,
+          tipo_entidad: 'HITO',
+          tipo_compromiso: 'PUNTUAL',
+          frecuencia_ciclo: 'NINGUNA',
+          nombre: tituloHito,
+          fecha_programada: fechaLimite,
+          hora_inicio: '',
+          allDay: true,
+          agendado_calendar: 'Sí',
+          notas_impedimentos: h.criterio_dod || ''
+        }
+      });
+    }
+
     // Paso 3: Reconciliar existentes en remoto o subir pendientes vía single-flight
     let subidos = 0;
     let reconciliados = 0;
@@ -2293,5 +2415,470 @@ export async function sincronizarPendientesHaciaGoogleCalendar(): Promise<Result
     return await pushRetroactivoEnVuelo;
   } finally {
     pushRetroactivoEnVuelo = null;
+  }
+}
+
+// ============================================================================
+// CRUD REAL DE EVENTOS EXTERNOS GOOGLE CALENDAR + PULL LWW (REQ-CALENDARIO-04)
+// ============================================================================
+
+export interface PayloadCrearEventoExternoGCal {
+  titulo: string;
+  fecha: string;
+  horaInicio?: string;
+  duracionMinutos?: number;
+  allDay?: boolean;
+  descripcion?: string;
+  ubicacion?: string;
+}
+
+export interface PayloadActualizarEventoExternoGCal {
+  titulo?: string;
+  fecha: string;
+  horaInicio?: string;
+  duracionMinutos?: number;
+  allDay?: boolean;
+  descripcion?: string;
+  ubicacion?: string;
+  etag?: string;
+}
+
+function sumarUnDiaFechaIsoGcal(fechaIso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec((fechaIso || '').trim());
+  if (!match) return fechaIso;
+  const dt = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function construirTiempoEventoExternoGcal(
+  fecha: string,
+  horaInicio?: string,
+  duracionMinutos: number = 60,
+  allDay: boolean = false
+): { start: { date: string } | { dateTime: string }; end: { date: string } | { dateTime: string } } {
+  const fechaNorm = normalizarFechaIso(fecha) || formatFechaIsoLocal();
+  if (allDay || !horaInicio) {
+    return {
+      start: { date: fechaNorm },
+      end: { date: sumarUnDiaFechaIsoGcal(fechaNorm) }
+    };
+  }
+  const horaNorm = normalizarHora24(horaInicio, '09:00');
+  const durSegura = Math.max(15, Math.min(720, Math.round(duracionMinutos || 60)));
+  const dInicio = new Date(`${fechaNorm}T${horaNorm}:00`);
+  const dFin = new Date(dInicio.getTime() + durSegura * 60_000);
+  return {
+    start: { dateTime: dInicio.toISOString() },
+    end: { dateTime: dFin.toISOString() }
+  };
+}
+
+async function fetchGoogleCalendarConRetry401(
+  url: string,
+  buildInit: (bearer: string) => RequestInit
+): Promise<Response | null> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
+  let token = await obtenerTokenGoogleCalendar();
+  if (!token) return null;
+
+  let response = await fetch(url, buildInit(token));
+  if (response.status === 401 && leerLocalStorage(GCAL_BACKEND_LINKED_KEY) === '1') {
+    limpiarTokenGoogleCalendar(false);
+    const tokenRenovado = await obtenerTokenGoogleCalendar({
+      forzarBackend: true,
+      forceRefresh: true
+    });
+    if (tokenRenovado && tokenRenovado !== token) {
+      token = tokenRenovado;
+      response = await fetch(url, buildInit(token));
+    }
+  }
+
+  if (response.status === 401 || response.status === 403) {
+    limpiarTokenGoogleCalendar(false);
+    return response;
+  }
+
+  return response;
+}
+
+/**
+ * Crea un evento nativo externo en Google Calendar (`POST /calendars/primary/events`).
+ */
+export async function crearEventoExternoGoogleCalendar(
+  payload: PayloadCrearEventoExternoGCal
+): Promise<EventoExternoGCalNormalizado | null> {
+  const tituloLimpio = (payload.titulo || '').trim();
+  const fechaNorm = normalizarFechaIso(payload.fecha);
+  if (!tituloLimpio || !fechaNorm) return null;
+
+  const { start, end } = construirTiempoEventoExternoGcal(
+    fechaNorm,
+    payload.horaInicio,
+    payload.duracionMinutos ?? 60,
+    Boolean(payload.allDay)
+  );
+
+  const body = {
+    summary: tituloLimpio,
+    ...(payload.descripcion !== undefined ? { description: payload.descripcion } : {}),
+    ...(payload.ubicacion !== undefined && payload.ubicacion.trim() !== ''
+      ? { location: payload.ubicacion.trim() }
+      : {}),
+    start,
+    end
+  };
+
+  try {
+    const response = await fetchGoogleCalendarConRetry401(
+      'https://www.googleapis.com/calendar/v3/calendars/primary/events',
+      (bearer) => ({
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        },
+        body: JSON.stringify(body)
+      })
+    );
+
+    if (!response || !response.ok) return null;
+    const created = (await response.json()) as GoogleCalendarApiEventItem;
+    const normalizados = normalizarEventosExternosGoogleCalendar([created]);
+    return normalizados[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Actualiza un evento nativo externo en Google Calendar (`PATCH /calendars/primary/events/{eventId}`).
+ */
+export async function actualizarEventoExternoGoogleCalendar(
+  eventId: string,
+  payload: PayloadActualizarEventoExternoGCal
+): Promise<EventoExternoGCalNormalizado | null> {
+  if (!eventId) return null;
+  const fechaNorm = normalizarFechaIso(payload.fecha);
+  if (!fechaNorm) return null;
+
+  const { start, end } = construirTiempoEventoExternoGcal(
+    fechaNorm,
+    payload.horaInicio,
+    payload.duracionMinutos ?? 60,
+    Boolean(payload.allDay)
+  );
+
+  const body: Record<string, unknown> = { start, end };
+  if (payload.titulo !== undefined && payload.titulo.trim() !== '') {
+    body.summary = payload.titulo.trim();
+  }
+  if (payload.descripcion !== undefined) {
+    body.description = payload.descripcion;
+  }
+  if (payload.ubicacion !== undefined) {
+    body.location = payload.ubicacion.trim();
+  }
+
+  try {
+    const response = await fetchGoogleCalendarConRetry401(
+      `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
+      (bearer) => ({
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...(payload.etag ? { 'If-Match': payload.etag } : {})
+        },
+        body: JSON.stringify(body)
+      })
+    );
+
+    if (!response || !response.ok) return null;
+    const updated = (await response.json()) as GoogleCalendarApiEventItem;
+    const normalizados = normalizarEventosExternosGoogleCalendar([updated]);
+    return normalizados[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Elimina un evento nativo externo en Google Calendar (`DELETE /calendars/primary/events/{eventId}`).
+ */
+export async function eliminarEventoExternoGoogleCalendar(eventId: string): Promise<boolean> {
+  if (!eventId) return false;
+
+  try {
+    const response = await fetchGoogleCalendarConRetry401(
+      `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
+      (bearer) => ({
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${bearer}`
+        }
+      })
+    );
+
+    if (!response) return false;
+    return response.ok || response.status === 204 || response.status === 410;
+  } catch {
+    return false;
+  }
+}
+
+export interface DeltaRemotoPmo {
+  aplicar: boolean;
+  titulo?: string;
+  fecha?: string;
+  horaInicio?: string;
+  duracionHoras?: number;
+}
+
+const MARGEN_ANTI_ECO_MS = 3000;
+
+/**
+ * Helper puro testeable que evalúa si un evento remoto de Google Calendar
+ * con `extendedProperties.private.pmoId` contiene un cambio más reciente que el
+ * registro local (respetando margen anti-eco de 3000ms).
+ */
+export function evaluarDeltaRemotoPmo(
+  itemRemoto: GoogleCalendarApiEventItem,
+  registroLocal: {
+    titulo?: string;
+    fecha?: string;
+    horaInicio?: string;
+    duracionHoras?: number;
+    updated_at?: string;
+  }
+): DeltaRemotoPmo {
+  if (!itemRemoto || itemRemoto.status === 'cancelled' || !itemRemoto.updated) {
+    return { aplicar: false };
+  }
+  const tsRemoto = Date.parse(itemRemoto.updated);
+  const tsLocal = registroLocal.updated_at ? Date.parse(registroLocal.updated_at) : 0;
+  if (!Number.isFinite(tsRemoto)) return { aplicar: false };
+  if (Number.isFinite(tsLocal) && tsRemoto - tsLocal <= MARGEN_ANTI_ECO_MS) {
+    return { aplicar: false };
+  }
+
+  let fechaRemota: string | undefined;
+  let horaRemota: string | undefined;
+  let duracionRemotaHoras: number | undefined;
+
+  if (itemRemoto.start?.dateTime) {
+    const dInicio = new Date(itemRemoto.start.dateTime);
+    if (!isNaN(dInicio.getTime())) {
+      const loc = formatearFechaHoraLocalDesdeDate(dInicio);
+      fechaRemota = loc.fecha;
+      horaRemota = loc.hora;
+      if (itemRemoto.end?.dateTime) {
+        const dFin = new Date(itemRemoto.end.dateTime);
+        if (!isNaN(dFin.getTime())) {
+          const diffMin = Math.round((dFin.getTime() - dInicio.getTime()) / 60_000);
+          if (diffMin > 0) {
+            duracionRemotaHoras = Number((diffMin / 60).toFixed(2));
+          }
+        }
+      }
+    }
+  } else if (itemRemoto.start?.date) {
+    const fechaSolo = String(itemRemoto.start.date).slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fechaSolo)) {
+      fechaRemota = fechaSolo;
+    }
+  }
+
+  const tituloRemoto = itemRemoto.summary ? itemRemoto.summary.trim() : undefined;
+  const cambioTitulo = Boolean(tituloRemoto && tituloRemoto !== (registroLocal.titulo || '').trim());
+  const cambioFecha = Boolean(fechaRemota && fechaRemota !== normalizarFechaIso(registroLocal.fecha));
+  const cambioHora = Boolean(horaRemota && horaRemota !== (registroLocal.horaInicio || '').trim());
+  const cambioDur = Boolean(
+    duracionRemotaHoras !== undefined &&
+      Math.abs(duracionRemotaHoras - (Number(registroLocal.duracionHoras) || 0)) >= 0.05
+  );
+
+  if (!cambioTitulo && !cambioFecha && !cambioHora && !cambioDur) {
+    return { aplicar: false };
+  }
+
+  return {
+    aplicar: true,
+    ...(cambioTitulo ? { titulo: tituloRemoto } : {}),
+    ...(cambioFecha ? { fecha: fechaRemota } : {}),
+    ...(cambioHora ? { horaInicio: horaRemota } : {}),
+    ...(cambioDur ? { duracionHoras: duracionRemotaHoras } : {})
+  };
+}
+
+/**
+ * Pull bidireccional LWW (Google Calendar → Dexie): reconcilia cambios hechos
+ * directamente en Google Calendar sobre eventos con `extendedProperties.private.pmoId`
+ * sin provocar bucle de re-push.
+ */
+export async function reconciliarCambiosRemotosPmoDesdeGoogleCalendar(
+  rangoInicio: string,
+  rangoFin: string
+): Promise<{ actualizados: number }> {
+  if (!rangoInicio || !rangoFin) return { actualizados: 0 };
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return { actualizados: 0 };
+
+  try {
+    const timeMinDate = new Date(`${rangoInicio}T00:00:00`);
+    const timeMaxDate = new Date(`${rangoFin}T23:59:59`);
+    if (isNaN(timeMinDate.getTime()) || isNaN(timeMaxDate.getTime())) return { actualizados: 0 };
+
+    const itemsPmo: GoogleCalendarApiEventItem[] = [];
+    let pageToken: string | undefined;
+    const MAX_PAGES = 5;
+
+    for (let pagina = 0; pagina < MAX_PAGES; pagina++) {
+      const params = new URLSearchParams({
+        timeMin: timeMinDate.toISOString(),
+        timeMax: timeMaxDate.toISOString(),
+        singleEvents: 'false',
+        maxResults: '250',
+        fields: 'items(id,etag,updated,status,summary,start,end,extendedProperties/private),nextPageToken'
+      });
+      if (pageToken) params.set('pageToken', pageToken);
+
+      const response = await fetchGoogleCalendarConRetry401(
+        `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
+        (bearer) => ({
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${bearer}`,
+            Accept: 'application/json'
+          }
+        })
+      );
+
+      if (!response || !response.ok) break;
+      const data = (await response.json()) as {
+        items?: GoogleCalendarApiEventItem[];
+        nextPageToken?: string;
+      };
+      for (const item of data.items || []) {
+        const pmoId = item.extendedProperties?.private?.pmoId;
+        if (pmoId && String(pmoId).trim() !== '') {
+          itemsPmo.push(item);
+        }
+      }
+      pageToken = data.nextPageToken;
+      if (!pageToken) break;
+    }
+
+    if (itemsPmo.length === 0) return { actualizados: 0 };
+
+    let actualizados = 0;
+    const { actualizarTarea } = await import('./tareasService');
+
+    for (const item of itemsPmo) {
+      const pmoId = String(item.extendedProperties?.private?.pmoId || '').trim();
+      if (!pmoId) continue;
+
+      // 1. Buscar en tareas
+      const tarea = await db.tareas.get(pmoId).catch(() => undefined);
+      if (tarea) {
+        const delta = evaluarDeltaRemotoPmo(item, {
+          titulo: tarea.nombre_tarea_actividad,
+          fecha: tarea.fecha_programada,
+          horaInicio: tarea.hora_inicio,
+          duracionHoras: tarea.horas_estimadas,
+          updated_at: tarea.updated_at
+        });
+        if (delta.aplicar) {
+          await actualizarTarea(
+            tarea.id,
+            {
+              ...(delta.titulo ? { nombre_tarea_actividad: delta.titulo } : {}),
+              ...(delta.fecha ? { fecha_programada: delta.fecha } : {}),
+              ...(delta.horaInicio ? { hora_inicio: delta.horaInicio } : {}),
+              ...(delta.duracionHoras !== undefined ? { horas_estimadas: delta.duracionHoras } : {})
+            },
+            { omitirSyncCalendar: true }
+          );
+          actualizados++;
+        }
+        continue;
+      }
+
+      // 2. Buscar en actividades_personales
+      const act = await db.actividades_personales.get(pmoId).catch(() => undefined);
+      if (act) {
+        const delta = evaluarDeltaRemotoPmo(item, {
+          titulo: act.nombre_actividad,
+          fecha: act.fecha_programada,
+          horaInicio: act.hora_inicio,
+          duracionHoras: act.duracion_horas,
+          updated_at: act.updated_at
+        });
+        if (delta.aplicar) {
+          await db.actividades_personales.update(act.id, {
+            ...(delta.titulo ? { nombre_actividad: delta.titulo } : {}),
+            ...(delta.fecha ? { fecha_programada: delta.fecha } : {}),
+            ...(delta.horaInicio ? { hora_inicio: delta.horaInicio } : {}),
+            ...(delta.duracionHoras !== undefined ? { duracion_horas: delta.duracionHoras } : {}),
+            updated_at: item.updated || new Date().toISOString(),
+            sync_status: 'pending'
+          });
+          actualizados++;
+        }
+        continue;
+      }
+
+      // 3. Buscar en gastos
+      const gasto = await db.gastos.get(pmoId).catch(() => undefined);
+      if (gasto) {
+        const delta = evaluarDeltaRemotoPmo(item, {
+          titulo: gasto.descripcion_gasto,
+          fecha: gasto.fecha_gasto,
+          horaInicio: gasto.hora_inicio,
+          updated_at: gasto.updated_at
+        });
+        if (delta.aplicar) {
+          await db.gastos.update(gasto.id, {
+            ...(delta.titulo ? { descripcion_gasto: delta.titulo } : {}),
+            ...(delta.fecha ? { fecha_gasto: delta.fecha } : {}),
+            ...(delta.horaInicio ? { hora_inicio: delta.horaInicio } : {}),
+            updated_at: item.updated || new Date().toISOString(),
+            sync_status: 'pending'
+          });
+          actualizados++;
+        }
+        continue;
+      }
+
+      // 4. Buscar en ingresos
+      const ingreso = await db.ingresos.get(pmoId).catch(() => undefined);
+      if (ingreso) {
+        const delta = evaluarDeltaRemotoPmo(item, {
+          titulo: ingreso.descripcion_ingreso,
+          fecha: ingreso.fecha_ingreso,
+          horaInicio: ingreso.hora_inicio,
+          updated_at: ingreso.updated_at
+        });
+        if (delta.aplicar) {
+          await db.ingresos.update(ingreso.id, {
+            ...(delta.titulo ? { descripcion_ingreso: delta.titulo } : {}),
+            ...(delta.fecha ? { fecha_ingreso: delta.fecha } : {}),
+            ...(delta.horaInicio ? { hora_inicio: delta.horaInicio } : {}),
+            updated_at: item.updated || new Date().toISOString(),
+            sync_status: 'pending'
+          });
+          actualizados++;
+        }
+      }
+    }
+
+    if (actualizados > 0) {
+      void syncManager.syncPendingRecords().catch(() => {});
+    }
+
+    return { actualizados };
+  } catch {
+    return { actualizados: 0 };
   }
 }

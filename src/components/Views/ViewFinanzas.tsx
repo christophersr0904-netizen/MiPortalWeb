@@ -93,7 +93,13 @@ type TabFinanzas = 'transacciones' | 'cuotas' | 'presupuesto' | 'general';
 type TipoFlujo = 'TODOS' | 'INGRESO' | 'GASTO';
 type EstadoFlujo = 'TODOS' | 'REAL' | 'PROGRAMADO';
 
-export const ViewFinanzas: React.FC = () => {
+export interface ViewFinanzasProps {
+  onNavegarCalendarioFecha?: (fecha: string, tareaId?: string) => void;
+}
+
+export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
+  onNavegarCalendarioFecha: _onNavegarCalendarioFecha
+}) => {
   const [tabActiva, setTabActiva] = useState<TabFinanzas>('transacciones');
   const [, startTabTransition] = useTransition();
   const [segmento, setSegmento] = useState<SegmentoFinanzas>('TODOS');

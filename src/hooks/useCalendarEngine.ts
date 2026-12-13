@@ -38,11 +38,15 @@ import {
   type EventoTarjetaCalendario
 } from '../utils/tarjetasCalendarioHelpers';
 import {
+  actualizarEventoExternoGoogleCalendar,
   consultarEstadoGoogleCalendarBackend,
+  crearEventoExternoGoogleCalendar,
+  eliminarEventoExternoGoogleCalendar,
   listarEventosExternosGoogleCalendar,
   obtenerEstadoConexionGoogleCalendar,
   obtenerGoogleEventId,
   obtenerTokenGoogleCalendar,
+  reconciliarCambiosRemotosPmoDesdeGoogleCalendar,
   sincronizarActividadCalendar,
   sincronizarCreacionCalendar,
   sincronizarEliminacionCalendar,
@@ -52,6 +56,8 @@ import {
   sincronizarTareaCalendar,
   suscribirEstadoGoogleCalendar,
   type GoogleCalendarExternalEvent,
+  type PayloadActualizarEventoExternoGCal,
+  type PayloadCrearEventoExternoGCal,
   type ResultadoCalendarSync,
   type ResultadoPushRetroactivoGcal
 } from '../services/calendarSyncService';
@@ -1853,7 +1859,11 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
         return pushRes;
       }
 
-      const items = await listarEventosExternosGoogleCalendar(inicioIso, finIso);
+      // Paso B: Pull LWW de eventos PMO editados en Google Calendar + eventos externos del rango visible
+      const [items] = await Promise.all([
+        listarEventosExternosGoogleCalendar(inicioIso, finIso),
+        reconciliarCambiosRemotosPmoDesdeGoogleCalendar(inicioIso, finIso).catch(() => ({ actualizados: 0 }))
+      ]);
       const estadoAuth = obtenerEstadoConexionGoogleCalendar();
       if (estadoAuth.conectado) {
         cacheExternosRef.current.set(rangeKey, items);
@@ -1880,6 +1890,118 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
   const recargarEventosExternos = useCallback(() => {
     void sincronizarGoogleCalendarBidireccional();
   }, [sincronizarGoogleCalendarBidireccional]);
+
+  // Auto-refresh ligero al recuperar foco/visibilidad con throttle mínimo de 60s (REQ-CALENDARIO-04)
+  const ultimoAutoRefreshGcalRef = useRef<number>(0);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const dispararSiConectado = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (!obtenerEstadoConexionGoogleCalendar().conectado) return;
+      const ahora = Date.now();
+      if (ahora - ultimoAutoRefreshGcalRef.current < 60_000) return;
+      ultimoAutoRefreshGcalRef.current = ahora;
+      void sincronizarGoogleCalendarBidireccional().catch(() => { });
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') dispararSiConectado();
+    };
+    window.addEventListener('focus', dispararSiConectado);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', dispararSiConectado);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [sincronizarGoogleCalendarBidireccional]);
+
+  // CRUD Reactivo sobre eventos externos de Google Calendar (REQ-CALENDARIO-04)
+  const crearEventoGCal = useCallback(
+    async (payload: PayloadCrearEventoExternoGCal): Promise<GoogleCalendarExternalEvent | null> => {
+      const creado = await crearEventoExternoGoogleCalendar(payload);
+      if (!creado) return null;
+      const rangeKey = `${inicioIso}::${finIso}`;
+      setEventosExternosGcal((prev) => {
+        const next = [...prev.filter((e) => e.id !== creado.id), creado];
+        cacheExternosRef.current.set(rangeKey, next);
+        return next;
+      });
+      return creado;
+    },
+    [inicioIso, finIso]
+  );
+
+  const editarEventoGCal = useCallback(
+    async (
+      eventId: string,
+      payload: PayloadActualizarEventoExternoGCal
+    ): Promise<GoogleCalendarExternalEvent | null> => {
+      const rangeKey = `${inicioIso}::${finIso}`;
+      const snapshotPrevio = eventosExternosGcal;
+      const durMin = Math.max(15, Math.round(payload.duracionMinutos ?? 60));
+
+      // Actualización optimista en memoria
+      setEventosExternosGcal((prev) => {
+        const next = prev.map((ev) =>
+          ev.id === eventId
+            ? {
+                ...ev,
+                ...(payload.titulo !== undefined ? { summary: payload.titulo.trim() || ev.summary } : {}),
+                ...(payload.ubicacion !== undefined ? { location: payload.ubicacion.trim() } : {}),
+                ...(payload.descripcion !== undefined ? { description: payload.descripcion } : {}),
+                fecha: payload.fecha,
+                allDay: Boolean(payload.allDay),
+                horaInicio: payload.allDay ? undefined : payload.horaInicio || ev.horaInicio,
+                horaFin: payload.allDay
+                  ? undefined
+                  : sumarMinutosAHora(payload.horaInicio || ev.horaInicio || '09:00', durMin),
+                duracionMinutos: payload.allDay ? undefined : durMin
+              }
+            : ev
+        );
+        cacheExternosRef.current.set(rangeKey, next);
+        return next;
+      });
+
+      const actualizado = await actualizarEventoExternoGoogleCalendar(eventId, payload);
+      if (!actualizado) {
+        // Rollback si falla la red o API v3
+        cacheExternosRef.current.set(rangeKey, snapshotPrevio);
+        setEventosExternosGcal(snapshotPrevio);
+        return null;
+      }
+
+      setEventosExternosGcal((prev) => {
+        const next = prev.map((ev) => (ev.id === eventId ? actualizado : ev));
+        cacheExternosRef.current.set(rangeKey, next);
+        return next;
+      });
+      return actualizado;
+    },
+    [eventosExternosGcal, inicioIso, finIso]
+  );
+
+  const eliminarEventoGCal = useCallback(
+    async (eventId: string): Promise<boolean> => {
+      const rangeKey = `${inicioIso}::${finIso}`;
+      const snapshotPrevio = eventosExternosGcal;
+
+      setEventosExternosGcal((prev) => {
+        const next = prev.filter((ev) => ev.id !== eventId);
+        cacheExternosRef.current.set(rangeKey, next);
+        return next;
+      });
+
+      const ok = await eliminarEventoExternoGoogleCalendar(eventId);
+      if (!ok) {
+        cacheExternosRef.current.set(rangeKey, snapshotPrevio);
+        setEventosExternosGcal(snapshotPrevio);
+        return false;
+      }
+      return true;
+    },
+    [eventosExternosGcal, inicioIso, finIso]
+  );
 
   useEffect(() => {
     return suscribirEstadoGoogleCalendar((estado) => {
@@ -2369,7 +2491,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     [pushUndoEntry]
   );
 
-  // Reprogramación optimista en Dexie por Drag & Drop o Resize + Protección Recurrencias + Undo (REQ-CALENDARIO-01)
+  // Reprogramación optimista en Dexie por Drag & Drop o Resize + Protección Recurrencias + GCal Externo + Undo (REQ-CALENDARIO-01 / 04)
   const reprogramarEvento = useCallback(
     async (
       evento: CalendarEventItem,
@@ -2378,6 +2500,22 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       nuevaDuracionMinutos?: number,
       alcance?: AlcanceRecurrencia
     ): Promise<ReprogramarEventoResult> => {
+      if (evento.rawRef.kind === 'externo_gcal') {
+        const rec = evento.rawRef.record;
+        const durFinal = nuevaDuracionMinutos ?? evento.duracionMinutos ?? 60;
+        const rangoCalc = calcularRangoReprogramado(horaAMinutos(nuevaHoraInicio), durFinal);
+        const actualizado = await editarEventoGCal(rec.id, {
+          titulo: rec.summary,
+          fecha: nuevaFecha,
+          horaInicio: evento.allDay ? undefined : rangoCalc.horaInicio,
+          duracionMinutos: evento.allDay ? undefined : rangoCalc.duracionMinutos,
+          allDay: evento.allDay,
+          descripcion: rec.description,
+          ubicacion: rec.location,
+          etag: rec.etag
+        });
+        return { ok: Boolean(actualizado) };
+      }
       return reprogramarEventoLocal(
         evento,
         nuevaFecha,
@@ -2387,7 +2525,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
         pushUndoEntry
       );
     },
-    [pushUndoEntry]
+    [editarEventoGCal, pushUndoEntry]
   );
 
   // Agendar tarea desde el panel lateral "Por Agendar" hacia un bloque horario + Undo + GCal (REQ-FEAT-CAL-02 / CAL-07)
@@ -2519,6 +2657,9 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     reprogramarEvento,
     agendarTareaDesdeBacklog,
     devolverTareaABacklog,
-    crearEventoRapido
+    crearEventoRapido,
+    crearEventoGCal,
+    editarEventoGCal,
+    eliminarEventoGCal
   };
 }

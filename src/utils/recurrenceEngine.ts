@@ -65,17 +65,17 @@ export function aplicarCountEnRegla(
   return base ? `${base};COUNT=${n}` : `COUNT=${n}`;
 }
 
+export interface EventoGoogleCalendarTiempo {
+  dateTime?: string;
+  timeZone?: string;
+  date?: string;
+}
+
 export interface EventoGoogleCalendarV3 {
   summary: string;
   description: string;
-  start: {
-    dateTime: string;
-    timeZone: string;
-  };
-  end: {
-    dateTime: string;
-    timeZone: string;
-  };
+  start: EventoGoogleCalendarTiempo;
+  end: EventoGoogleCalendarTiempo;
   recurrence?: string[];
   extendedProperties?: {
     private: Record<string, string>;
@@ -567,8 +567,16 @@ function construirDescripcionCalendar(actividad: ActividadRecurrenciaInput): str
   return lineas.join('\n');
 }
 
+function sumarUnDiaIso(fechaIso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec((fechaIso || '').trim());
+  if (!match) return fechaIso;
+  const dt = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
 /**
  * Construye el payload oficial de evento para Google Calendar REST API v3 (`/calendars/primary/events`).
+ * Soporta eventos All-Day (`start.date` / `end.date` exclusivo +1 día) para Hitos WBS y eventos `allDay: true`.
  */
 export function construirEventoGoogleCalendarV3(
   actividad: ActividadRecurrenciaInput
@@ -581,13 +589,17 @@ export function construirEventoGoogleCalendarV3(
         'Fecha_Programada',
         'fecha_gasto',
         'fecha_ingreso',
-        'fecha_vencimiento'
+        'fecha_vencimiento',
+        'fecha_limite'
       ) as string | null | undefined
     ) || formatFechaIsoLocal();
-  const horaBase = normalizarHora24(
-    resolverCampo(actividad, 'hora_inicio', 'Hora_Inicio') as string | null | undefined,
-    '08:00'
-  );
+  const horaRaw = resolverCampo(actividad, 'hora_inicio', 'Hora_Inicio') as string | null | undefined;
+  const tipoEntidad = String(resolverCampo(actividad, 'tipo_entidad') || '').toUpperCase();
+  const esAllDayFlag =
+    resolverCampo(actividad, 'allDay', 'all_day') === true ||
+    (tipoEntidad === 'HITO' && (!horaRaw || String(horaRaw).trim() === ''));
+
+  const horaBase = normalizarHora24(horaRaw, '08:00');
   const durHorasRaw = resolverCampo(actividad, 'duracion_horas', 'Duracion_Horas', 'horas_estimadas');
   const durHoras = durHorasRaw !== undefined && durHorasRaw !== null ? Number(durHorasRaw) : 0;
   const { fechaFin, horaFin } = calcularFinLocalLima(fechaBase, horaBase, durHoras);
@@ -600,6 +612,7 @@ export function construirEventoGoogleCalendarV3(
       'Nombre_Actividad',
       'titulo',
       'nombre_tarea_actividad',
+      'nombre_elemento',
       'descripcion_gasto',
       'descripcion_ingreso'
     ) || 'Actividad PMO'
@@ -614,9 +627,17 @@ export function construirEventoGoogleCalendarV3(
       const exDatesCompact = excRaw
         .map((f) => normalizarFechaIso(String(f)))
         .filter(Boolean)
-        .map((iso) => `${iso.replace(/-/g, '')}T${horaBase.replace(':', '')}00`);
+        .map((iso) =>
+          esAllDayFlag
+            ? iso.replace(/-/g, '')
+            : `${iso.replace(/-/g, '')}T${horaBase.replace(':', '')}00`
+        );
       if (exDatesCompact.length > 0) {
-        recurrence.push(`EXDATE;TZID=${TIMEZONE_LIMA}:${exDatesCompact.join(',')}`);
+        recurrence.push(
+          esAllDayFlag
+            ? `EXDATE;VALUE=DATE:${exDatesCompact.join(',')}`
+            : `EXDATE;TZID=${TIMEZONE_LIMA}:${exDatesCompact.join(',')}`
+        );
       }
     }
   }
@@ -635,14 +656,18 @@ export function construirEventoGoogleCalendarV3(
   return {
     summary,
     description: construirDescripcionCalendar(actividad),
-    start: {
-      dateTime: `${fechaBase}T${horaBase}:00-05:00`,
-      timeZone: TIMEZONE_LIMA
-    },
-    end: {
-      dateTime: `${fechaFin}T${horaFin}:00-05:00`,
-      timeZone: TIMEZONE_LIMA
-    },
+    start: esAllDayFlag
+      ? { date: fechaBase }
+      : {
+          dateTime: `${fechaBase}T${horaBase}:00-05:00`,
+          timeZone: TIMEZONE_LIMA
+        },
+    end: esAllDayFlag
+      ? { date: sumarUnDiaIso(fechaBase) }
+      : {
+          dateTime: `${fechaFin}T${horaFin}:00-05:00`,
+          timeZone: TIMEZONE_LIMA
+        },
     ...(recurrence.length > 0 ? { recurrence } : {}),
     extendedProperties: {
       private: {

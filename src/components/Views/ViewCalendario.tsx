@@ -16,11 +16,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronDown,
-  Play,
-  Pause,
   RotateCcw,
   X,
-  Timer,
   Plus,
   Clock,
   CheckSquare,
@@ -37,7 +34,11 @@ import {
   TrendingUp,
   ExternalLink,
   Undo2,
-  List
+  List,
+  Inbox,
+  CalendarCheck,
+  CalendarOff,
+  LogOut
 } from 'lucide-react';
 import {
   useCalendarEngine,
@@ -47,8 +48,9 @@ import {
   type CalendarSlotPrefill,
   type CalendarViewMode
 } from '../../hooks/useCalendarEngine';
-import { useCockpitPomodoro } from '../../hooks/useCockpitPomodoro';
-import { sumarMinutosAHora, type DailyScheduleItem } from '../../hooks/useDailySchedule';
+import { usePomodoroGlobal } from '../../context/PomodoroGlobalContext';
+import { construirParamsPomodoroDesdeEvento } from '../../utils/calendarPomodoroHelpers';
+import { sumarMinutosAHora } from '../../hooks/useDailySchedule';
 import { formatFechaIsoLocal } from '../../utils/timeFormatters';
 import { triggerHaptic } from '../../utils/haptics';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
@@ -56,6 +58,24 @@ import { obtenerSimboloMoneda, type MonedaProyecto } from '../../utils/monedaHel
 import type { ActividadPersonal, AlcanceRecurrencia, GastoRecord, IngresoRecord } from '../../types';
 import { ModalDoDAdvertencia } from '../Modals/ModalDoDAdvertencia';
 import { ModalAlcanceRecurrencia } from '../Modals/ModalAlcanceRecurrencia';
+import { CalendarMobileBacklogSheet } from '../Calendario/CalendarMobileBacklogSheet';
+import { CalendarCapacityBar } from '../Calendario/CalendarCapacityBar';
+import { calcularHuecosLibresDia } from '../../utils/calendarHuecosHelpers';
+import { calcularFechaManana } from '../../utils/calendarReprogramacionHelpers';
+import {
+  autorizarGoogleCalendarOAuth,
+  consultarEstadoGoogleCalendarBackend,
+  desconectarGoogleCalendar,
+  obtenerEstadoConexionGoogleCalendar,
+  suscribirEstadoGoogleCalendar,
+  type EstadoConexionGoogleCalendar,
+  type PayloadActualizarEventoExternoGCal
+} from '../../services/calendarSyncService';
+import { db } from '../../db/db';
+import { syncManager } from '../../services/syncManager';
+import { crearTarea } from '../../services/tareasService';
+import { generarCodigoCorrelativoSeguro } from '../../utils/entityNormalizer';
+import { generateSafeUUID } from '../../utils/uuidGenerator';
 import type { VistaGlobal } from '../Layout/HeaderMaestro';
 import {
   MESES_ES,
@@ -136,28 +156,6 @@ function renderIconoCapa(key: LayerKey, colorClass: string) {
   }
 }
 
-function convertirEventoAItemFoco(ev: CalendarEventItem): DailyScheduleItem | null {
-  if (ev.rawRef.kind !== 'tarea' && ev.rawRef.kind !== 'actividad' && ev.rawRef.kind !== 'habito') {
-    return null;
-  }
-  return {
-    id: ev.sourceId,
-    tipo: ev.rawRef.kind === 'tarea' ? 'TAREA' : 'HABITO',
-    codigoLegado: ev.codigoLegado,
-    titulo: ev.titulo,
-    subtitulo: ev.subtitulo || '',
-    fecha: ev.fecha,
-    horaInicio: ev.horaInicio || '09:00',
-    horaFin: ev.horaFin || '09:30',
-    duracionMinutos: ev.duracionMinutos || 25,
-    completado: ev.completado,
-    prioridad: ev.prioridad,
-    estadoEntidad: ev.estado,
-    estadoRitmo: 'FOCUS_ACTUAL',
-    raw: ev.rawRef.record
-  };
-}
-
 export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
   fechaInicial,
   tareaEnfocarId: _tareaEnfocarId,
@@ -190,6 +188,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     tareasSinHora,
     cargaDiariaPorFecha,
     preferenciasCalendario,
+    guardarPreferenciasCalendario,
     gcalExternoEstado,
     sincronizarGoogleCalendarBidireccional,
     puedeDeshacer,
@@ -198,13 +197,52 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     reprogramarEvento,
     agendarTareaDesdeBacklog,
     devolverTareaABacklog,
-    crearEventoRapido
+    crearEventoRapido,
+    crearEventoGCal,
+    editarEventoGCal,
+    eliminarEventoGCal
   } = useCalendarEngine('semana');
 
   const [esMovil, setEsMovil] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
   const [vistaMovil, setVistaMovil] = useState<'agenda' | 'horario'>('agenda');
+  const [backlogSheetAbierto, setBacklogSheetAbierto] = useState(false);
+  const [gcalMenuAbierto, setGcalMenuAbierto] = useState(false);
+  const [gcalConectando, setGcalConectando] = useState(false);
+  const [mostrarEncajeBacklog, setMostrarEncajeBacklog] = useState(false);
+  const [gcalEstadoOAuth, setGcalEstadoOAuth] = useState<EstadoConexionGoogleCalendar>(() =>
+    obtenerEstadoConexionGoogleCalendar()
+  );
+  const gcalMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const unsub = suscribirEstadoGoogleCalendar(setGcalEstadoOAuth);
+    void consultarEstadoGoogleCalendarBackend().catch(() => { });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (!gcalMenuAbierto) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      if (gcalMenuRef.current && !gcalMenuRef.current.contains(e.target as Node)) {
+        setGcalMenuAbierto(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setGcalMenuAbierto(false);
+      }
+    };
+    document.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [gcalMenuAbierto]);
 
   // Panel lateral "Por Agendar"
   const [panelBacklogAbierto, setPanelBacklogAbierto] = useState<boolean>(() =>
@@ -222,11 +260,12 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
   const [popoverAnchor, setPopoverAnchor] = useState<PopoverAnchorPosition | null>(null);
   const [procesandoCompletado, setProcesandoCompletado] = useState(false);
 
-  // Mini-Popover de creación al vuelo de las 4 entidades (Click-and-Drag o botón +)
+  // Mini-Popover de creación al vuelo de las entidades (Click-and-Drag o botón +)
   const [slotNuevo, setSlotNuevo] = useState<EmptySlotSelection | null>(null);
-  const [tipoNuevoEvento, setTipoNuevoEvento] = useState<'tarea' | 'actividad' | 'gasto' | 'ingreso'>('tarea');
+  const [tipoNuevoEvento, setTipoNuevoEvento] = useState<'tarea' | 'actividad' | 'gasto' | 'ingreso' | 'gcal'>('tarea');
   const [tituloNuevoEvento, setTituloNuevoEvento] = useState('');
   const [montoNuevoEvento, setMontoNuevoEvento] = useState('');
+  const [ubicacionNuevoEvento, setUbicacionNuevoEvento] = useState('');
   const [monedaNuevoEvento, setMonedaNuevoEvento] = useState<MonedaProyecto>(
     preferenciasCalendario.monedaPredeterminada
   );
@@ -319,23 +358,8 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     };
   }, [slotNuevo]);
 
-  // Motor Pomodoro integrado
-  const [focoEvento, setFocoEvento] = useState<CalendarEventItem | null>(null);
-  const itemFocoPomodoro = useMemo(
-    () => (focoEvento ? convertirEventoAItemFoco(focoEvento) : null),
-    [focoEvento]
-  );
-
-  const {
-    pomodoroCorriendo,
-    tiempoPomodoroStr,
-    pctPomodoro,
-    handleTogglePomodoro,
-    handleResetPomodoro
-  } = useCockpitPomodoro({
-    esWidgetNativo: false,
-    itemFocoActivo: itemFocoPomodoro
-  });
+  // Motor Pomodoro Global Persistente (REQ-CALENDARIO-05)
+  const { iniciarPomodoroParaTarea } = usePomodoroGlobal();
 
   const hoyIso = useMemo(() => formatFechaIsoLocal(new Date()), []);
   const fechaAnclaIso = useMemo(() => formatFechaIsoLocal(fechaAncla), [fechaAncla]);
@@ -633,8 +657,11 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     setPopoverAnchor(null);
     setCapasAbierto(false);
     setDatePickerAbierto(false);
+    setGcalMenuAbierto(false);
+    setMostrarEncajeBacklog(false);
     setTituloNuevoEvento('');
     setMontoNuevoEvento('');
+    setUbicacionNuevoEvento('');
     setMonedaNuevoEvento(preferenciasCalendario.monedaPredeterminada);
     setTipoNuevoEvento('tarea');
     setSlotNuevo(slot);
@@ -722,6 +749,33 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
       if (!slotNuevo || !tituloNuevoEvento.trim() || creandoEvento) return;
       setCreandoEvento(true);
 
+      if (tipoNuevoEvento === 'gcal') {
+        const creadoGcal = await crearEventoGCal({
+          titulo: tituloNuevoEvento.trim(),
+          fecha: slotNuevo.fecha,
+          horaInicio: slotNuevo.horaInicio,
+          duracionMinutos: slotNuevo.duracionMinutos,
+          ubicacion: ubicacionNuevoEvento.trim() || undefined
+        });
+        setCreandoEvento(false);
+        if (creadoGcal) {
+          mostrarToastCobalt(
+            `Evento creado en Google Calendar (${slotNuevo.horaInicio}–${slotNuevo.horaFin})`,
+            'success'
+          );
+          setSlotNuevo(null);
+          setTituloNuevoEvento('');
+          setUbicacionNuevoEvento('');
+        } else {
+          mostrarToastCobalt(
+            'No se pudo crear el evento en Google Calendar. Verifica conexión y sesión.',
+            'error',
+            4000
+          );
+        }
+        return;
+      }
+
       const res =
         tipoNuevoEvento === 'tarea' || tipoNuevoEvento === 'actividad'
           ? await crearEventoRapido({
@@ -786,9 +840,11 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
       slotNuevo,
       tituloNuevoEvento,
       montoNuevoEvento,
+      ubicacionNuevoEvento,
       monedaNuevoEvento,
       creandoEvento,
       crearEventoRapido,
+      crearEventoGCal,
       tipoNuevoEvento
     ]
   );
@@ -912,34 +968,14 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
 
   const handleIniciarPomodoro = useCallback(
     (ev: CalendarEventItem) => {
-      setFocoEvento(ev);
+      const params = construirParamsPomodoroDesdeEvento(ev);
+      if (!params) return;
+      triggerHaptic('medium');
+      iniciarPomodoroParaTarea(params);
       handleCerrarPopover();
-
-      if (pomodoroCorriendo) {
-        handleResetPomodoro();
-        setTimeout(() => {
-          handleTogglePomodoro();
-        }, 40);
-      } else {
-        handleTogglePomodoro();
-      }
-
-      try {
-        const ch = new BroadcastChannel('pmo_hud_bus');
-        ch.postMessage({
-          type: 'START_POMODORO_FROM_CALENDAR',
-          sourceId: ev.sourceId,
-          entidad: ev.entidad,
-          titulo: ev.titulo
-        });
-        ch.close();
-      } catch {
-        // BroadcastChannel no soportado en algunos entornos
-      }
-
       mostrarToastCobalt(`Pomodoro iniciado: ${ev.titulo}`, 'success');
     },
-    [handleCerrarPopover, pomodoroCorriendo, handleResetPomodoro, handleTogglePomodoro]
+    [iniciarPomodoroParaTarea, handleCerrarPopover]
   );
 
   const handleToggleCompletar = useCallback(
@@ -998,6 +1034,192 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
       }
     },
     [devolverTareaABacklog, handleCerrarPopover]
+  );
+
+  const handleReprogramarRapido = useCallback(
+    async (ev: CalendarEventItem, nuevaFecha: string, nuevaHoraInicio: string) => {
+      const res = await reprogramarEvento(ev, nuevaFecha, nuevaHoraInicio, ev.duracionMinutos);
+      if (res.requiereAlcance) {
+        handleCerrarPopover();
+        setReprogramacionRecurrentePendiente({
+          evento: ev,
+          nuevaFecha,
+          nuevaHoraInicio,
+          nuevaDuracionMinutos: ev.duracionMinutos,
+          esResize: false
+        });
+        return;
+      }
+      if (res.ok) {
+        handleCerrarPopover();
+        mostrarToastCobalt(
+          `Reprogramado: ${formatearFechaCortaEs(nuevaFecha)} · ${nuevaHoraInicio}`,
+          'success'
+        );
+      } else {
+        mostrarToastCobalt('No se pudo reprogramar el evento', 'error');
+      }
+    },
+    [reprogramarEvento, handleCerrarPopover]
+  );
+
+  const handleAgendarDesdeBacklogMovil = useCallback(
+    async (
+      tareaId: string,
+      fecha: string,
+      horaInicio: string,
+      duracionMinutos: number
+    ): Promise<boolean> => {
+      const ok = await agendarTareaDesdeBacklog(tareaId, fecha, horaInicio, duracionMinutos);
+      if (ok) {
+        const diaTexto = fecha === hoyIso ? 'hoy' : formatearFechaCortaEs(fecha);
+        mostrarToastCobalt(`Agendada ${diaTexto} a las ${horaInicio}`, 'success');
+      } else {
+        mostrarToastCobalt('No se pudo agendar la tarea', 'error');
+      }
+      return ok;
+    },
+    [agendarTareaDesdeBacklog, hoyIso]
+  );
+
+  const handleConectarGoogleCalendar = useCallback(async () => {
+    setGcalConectando(true);
+    try {
+      const res = await autorizarGoogleCalendarOAuth(false);
+      if (res.success) {
+        setGcalMenuAbierto(false);
+        mostrarToastCobalt('Google Calendar conectado correctamente', 'success');
+        void sincronizarGoogleCalendarBidireccional().catch(() => { });
+      } else {
+        mostrarToastCobalt(res.error || 'No se pudo conectar Google Calendar', 'warning', 4500);
+      }
+    } finally {
+      setGcalConectando(false);
+    }
+  }, [sincronizarGoogleCalendarBidireccional]);
+
+  const handleDesconectarGoogleCalendar = useCallback(async () => {
+    await desconectarGoogleCalendar();
+    setGcalMenuAbierto(false);
+    mostrarToastCobalt('Google Calendar desconectado', 'info');
+  }, []);
+
+  const handleEditarEventoGCal = useCallback(
+    async (eventId: string, payload: PayloadActualizarEventoExternoGCal): Promise<boolean> => {
+      const actualizado = await editarEventoGCal(eventId, payload);
+      if (actualizado) {
+        mostrarToastCobalt('Evento actualizado en Google Calendar', 'success');
+        return true;
+      }
+      mostrarToastCobalt('No se pudo actualizar el evento en Google Calendar', 'error');
+      return false;
+    },
+    [editarEventoGCal]
+  );
+
+  const handleEliminarEventoGCal = useCallback(
+    async (eventId: string): Promise<boolean> => {
+      const ok = await eliminarEventoGCal(eventId);
+      if (ok) {
+        mostrarToastCobalt('Evento eliminado de Google Calendar', 'info');
+        return true;
+      }
+      mostrarToastCobalt('No se pudo eliminar el evento de Google Calendar', 'error');
+      return false;
+    },
+    [eliminarEventoGCal]
+  );
+
+  const handleCrearNotaReunionGCal = useCallback(
+    async (ev: CalendarEventItem) => {
+      if (ev.rawRef.kind !== 'externo_gcal') return;
+      const rec = ev.rawRef.record;
+      const nowIso = new Date().toISOString();
+      const codigoLegado = await generarCodigoCorrelativoSeguro(db.notas, 'NOT', 5);
+      const lineasContenido = [
+        `## Reunión: ${ev.titulo}`,
+        `- **Fecha:** ${ev.fecha}`,
+        `- **Horario:** ${ev.allDay ? 'Todo el día' : `${ev.horaInicio || '--:--'} – ${ev.horaFin || '--:--'}`}`,
+        ...(rec.location ? [`- **Ubicación:** ${rec.location}`] : []),
+        ...(rec.hangoutLink ? [`- **Enlace Meet:** ${rec.hangoutLink}`] : []),
+        '',
+        '### Acuerdos y Notas',
+        '- '
+      ];
+
+      await db.notas.put({
+        id: generateSafeUUID(),
+        user_id: '00000000-0000-0000-0000-000000000001',
+        codigo_legado: codigoLegado,
+        titulo: `Reunión: ${ev.titulo}`,
+        contenido_markdown: lineasContenido.join('\n'),
+        tipo_nota: 'Nota',
+        checklists_json: [],
+        color_tema: 'default',
+        es_fijada: false,
+        block_nombre: 'Reuniones',
+        adjuntos_drive_json: [],
+        enlaces_entidades_json: [
+          {
+            tipo: 'EVENTO_GCAL',
+            codigo: `GCAL:${ev.sourceId}`,
+            titulo: ev.titulo
+          }
+        ],
+        etiquetas: ['Reunion', 'GoogleCalendar'],
+        created_at: nowIso,
+        updated_at: nowIso,
+        version: 1,
+        sync_status: 'pending'
+      });
+
+      void syncManager.syncPendingRecords().catch(() => { });
+      handleCerrarPopover();
+      mostrarToastCobalt(`Nota de reunión creada (${codigoLegado})`, 'success', 3500);
+    },
+    [handleCerrarPopover]
+  );
+
+  const handleConvertirGCalEnTarea = useCallback(
+    async (ev: CalendarEventItem) => {
+      if (ev.rawRef.kind !== 'externo_gcal') return;
+      const rec = ev.rawRef.record;
+      const horasEst = ev.allDay
+        ? 1
+        : Math.max(0.25, Number(((ev.duracionMinutos ?? 60) / 60).toFixed(2)));
+      const notas = [
+        rec.location ? `Ubicación: ${rec.location}` : '',
+        rec.hangoutLink ? `Meet: ${rec.hangoutLink}` : '',
+        rec.description ? rec.description.slice(0, 300) : ''
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const { tarea } = await crearTarea({
+        nombre_tarea_actividad: ev.titulo,
+        proyecto_codigo: '',
+        fecha_programada: ev.fecha,
+        hora_inicio: ev.allDay ? undefined : ev.horaInicio,
+        horas_estimadas: horasEst,
+        estado_tarea: '02_Por_Hacer',
+        agendado_calendar: 'No',
+        notas_impedimentos: notas || undefined
+      });
+
+      handleCerrarPopover();
+      mostrarToastCobalt(
+        `Tarea creada desde Google Calendar (${tarea.codigo_legado})`,
+        'success',
+        4000,
+        onAbrirTarea
+          ? {
+              etiqueta: 'Abrir tarea',
+              onClick: () => onAbrirTarea(tarea.id)
+            }
+          : undefined
+      );
+    },
+    [handleCerrarPopover, onAbrirTarea]
   );
 
   const handleVerEditar = useCallback(
@@ -1101,6 +1323,24 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
           : Math.max(12, slotNuevo.anchor.y + 8)
     };
   }, [slotNuevo]);
+
+  const eventosDiaActivo = useMemo(() => {
+    const bucket = eventosPorFecha.get(fechaAnclaIso);
+    if (!bucket) return [] as CalendarEventItem[];
+    return [...bucket.allDay, ...bucket.timed];
+  }, [eventosPorFecha, fechaAnclaIso]);
+
+  const huecosLibresDiaActivo = useMemo(
+    () =>
+      calcularHuecosLibresDia(eventosDiaActivo, {
+        horaInicioJornada: 7 * 60,
+        horaFinJornada: 22 * 60,
+        duracionMinimaMin: 30
+      }),
+    [eventosDiaActivo]
+  );
+
+  const gcalConectado = gcalEstadoOAuth.conectado || gcalExternoEstado === 'connected';
 
   return (
     <div className="h-full w-full flex flex-col bg-[#040711] text-slate-200 px-3 sm:px-5 pt-2.5 pb-3.5 gap-2.5 overflow-hidden select-none">
@@ -1224,12 +1464,17 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
             <>
               <button
                 type="button"
-                onClick={() => void handleDeshacer()}
-                className="h-7 w-7 rounded-lg text-slate-400 hover:text-sky-300 bg-transparent hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer active:scale-95 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+                onClick={() => {
+                  triggerHaptic('light');
+                  void handleDeshacer();
+                }}
+                className="min-h-[36px] px-2 md:min-h-0 md:h-7 md:w-7 md:px-0 rounded-lg text-slate-300 md:text-slate-400 hover:text-sky-300 bg-white/[0.04] md:bg-transparent hover:bg-white/[0.06] border border-white/[0.07] md:border-transparent inline-flex items-center justify-center gap-1 transition cursor-pointer active:scale-95 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
                 title="Deshacer (Ctrl+Z)"
-                aria-label="Deshacer"
+                aria-label="Deshacer última acción"
               >
-                <Undo2 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <RotateCcw className="w-3.5 h-3.5 md:hidden shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <Undo2 className="w-3.5 h-3.5 hidden md:block shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span className="text-[11px] font-medium md:hidden">Deshacer</span>
               </button>
               <span
                 role="separator"
@@ -1367,6 +1612,29 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
               </AnimatePresence>
             </div>
 
+            {/* Botón Por Agendar en Móvil (<768px) -> abre Cajón Bottom Sheet (REQ-CALENDARIO-03) */}
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('selection');
+                setBacklogSheetAbierto(true);
+              }}
+              aria-label={`Por Agendar (${tareasPorAgendar.length} tareas)`}
+              className={`inline-flex md:hidden min-h-[38px] px-2 rounded-lg text-xs font-medium items-center justify-center gap-1 transition cursor-pointer border active:scale-95 ${
+                tareasPorAgendar.length > 0
+                  ? 'bg-amber-500/10 text-amber-200 border-amber-500/30'
+                  : 'text-slate-400 bg-transparent border-transparent hover:bg-white/[0.06]'
+              }`}
+              title="Por Agendar"
+            >
+              <Inbox className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              {tareasPorAgendar.length > 0 && (
+                <span className="font-mono tabular-nums text-[10px] font-semibold leading-none">
+                  {tareasPorAgendar.length}
+                </span>
+              )}
+            </button>
+
             {/* Botón Por Agendar (Escritorio — Icono + Pill Numérico Compacto) */}
             <button
               type="button"
@@ -1396,37 +1664,166 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
               )}
             </button>
 
-            {/* Indicador / Botón Ghost de Sincronización Bidireccional Google Calendar */}
-            <button
-              type="button"
-              onClick={handleSincronizarGoogleCalendar}
-              disabled={gcalExternoEstado === 'loading'}
-              className="relative h-7 w-7 rounded-lg text-slate-400 hover:text-slate-200 bg-transparent hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer disabled:opacity-60 disabled:cursor-wait shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
-              title={
-                gcalExternoEstado === 'connected'
-                  ? 'Google Calendar conectado · Clic para sincronizar (subir pendientes y refrescar externos)'
-                  : gcalExternoEstado === 'loading'
-                  ? 'Sincronizando Google Calendar (pendientes y externos)...'
-                  : 'Google Calendar sin sesión activa · Clic para reintentar'
-              }
-              aria-label="Sincronizar Google Calendar"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${gcalExternoEstado === 'loading' ? 'animate-spin text-sky-400' : ''}`}
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              <span
-                aria-hidden="true"
-                className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${
-                  gcalExternoEstado === 'connected'
-                    ? 'bg-emerald-400 shadow-[0_0_5px_rgba(52,211,153,0.7)]'
-                    : gcalExternoEstado === 'loading'
-                    ? 'bg-sky-400 animate-pulse'
-                    : 'bg-slate-500'
+            {/* Control Google Calendar OAuth + Sync Bidireccional (Móvil y Desktop) (REQ-CALENDARIO-03) */}
+            <div ref={gcalMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setCapasAbierto(false);
+                  setDatePickerAbierto(false);
+                  setGcalMenuAbierto((prev) => !prev);
+                }}
+                aria-expanded={gcalMenuAbierto}
+                aria-label={
+                  gcalConectado
+                    ? 'Google Calendar conectado: sincronizar o gestionar'
+                    : 'Conectar Google Calendar'
+                }
+                className={`relative min-h-[38px] min-w-[38px] md:min-h-0 md:min-w-0 md:h-7 md:w-7 rounded-lg flex items-center justify-center transition cursor-pointer border shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                  gcalMenuAbierto
+                    ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                    : gcalConectado
+                    ? 'text-emerald-300 hover:text-emerald-200 bg-transparent hover:bg-white/[0.06] border-transparent'
+                    : 'text-slate-400 hover:text-slate-200 bg-transparent hover:bg-white/[0.06] border-transparent'
                 }`}
-              />
-            </button>
+                title={
+                  gcalConectado
+                    ? `Google Calendar conectado${gcalEstadoOAuth.email ? ` (${gcalEstadoOAuth.email})` : ''}`
+                    : 'Google Calendar desconectado · Clic para conectar'
+                }
+              >
+                {gcalExternoEstado === 'loading' ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                ) : gcalConectado ? (
+                  <CalendarCheck className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <CalendarOff className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                )}
+                <span
+                  aria-hidden="true"
+                  className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${
+                    gcalConectado
+                      ? 'bg-emerald-400 shadow-[0_0_5px_rgba(52,211,153,0.7)]'
+                      : gcalExternoEstado === 'loading'
+                      ? 'bg-sky-400 animate-pulse'
+                      : 'bg-slate-500'
+                  }`}
+                />
+              </button>
+
+              <AnimatePresence>
+                {gcalMenuAbierto && (
+                  <>
+                    {esMovil && (
+                      <motion.div
+                        key="gcal-sheet-backdrop"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1, transition: { duration: 0.16, ease: EASE_IOS } }}
+                        exit={{ opacity: 0, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
+                        onClick={() => setGcalMenuAbierto(false)}
+                        aria-hidden="true"
+                        className="fixed inset-0 z-[9994] bg-slate-950/60 backdrop-blur-[2px]"
+                      />
+                    )}
+                    <motion.div
+                      key="gcal-oauth-menu"
+                      role="dialog"
+                      aria-label="Gestión de Google Calendar"
+                      initial={esMovil ? { opacity: 0, y: '100%' } : { opacity: 0, scale: 0.97, y: -4 }}
+                      animate={
+                        esMovil
+                          ? { opacity: 1, y: 0, transition: SPRING_IOS_TIGHT }
+                          : { opacity: 1, scale: 1, y: 0, transition: { duration: DURATION_MICRO, ease: EASE_IOS } }
+                      }
+                      exit={
+                        esMovil
+                          ? { opacity: 0, y: '100%', transition: { duration: 0.16, ease: EASE_IOS_EXIT } }
+                          : { opacity: 0, scale: 0.97, y: -3, transition: { duration: 0.11, ease: EASE_IOS_EXIT } }
+                      }
+                      className={
+                        esMovil
+                          ? 'fixed inset-x-0 bottom-0 z-[9995] rounded-t-2xl bg-[#0D1526] border-t border-slate-800/60 shadow-2xl shadow-black/60 px-4 pt-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))] space-y-3 text-slate-200'
+                          : 'absolute right-0 top-full mt-1.5 w-64 rounded-xl bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] shadow-2xl shadow-black/50 p-3 z-[9990] space-y-2.5 text-slate-200'
+                      }
+                    >
+                      {esMovil && (
+                        <div aria-hidden="true" className="w-10 h-1 rounded-full bg-slate-700/80 mx-auto" />
+                      )}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {gcalConectado ? (
+                            <CalendarCheck className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          ) : (
+                            <CalendarOff className="w-4 h-4 text-slate-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-100">Google Calendar</p>
+                            <p className="text-[11px] text-slate-400 truncate">
+                              {gcalConectado
+                                ? gcalEstadoOAuth.email || 'Cuenta vinculada'
+                                : 'Sin conexión activa'}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setGcalMenuAbierto(false)}
+                          className="h-7 w-7 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] flex items-center justify-center cursor-pointer"
+                          aria-label="Cerrar panel Google Calendar"
+                        >
+                          <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      {gcalConectado ? (
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            disabled={gcalExternoEstado === 'loading'}
+                            onClick={() => {
+                              setGcalMenuAbierto(false);
+                              void handleSincronizarGoogleCalendar();
+                            }}
+                            className="w-full min-h-[40px] md:min-h-[34px] px-3 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
+                          >
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 ${gcalExternoEstado === 'loading' ? 'animate-spin' : ''}`}
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                            <span>Sincronizar ahora</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDesconectarGoogleCalendar()}
+                            className="w-full min-h-[40px] md:min-h-[32px] px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-medium inline-flex items-center justify-center gap-2 transition cursor-pointer"
+                          >
+                            <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            <span>Desconectar</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          <p className="text-[11px] text-slate-400 leading-relaxed">
+                            Conecta tu cuenta para sincronizar bloques del PMO con Google Calendar y visualizar tus eventos externos.
+                          </p>
+                          <button
+                            type="button"
+                            disabled={gcalConectando}
+                            onClick={() => void handleConectarGoogleCalendar()}
+                            className="w-full min-h-[42px] md:min-h-[34px] px-3 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-100 text-xs font-semibold inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
+                          >
+                            <CalendarCheck className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            <span>{gcalConectando ? 'Conectando...' : 'Conectar Google Calendar'}</span>
+                          </button>
+                        </div>
+                      )}
+                    </motion.div>
+                  </>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
 
           <span
@@ -1448,6 +1845,23 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Micro-Barra de Capacidad, Ajuste Rápido y Sugerencia de Aligeramiento (REQ-CALENDARIO-03) */}
+      <CalendarCapacityBar
+        carga={cargaDiariaPorFecha[fechaAnclaIso]}
+        capacidadActualHoras={preferenciasCalendario.capacidadDiariaHoras}
+        eventosDelDia={eventosDiaActivo}
+        onCambiarCapacidad={(nuevaCap) => {
+          void guardarPreferenciasCalendario({ capacidadDiariaHoras: nuevaCap });
+        }}
+        onMoverSugerenciaAManana={(evSug) => {
+          void handleReprogramarRapido(
+            evSug,
+            calcularFechaManana(evSug.fecha),
+            evSug.horaInicio || '09:00'
+          );
+        }}
+      />
 
       {/* Selector Dual Móvil (<768px): Agenda | Horario con Sliding Pill iOS (REQ-CALENDARIO-02) */}
       {esMovil && (
@@ -1578,7 +1992,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
         </motion.div>
       </div>
 
-      {/* 3. POPOVER LIGERO DE ACCIÓN RÁPIDA EN EVENTO */}
+      {/* 3. POPOVER / BOTTOM SHEET LIGERO DE ACCIÓN RÁPIDA EN EVENTO */}
       <CalendarEventPopover
         evento={eventoActivo}
         anchor={popoverAnchor}
@@ -1587,7 +2001,25 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
         onToggleCompletar={handleToggleCompletar}
         onVerEditar={handleVerEditar}
         onDevolverABacklog={handleDevolverABacklog}
+        onReprogramarRapido={handleReprogramarRapido}
+        onEditarEventoGCal={handleEditarEventoGCal}
+        onEliminarEventoGCal={handleEliminarEventoGCal}
+        onCrearNotaReunionGCal={handleCrearNotaReunionGCal}
+        onConvertirGCalEnTarea={handleConvertirGCalEnTarea}
+        huecosLibresDia={huecosLibresDiaActivo}
         procesandoCompletado={procesandoCompletado}
+      />
+
+      {/* 3B. CAJÓN MÓVIL "POR AGENDAR" (REQ-CALENDARIO-03) */}
+      <CalendarMobileBacklogSheet
+        isOpen={backlogSheetAbierto}
+        onClose={() => setBacklogSheetAbierto(false)}
+        fechaSeleccionada={fechaAnclaIso}
+        hoyIso={hoyIso}
+        tareasVencidas={tareasVencidasReprogramar}
+        tareasSinHora={tareasSinHora}
+        huecosLibresDia={huecosLibresDiaActivo}
+        onAgendarTarea={handleAgendarDesdeBacklogMovil}
       />
 
       {/* 4. MINI-POPOVER / BOTTOM SHEET DE CREACIÓN AL VUELO DE 4 ENTIDADES (REQ-UX-CAL-10 / REQ-CALENDARIO-02) */}
@@ -1677,8 +2109,8 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
               </div>
 
           <form onSubmit={handleConfirmarCrearRapido} className="space-y-3">
-            {/* Selector Segmentado Compacto de 4 Entidades */}
-            <div className="grid grid-cols-4 gap-0.5 bg-white/[0.03] border border-white/[0.06] p-0.5 rounded-lg">
+            {/* Selector Segmentado Compacto de Entidades (+ Google Calendar cuando conectado) */}
+            <div className={`grid ${gcalConectado ? 'grid-cols-5' : 'grid-cols-4'} gap-0.5 bg-white/[0.03] border border-white/[0.06] p-0.5 rounded-lg`}>
               <button
                 type="button"
                 onClick={() => setTipoNuevoEvento('tarea')}
@@ -1731,6 +2163,21 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
                 <TrendingUp className="w-3.5 h-3.5 text-teal-400" strokeWidth={1.75} aria-hidden="true" />
                 <span>Ingreso</span>
               </button>
+              {gcalConectado && (
+                <button
+                  type="button"
+                  onClick={() => setTipoNuevoEvento('gcal')}
+                  aria-pressed={tipoNuevoEvento === 'gcal'}
+                  className={`py-1.5 px-1 rounded-md text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition cursor-pointer border ${
+                    tipoNuevoEvento === 'gcal'
+                      ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border-transparent'
+                  }`}
+                >
+                  <CalendarCheck className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} aria-hidden="true" />
+                  <span>GCal</span>
+                </button>
+              )}
             </div>
 
             {/* Concepto + Monto fluido en la misma fila para Gasto / Ingreso */}
@@ -1747,7 +2194,9 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
                     ? 'Nombre de la actividad...'
                     : tipoNuevoEvento === 'gasto'
                     ? 'Concepto del gasto...'
-                    : 'Concepto del ingreso...'
+                    : tipoNuevoEvento === 'ingreso'
+                    ? 'Concepto del ingreso...'
+                    : 'Título del evento Google Calendar...'
                 }
                 className="flex-1 min-w-0 h-8 bg-white/[0.03] border border-white/[0.08] focus:border-sky-500/60 rounded-lg px-2.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none transition"
               />
@@ -1818,7 +2267,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
                 </label>
               </div>
 
-              {(tipoNuevoEvento === 'tarea' || tipoNuevoEvento === 'actividad') && (
+              {(tipoNuevoEvento === 'tarea' || tipoNuevoEvento === 'actividad' || tipoNuevoEvento === 'gcal') && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <div className="flex items-center gap-1 flex-1" role="group" aria-label="Presets de duración">
                     {(
@@ -1866,7 +2315,76 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
                   </div>
                 </div>
               )}
+
+              {tipoNuevoEvento === 'gcal' && (
+                <input
+                  type="text"
+                  value={ubicacionNuevoEvento}
+                  onChange={(e) => setUbicacionNuevoEvento(e.target.value)}
+                  placeholder="Ubicación o enlace (opcional)..."
+                  aria-label="Ubicación del evento Google Calendar"
+                  className="w-full min-h-[38px] md:min-h-[30px] bg-white/[0.03] border border-white/[0.08] focus:border-emerald-400/60 rounded-lg px-2.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none transition"
+                />
+              )}
             </div>
+
+            {/* Acceso rápido para encajar una tarea pendiente del backlog en este hueco (REQ-CALENDARIO-03) */}
+            {tareasPorAgendar.length > 0 && (
+              <div className="pt-1 border-t border-white/[0.06] space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setMostrarEncajeBacklog((prev) => !prev);
+                  }}
+                  aria-expanded={mostrarEncajeBacklog}
+                  className="w-full min-h-[36px] md:min-h-[30px] px-2.5 rounded-lg bg-white/[0.03] hover:bg-sky-500/10 border border-white/[0.07] hover:border-sky-500/30 text-slate-300 hover:text-sky-200 text-[11px] font-medium flex items-center justify-between transition cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Inbox className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Encajar tarea pendiente ({tareasPorAgendar.length})</span>
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${mostrarEncajeBacklog ? 'rotate-180 text-sky-400' : 'text-slate-500'}`}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {mostrarEncajeBacklog && (
+                  <div className="max-h-36 overflow-y-auto custom-scrollbar space-y-1">
+                    {tareasPorAgendar.slice(0, 8).map((tarea) => (
+                      <button
+                        key={`encajar-${tarea.id}`}
+                        type="button"
+                        onClick={async () => {
+                          if (!slotNuevo) return;
+                          triggerHaptic('light');
+                          const ok = await handleAgendarDesdeBacklogMovil(
+                            tarea.id,
+                            slotNuevo.fecha,
+                            slotNuevo.horaInicio,
+                            slotNuevo.duracionMinutos
+                          );
+                          if (ok) {
+                            setSlotNuevo(null);
+                            setMostrarEncajeBacklog(false);
+                          }
+                        }}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#040711]/70 hover:bg-sky-500/15 border border-slate-800/70 hover:border-sky-500/35 text-left flex items-center justify-between gap-2 transition cursor-pointer"
+                      >
+                        <span className="text-xs text-slate-200 truncate flex-1">
+                          {tarea.nombre_tarea_actividad}
+                        </span>
+                        <span className="font-mono tabular-nums text-[10px] text-sky-300 shrink-0">
+                          {slotNuevo.horaInicio}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Pie unificado: Más detalles + Crear ↵ */}
             <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-white/[0.06]">
@@ -1895,74 +2413,6 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
         )}
       </AnimatePresence>
 
-      {/* 5. CÁPSULA FLOTANTE POMODORO ACTIVO */}
-      {focoEvento && (
-        <div
-          id="calendario-pomodoro-pill"
-          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-3 right-16 md:left-auto md:bottom-5 md:right-20 md:max-w-xs z-[9985] rounded-2xl bg-[#0D1526]/95 backdrop-blur-xl border border-sky-500/40 shadow-[0_10px_25px_-5px_rgba(2,6,23,0.85),0_0_18px_rgba(56,189,248,0.2)] px-3.5 py-2.5 flex items-center gap-3"
-        >
-          <div className="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
-            <Timer
-              className={`w-4 h-4 ${pomodoroCorriendo ? 'animate-pulse' : ''}`}
-              strokeWidth={1.75}
-            />
-          </div>
-
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-slate-100 truncate max-w-[140px]">
-                {focoEvento.titulo}
-              </span>
-              <span className="font-mono tabular-nums text-xs font-bold text-sky-300 shrink-0">
-                {tiempoPomodoroStr}
-              </span>
-            </div>
-            <div className="w-full h-1 rounded-full bg-slate-800 mt-1.5 overflow-hidden">
-              <div
-                className="h-full bg-sky-400 transition-all duration-300"
-                style={{ width: `${Math.min(100, Math.max(0, pctPomodoro))}%` }}
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={handleTogglePomodoro}
-              className="p-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 transition cursor-pointer"
-              title={pomodoroCorriendo ? 'Pausar Pomodoro' : 'Reanudar Pomodoro'}
-              aria-label={pomodoroCorriendo ? 'Pausar Pomodoro' : 'Reanudar Pomodoro'}
-            >
-              {pomodoroCorriendo ? (
-                <Pause className="w-3.5 h-3.5" strokeWidth={1.75} />
-              ) : (
-                <Play className="w-3.5 h-3.5 fill-current" strokeWidth={1.75} />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={handleResetPomodoro}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] transition cursor-pointer"
-              title="Reiniciar temporizador"
-              aria-label="Reiniciar temporizador"
-            >
-              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                handleResetPomodoro();
-                setFocoEvento(null);
-              }}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 transition cursor-pointer"
-              title="Cerrar sesión Pomodoro"
-              aria-label="Cerrar sesión Pomodoro"
-            >
-              <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </button>
-          </div>
-        </div>
-      )}
       {/* 6. MODALES DE INTEGRIDAD: DoD Y ALCANCE DE RECURRENCIA (REQ-CALENDARIO-01) */}
       <ModalDoDAdvertencia
         isOpen={Boolean(alertaDoD)}

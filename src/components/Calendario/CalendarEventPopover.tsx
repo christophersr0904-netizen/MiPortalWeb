@@ -31,9 +31,27 @@ import {
   Flame,
   Flag,
   TrendingDown,
-  TrendingUp
+  TrendingUp,
+  ArrowRight,
+  CalendarPlus,
+  Sparkles,
+  FileText,
+  Pencil,
+  Trash2,
+  ChevronDown
 } from 'lucide-react';
 import type { CalendarEntityType, CalendarEventItem } from '../../hooks/useCalendarEngine';
+import type { PayloadActualizarEventoExternoGCal } from '../../services/calendarSyncService';
+import type { TipoEntidadVinculable } from '../../types';
+import { BadgeNotasVinculadas } from '../Notas/BadgeNotasVinculadas';
+import { SeccionNotasVinculadasModal } from '../Notas/SeccionNotasVinculadasModal';
+import type { HuecoLibreDia } from '../../utils/calendarHuecosHelpers';
+import {
+  calcularFechaManana,
+  encontrarProximoHuecoParaDuracion,
+  sumarUnaHoraBloque
+} from '../../utils/calendarReprogramacionHelpers';
+import { triggerHaptic } from '../../utils/haptics';
 import {
   CALENDAR_ENTITY_STYLES,
   formatearFechaCortaEs,
@@ -73,6 +91,19 @@ interface CalendarEventPopoverProps {
   onToggleCompletar: (evento: CalendarEventItem) => void;
   onVerEditar: (evento: CalendarEventItem) => void;
   onDevolverABacklog?: (evento: CalendarEventItem) => void;
+  onReprogramarRapido?: (
+    evento: CalendarEventItem,
+    nuevaFecha: string,
+    nuevaHoraInicio: string
+  ) => void;
+  onEditarEventoGCal?: (
+    eventId: string,
+    payload: PayloadActualizarEventoExternoGCal
+  ) => Promise<boolean>;
+  onEliminarEventoGCal?: (eventId: string) => Promise<boolean>;
+  onCrearNotaReunionGCal?: (evento: CalendarEventItem) => Promise<void>;
+  onConvertirGCalEnTarea?: (evento: CalendarEventItem) => Promise<void>;
+  huecosLibresDia?: readonly HuecoLibreDia[];
   procesandoCompletado?: boolean;
 }
 
@@ -84,12 +115,49 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
   onToggleCompletar,
   onVerEditar,
   onDevolverABacklog,
+  onReprogramarRapido,
+  onEditarEventoGCal,
+  onEliminarEventoGCal,
+  onCrearNotaReunionGCal,
+  onConvertirGCalEnTarea,
+  huecosLibresDia = [],
   procesandoCompletado = false
 }) => {
   const popoverRef = useRef<HTMLDivElement>(null);
   const [esMovil, setEsMovil] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
+  const [mostrarSelectorHora, setMostrarSelectorHora] = useState(false);
+  const [fechaManual, setFechaManual] = useState('');
+  const [horaManual, setHoraManual] = useState('09:00');
+  const [editandoGcal, setEditandoGcal] = useState(false);
+  const [confirmandoEliminarGcal, setConfirmandoEliminarGcal] = useState(false);
+  const [procesandoGcal, setProcesandoGcal] = useState(false);
+  const [gcalTituloEdit, setGcalTituloEdit] = useState('');
+  const [gcalFechaEdit, setGcalFechaEdit] = useState('');
+  const [gcalHoraEdit, setGcalHoraEdit] = useState('09:00');
+  const [gcalDuracionEdit, setGcalDuracionEdit] = useState(60);
+  const [gcalUbicacionEdit, setGcalUbicacionEdit] = useState('');
+  const [notasExpandido, setNotasExpandido] = useState(false);
+
+  useEffect(() => {
+    setMostrarSelectorHora(false);
+    setEditandoGcal(false);
+    setConfirmandoEliminarGcal(false);
+    setProcesandoGcal(false);
+    setNotasExpandido(false);
+    if (evento) {
+      setFechaManual(evento.fecha);
+      setHoraManual(evento.horaInicio || '09:00');
+      setGcalTituloEdit(evento.titulo);
+      setGcalFechaEdit(evento.fecha);
+      setGcalHoraEdit(evento.horaInicio || '09:00');
+      setGcalDuracionEdit(evento.duracionMinutos ?? 60);
+      setGcalUbicacionEdit(
+        evento.rawRef.kind === 'externo_gcal' ? evento.rawRef.record.location || '' : ''
+      );
+    }
+  }, [evento]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -134,6 +202,23 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
         evento.entidad === 'actividad' ||
         evento.entidad === 'habito')
   );
+  const esReprogramable = Boolean(
+    evento &&
+      onReprogramarRapido &&
+      (evento.rawRef.kind === 'tarea' ||
+        evento.rawRef.kind === 'actividad' ||
+        evento.rawRef.kind === 'habito' ||
+        evento.rawRef.kind === 'gasto' ||
+        evento.rawRef.kind === 'ingreso' ||
+        evento.rawRef.kind === 'externo_gcal')
+  );
+  const proximoHuecoLibre =
+    evento && !evento.allDay && huecosLibresDia.length > 0
+      ? encontrarProximoHuecoParaDuracion(
+          huecosLibresDia,
+          evento.duracionMinutos ?? 60
+        )
+      : null;
 
   // Clamp seguro dentro del viewport para evitar desbordes
   const width = 304;
@@ -153,6 +238,40 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
       ? 'Completado'
       : (evento.estado || 'Pendiente').replace(/^\d+_/, '').replace(/_/g, ' ')
     : '';
+
+  const resolverVinculoNota = (
+    ev: CalendarEventItem | null
+  ): { codigo: string; tipo: TipoEntidadVinculable } | null => {
+    if (!ev || ev.rawRef.kind === 'tarjeta_tc') return null;
+    if (ev.rawRef.kind === 'externo_gcal') {
+      return { codigo: `GCAL:${ev.sourceId}`, tipo: 'EVENTO_GCAL' };
+    }
+    const codigo = (ev.codigoLegado || '').trim();
+    if (!codigo) return null;
+    switch (ev.rawRef.kind) {
+      case 'tarea':
+        return { codigo, tipo: 'TAREA' };
+      case 'actividad':
+        return { codigo, tipo: 'ACTIVIDAD' };
+      case 'habito':
+        return { codigo, tipo: 'HABITO' };
+      case 'hito':
+      case 'hito_plan':
+        return { codigo, tipo: 'HITO' };
+      case 'meta_plan':
+        return { codigo, tipo: 'META' };
+      case 'gasto':
+        return { codigo, tipo: 'GASTO' };
+      case 'ingreso':
+        return { codigo, tipo: 'INGRESO' };
+      case 'cuota':
+        return { codigo, tipo: 'CUOTA' };
+      default:
+        return null;
+    }
+  };
+
+  const vinculoNota = resolverVinculoNota(evento);
 
   return (
     <AnimatePresence>
@@ -231,6 +350,13 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
               <CalendarCheck className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
             </span>
           )}
+          {vinculoNota && (
+            <BadgeNotasVinculadas
+              codigo={vinculoNota.codigo}
+              tipo={vinculoNota.tipo}
+              tituloEntidad={evento.titulo}
+            />
+          )}
         </div>
         <button
           type="button"
@@ -281,10 +407,10 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
         </span>
       </div>
 
-      {/* Acciones Rápidas (Solo-Lectura para externo_gcal vs Acciones PMO Jerarquizadas) */}
+      {/* Acciones Rápidas (Bidireccional para externo_gcal vs Acciones PMO Jerarquizadas) */}
       {evento.rawRef.kind === 'externo_gcal' ? (
-        <div className="flex flex-col gap-1.5">
-          {evento.rawRef.record.location && (
+        <div className="flex flex-col gap-2">
+          {evento.rawRef.record.location && !editandoGcal && (
             <div className="flex items-start gap-1.5 text-[11px] text-slate-300 bg-white/[0.03] border border-white/[0.06] rounded-lg px-2.5 py-1.5">
               <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" strokeWidth={1.75} aria-hidden="true" />
               <span className="break-words leading-snug">{evento.rawRef.record.location}</span>
@@ -303,17 +429,317 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
             </a>
           )}
 
-          {evento.rawRef.record.htmlLink && (
-            <a
-              href={evento.rawRef.record.htmlLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full h-8 px-3 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.07] text-slate-300 hover:text-sky-300 text-xs font-medium flex items-center justify-center gap-1.5 transition"
-            >
-              <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>Abrir en Google Calendar</span>
-            </a>
+          {/* Puente de Productividad sobre Eventos Externos (REQ-CALENDARIO-04) */}
+          {(onCrearNotaReunionGCal || onConvertirGCalEnTarea) && (
+            <div className="grid grid-cols-2 gap-1.5">
+              {onCrearNotaReunionGCal && (
+                <button
+                  type="button"
+                  disabled={procesandoGcal}
+                  onClick={async () => {
+                    triggerHaptic('light');
+                    setProcesandoGcal(true);
+                    try {
+                      await onCrearNotaReunionGCal(evento);
+                    } finally {
+                      setProcesandoGcal(false);
+                    }
+                  }}
+                  className="min-h-[40px] md:min-h-[32px] px-2 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-200 text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 disabled:opacity-50"
+                >
+                  <FileText className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">Nota de reunión</span>
+                </button>
+              )}
+              {onConvertirGCalEnTarea && (
+                <button
+                  type="button"
+                  disabled={procesandoGcal}
+                  onClick={async () => {
+                    triggerHaptic('light');
+                    setProcesandoGcal(true);
+                    try {
+                      await onConvertirGCalEnTarea(evento);
+                    } finally {
+                      setProcesandoGcal(false);
+                    }
+                  }}
+                  className="min-h-[40px] md:min-h-[32px] px-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-200 hover:text-sky-200 text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 disabled:opacity-50"
+                >
+                  <CheckSquare className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">Convertir en tarea</span>
+                </button>
+              )}
+            </div>
           )}
+
+          {/* Reprogramación Express también para externo_gcal (REQ-CALENDARIO-04) */}
+          {esReprogramable && onReprogramarRapido && !editandoGcal && (
+            <div className="pt-2 border-t border-white/[0.06] space-y-2">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500">
+                Reprogramación rápida
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    onReprogramarRapido(
+                      evento,
+                      calcularFechaManana(evento.fecha),
+                      evento.horaInicio || '09:00'
+                    );
+                  }}
+                  className="min-h-[44px] md:min-h-[28px] px-2.5 rounded-lg bg-white/[0.04] hover:bg-sky-500/15 border border-white/[0.08] text-slate-200 text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer active:scale-95"
+                >
+                  <ArrowRight className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Mañana</span>
+                </button>
+                {!evento.allDay && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      const siguiente = sumarUnaHoraBloque(
+                        evento.horaInicio || '09:00',
+                        evento.duracionMinutos ?? 60
+                      );
+                      onReprogramarRapido(evento, evento.fecha, siguiente.horaInicio);
+                    }}
+                    className="min-h-[44px] md:min-h-[28px] px-2.5 rounded-lg bg-white/[0.04] hover:bg-sky-500/15 border border-white/[0.08] text-slate-200 text-[11px] font-mono tabular-nums font-medium inline-flex items-center gap-1 transition cursor-pointer active:scale-95"
+                  >
+                    <Clock className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>+1h</span>
+                  </button>
+                )}
+                {!evento.allDay && proximoHuecoLibre && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      onReprogramarRapido(evento, evento.fecha, proximoHuecoLibre.horaInicio);
+                    }}
+                    className="min-h-[44px] md:min-h-[28px] px-2.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer active:scale-95"
+                  >
+                    <Sparkles className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Hueco libre</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setMostrarSelectorHora((prev) => !prev);
+                  }}
+                  className="min-h-[44px] md:min-h-[28px] px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer active:scale-95"
+                >
+                  <CalendarPlus className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Elegir hora</span>
+                </button>
+              </div>
+              {mostrarSelectorHora && (
+                <div className="pt-1 flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={fechaManual}
+                    onChange={(e) => setFechaManual(e.target.value)}
+                    aria-label="Nueva fecha evento Google Calendar"
+                    className="flex-1 min-w-[118px] min-h-[40px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
+                  />
+                  <input
+                    type="time"
+                    value={horaManual}
+                    onChange={(e) => setHoraManual(e.target.value)}
+                    aria-label="Nueva hora evento Google Calendar"
+                    className="w-24 min-h-[40px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!fechaManual) return;
+                      triggerHaptic('light');
+                      onReprogramarRapido(evento, fechaManual, horaManual || '09:00');
+                    }}
+                    className="min-h-[40px] md:min-h-[30px] px-3 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-200 text-xs font-semibold transition cursor-pointer"
+                  >
+                    Aplicar
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Edición Inline Compacta para externo_gcal */}
+          {editandoGcal && onEditarEventoGCal && (
+            <div className="pt-2 border-t border-white/[0.06] space-y-2">
+              <input
+                type="text"
+                value={gcalTituloEdit}
+                onChange={(e) => setGcalTituloEdit(e.target.value)}
+                placeholder="Título del evento..."
+                aria-label="Título del evento Google Calendar"
+                className="w-full min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] focus:border-sky-500/60 rounded-lg px-2.5 text-xs text-slate-100 focus:outline-none"
+              />
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="date"
+                  value={gcalFechaEdit}
+                  onChange={(e) => setGcalFechaEdit(e.target.value)}
+                  aria-label="Fecha evento Google Calendar"
+                  className="w-full min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
+                />
+                {!evento.allDay && (
+                  <input
+                    type="time"
+                    value={gcalHoraEdit}
+                    onChange={(e) => setGcalHoraEdit(e.target.value)}
+                    aria-label="Hora evento Google Calendar"
+                    className="w-full min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
+                  />
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {!evento.allDay && (
+                  <div className="relative w-24 shrink-0">
+                    <input
+                      type="number"
+                      min="15"
+                      max="480"
+                      step="15"
+                      value={gcalDuracionEdit}
+                      onChange={(e) => setGcalDuracionEdit(Math.max(15, Number(e.target.value) || 60))}
+                      aria-label="Duración en minutos"
+                      className="w-full min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] rounded-lg pl-2 pr-6 text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
+                    />
+                    <span className="absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[10px] text-slate-500 pointer-events-none">
+                      m
+                    </span>
+                  </div>
+                )}
+                <input
+                  type="text"
+                  value={gcalUbicacionEdit}
+                  onChange={(e) => setGcalUbicacionEdit(e.target.value)}
+                  placeholder="Ubicación (opcional)"
+                  aria-label="Ubicación del evento"
+                  className="flex-1 min-w-0 min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setEditandoGcal(false)}
+                  className="min-h-[36px] md:min-h-[28px] px-2.5 rounded-lg bg-white/[0.04] text-slate-300 text-xs font-medium cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={procesandoGcal || !gcalTituloEdit.trim() || !gcalFechaEdit}
+                  onClick={async () => {
+                    if (evento.rawRef.kind !== 'externo_gcal') return;
+                    setProcesandoGcal(true);
+                    try {
+                      const ok = await onEditarEventoGCal(evento.rawRef.record.id, {
+                        titulo: gcalTituloEdit.trim(),
+                        fecha: gcalFechaEdit,
+                        horaInicio: evento.allDay ? undefined : gcalHoraEdit,
+                        duracionMinutos: evento.allDay ? undefined : gcalDuracionEdit,
+                        allDay: evento.allDay,
+                        ubicacion: gcalUbicacionEdit,
+                        etag: evento.rawRef.record.etag
+                      });
+                      if (ok) {
+                        setEditandoGcal(false);
+                        onClose();
+                      }
+                    } finally {
+                      setProcesandoGcal(false);
+                    }
+                  }}
+                  className="min-h-[36px] md:min-h-[28px] px-3 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-200 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {procesandoGcal ? 'Guardando...' : 'Guardar'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Barra inferior: Editar, Eliminar (confirmación segura) y Abrir en Google Calendar */}
+          <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
+            {confirmandoEliminarGcal && onEliminarEventoGCal ? (
+              <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-rose-200">¿Eliminar de Google Calendar?</span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmandoEliminarGcal(false)}
+                    className="h-7 px-2 rounded-md bg-white/[0.06] text-slate-300 text-[11px] cursor-pointer"
+                  >
+                    No
+                  </button>
+                  <button
+                    type="button"
+                    disabled={procesandoGcal}
+                    onClick={async () => {
+                      if (evento.rawRef.kind !== 'externo_gcal') return;
+                      setProcesandoGcal(true);
+                      try {
+                        const ok = await onEliminarEventoGCal(evento.rawRef.record.id);
+                        if (ok) onClose();
+                      } finally {
+                        setProcesandoGcal(false);
+                      }
+                    }}
+                    className="h-7 px-2.5 rounded-md bg-rose-500/25 hover:bg-rose-500/35 border border-rose-500/40 text-rose-100 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {procesandoGcal ? '...' : 'Sí, eliminar'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                {onEditarEventoGCal && !editandoGcal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      setEditandoGcal(true);
+                    }}
+                    className="flex-1 min-h-[38px] md:min-h-[30px] px-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-200 text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Editar</span>
+                  </button>
+                )}
+                {onEliminarEventoGCal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      setConfirmandoEliminarGcal(true);
+                    }}
+                    className="min-h-[38px] md:min-h-[30px] px-2.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Eliminar</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {evento.rawRef.record.htmlLink && (
+              <a
+                href={evento.rawRef.record.htmlLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full h-8 px-3 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.07] text-slate-300 hover:text-sky-300 text-xs font-medium flex items-center justify-center gap-1.5 transition"
+              >
+                <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Abrir en Google Calendar</span>
+              </a>
+            )}
+          </div>
         </div>
       ) : (
         <div className="flex flex-col gap-1.5">
@@ -360,17 +786,162 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
             </button>
           </div>
 
+          {/* Reprogramación Express (1–2 Toques) (REQ-CALENDARIO-03) */}
+          {esReprogramable && onReprogramarRapido && (
+            <div className="pt-2 border-t border-white/[0.06] space-y-2">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500">
+                Reprogramación rápida
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    onReprogramarRapido(
+                      evento,
+                      calcularFechaManana(evento.fecha),
+                      evento.horaInicio || '09:00'
+                    );
+                  }}
+                  className="min-h-[44px] md:min-h-[28px] px-2.5 rounded-lg bg-white/[0.04] hover:bg-sky-500/15 border border-white/[0.08] hover:border-sky-500/35 text-slate-200 hover:text-sky-200 text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer active:scale-95"
+                >
+                  <ArrowRight className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Mañana</span>
+                </button>
+
+                {!evento.allDay && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      const siguiente = sumarUnaHoraBloque(
+                        evento.horaInicio || '09:00',
+                        evento.duracionMinutos ?? 60
+                      );
+                      onReprogramarRapido(evento, evento.fecha, siguiente.horaInicio);
+                    }}
+                    className="min-h-[44px] md:min-h-[28px] px-2.5 rounded-lg bg-white/[0.04] hover:bg-sky-500/15 border border-white/[0.08] hover:border-sky-500/35 text-slate-200 hover:text-sky-200 text-[11px] font-mono tabular-nums font-medium inline-flex items-center gap-1 transition cursor-pointer active:scale-95"
+                  >
+                    <Clock className="w-3 h-3 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>+1h</span>
+                  </button>
+                )}
+
+                {!evento.allDay && proximoHuecoLibre && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      onReprogramarRapido(evento, evento.fecha, proximoHuecoLibre.horaInicio);
+                    }}
+                    className="min-h-[44px] md:min-h-[28px] px-2.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer active:scale-95"
+                    title={`Mover a hueco libre ${proximoHuecoLibre.horaInicio}`}
+                  >
+                    <Sparkles className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Hueco libre</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setMostrarSelectorHora((prev) => !prev);
+                  }}
+                  aria-expanded={mostrarSelectorHora}
+                  className={`min-h-[44px] md:min-h-[28px] px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer active:scale-95 ${
+                    mostrarSelectorHora
+                      ? 'bg-sky-500/20 border-sky-500/40 text-sky-200'
+                      : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-slate-300'
+                  }`}
+                >
+                  <CalendarPlus className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Elegir hora</span>
+                </button>
+              </div>
+
+              {mostrarSelectorHora && (
+                <div className="pt-1 flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={fechaManual}
+                    onChange={(e) => setFechaManual(e.target.value)}
+                    aria-label="Nueva fecha"
+                    className="flex-1 min-w-[118px] min-h-[40px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] focus:border-sky-500/60 rounded-lg px-2 text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
+                  />
+                  <input
+                    type="time"
+                    value={horaManual}
+                    onChange={(e) => setHoraManual(e.target.value)}
+                    aria-label="Nueva hora"
+                    className="w-24 min-h-[40px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] focus:border-sky-500/60 rounded-lg px-2 text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!fechaManual) return;
+                      triggerHaptic('light');
+                      onReprogramarRapido(evento, fechaManual, horaManual || '09:00');
+                    }}
+                    className="min-h-[40px] md:min-h-[30px] px-3 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-200 text-xs font-semibold transition cursor-pointer active:scale-95"
+                  >
+                    Aplicar
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Devolver tarea agendada a "Por Agendar" (REQ-UX-CAL-05) */}
           {evento.rawRef.kind === 'tarea' && !evento.allDay && Boolean(evento.horaInicio) && onDevolverABacklog && (
             <button
               type="button"
-              onClick={() => onDevolverABacklog(evento)}
-              className="w-full h-7 px-2 rounded-lg bg-transparent hover:bg-white/[0.05] border border-transparent hover:border-white/[0.06] text-slate-400 hover:text-amber-300 text-[11px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer"
+              onClick={() => {
+                triggerHaptic('light');
+                onDevolverABacklog(evento);
+              }}
+              className="w-full min-h-[44px] md:min-h-[28px] px-2 rounded-lg bg-transparent hover:bg-white/[0.05] border border-transparent hover:border-white/[0.06] text-slate-400 hover:text-amber-300 text-[11px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer"
               title="Quitar horario y devolver esta tarea al panel Por Agendar"
             >
               <Inbox className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span>Devolver a Por Agendar</span>
+              <span>Por Agendar</span>
             </button>
+          )}
+        </div>
+      )}
+
+      {/* Sección colapsable compacta de Notas Vinculadas (REQ-CALENDARIO-05) */}
+      {vinculoNota && (
+        <div className="mt-2.5 pt-2 border-t border-white/[0.06]">
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('selection');
+              setNotasExpandido((prev) => !prev);
+            }}
+            aria-expanded={notasExpandido}
+            className="w-full min-h-[34px] px-2 rounded-lg hover:bg-white/[0.04] flex items-center justify-between text-[11px] font-medium text-slate-300 transition cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <FileText className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>Notas vinculadas</span>
+            </span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-slate-500 transition-transform ${
+                notasExpandido ? 'rotate-180 text-sky-400' : ''
+              }`}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+          </button>
+          {notasExpandido && (
+            <div className="mt-2 max-h-56 overflow-y-auto custom-scrollbar">
+              <SeccionNotasVinculadasModal
+                codigoEntidad={vinculoNota.codigo}
+                tipoEntidad={vinculoNota.tipo}
+                tituloEntidad={evento.titulo}
+              />
+            </div>
           )}
         </div>
       )}

@@ -105,7 +105,8 @@ function esEventoEditableEnGrilla(ev: CalendarEventItem): boolean {
     ev.entidad === 'actividad' ||
     ev.entidad === 'habito' ||
     ev.rawRef.kind === 'gasto' ||
-    ev.rawRef.kind === 'ingreso'
+    ev.rawRef.kind === 'ingreso' ||
+    ev.rawRef.kind === 'externo_gcal'
   );
 }
 
