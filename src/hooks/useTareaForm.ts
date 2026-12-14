@@ -56,7 +56,7 @@ export interface UseTareaFormProps {
   initialHoraFin?: string;
   initialDuracionMinutos?: number;
   initialDuracionHoras?: number;
-  onGuardado?: () => void;
+  onGuardado?: (tareaCodigo?: string) => void;
 }
 
 export type ModalTareaFlowProps = UseTareaFormProps;
@@ -729,7 +729,7 @@ export function useTareaForm({
         }
       }
 
-      if (onGuardado) onGuardado();
+      if (onGuardado) onGuardado(codTarFinal);
       onClose();
     } finally {
       guardandoRef.current = false;

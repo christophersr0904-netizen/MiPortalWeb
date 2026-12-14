@@ -27,7 +27,11 @@ interface RequestPayload {
     | 'clarificar_idea'
     | 'desglosar_wbs'
     | 'desglosar_tareas_paquete'
-    | 'arquitecto_proyecto_completo';
+    | 'arquitecto_proyecto_completo'
+    | 'resumir_nota'
+    | 'nota_a_checklist'
+    | 'extraer_tareas_nota'
+    | 'clasificar_idea';
   payload: Record<string, unknown>;
 }
 
@@ -170,7 +174,51 @@ ESQUEMA JSON OBLIGATORIO:
   ]
 }
 `;
+  },
+  resumir_nota: (p: Record<string, unknown>) => `
+Resume en español de forma ejecutiva y concisa (máximo 3-4 líneas o bullets en Markdown) la siguiente nota:
+- Título: "${leerCampoTexto(p, 'titulo')}"
+- Contenido:
+${leerCampoTexto(p, 'contenido', 'contenido_markdown')}
+
+Devuelve únicamente el resumen en Markdown conciso, sin saludos ni preámbulos.
+`,
+  nota_a_checklist: (p: Record<string, unknown>) => `
+Convierte la siguiente nota en un checklist accionable de 3 a 8 pasos concretos en español:
+- Título: "${leerCampoTexto(p, 'titulo')}"
+- Contenido:
+${leerCampoTexto(p, 'contenido', 'contenido_markdown')}
+
+Devuelve EXCLUSIVAMENTE un arreglo JSON válido de strings (sin texto adicional):
+["Paso concreto 1", "Paso concreto 2"]
+`,
+  extraer_tareas_nota: (p: Record<string, unknown>) => `
+Extrae entre 1 y 6 tareas concretas y ejecutables de la siguiente nota:
+- Título: "${leerCampoTexto(p, 'titulo')}"
+- Contenido:
+${leerCampoTexto(p, 'contenido', 'contenido_markdown')}
+
+Devuelve EXCLUSIVAMENTE un arreglo JSON válido con el esquema exacto:
+[
+  {
+    "titulo": "Acción concreta en infinitivo",
+    "prioridad": "P1" | "P2" | "P3" | "P4",
+    "fecha_sugerida": "YYYY-MM-DD"
   }
+]
+`,
+  clasificar_idea: (p: Record<string, unknown>) => `
+Clasifica la siguiente idea en el mejor destino de gestión personal ("TAREA", "PROYECTO", "HABITO" o "NOTA"):
+- Enunciado: "${leerCampoTexto(p, 'enunciado', 'titulo')}"
+- Contexto: "${leerCampoTexto(p, 'detalle', 'contexto')}"
+
+Devuelve EXCLUSIVAMENTE un objeto JSON válido con este formato exacto:
+{
+  "destino": "TAREA" | "PROYECTO" | "HABITO" | "NOTA",
+  "titulo_sugerido": "Título limpio y accionable",
+  "motivo": "Explicación breve en una sola oración (máx. 120 caracteres)"
+}
+`
 };
 
 Deno.serve(async (req: Request) => {

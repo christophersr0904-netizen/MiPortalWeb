@@ -1,10 +1,16 @@
-import React, { useEffect } from 'react';
-import { DollarSign, ArrowUpRight, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { DollarSign, ArrowUpRight, X, CreditCard } from 'lucide-react';
+
+export interface OpcionesPlanCuotasWishlist {
+  totalCuotas: number;
+  entidadFinanciera: string;
+}
 
 interface ModalConvertirWishlistGastoProps {
   isOpen: boolean;
   onClose: () => void;
   onConfirmar: () => void;
+  onConfirmarCuotas?: (opciones: OpcionesPlanCuotasWishlist) => void;
   notaTitulo: string;
   moneda: string;
   costoEstimado: number;
@@ -14,10 +20,23 @@ export const ModalConvertirWishlistGasto: React.FC<ModalConvertirWishlistGastoPr
   isOpen,
   onClose,
   onConfirmar,
+  onConfirmarCuotas,
   notaTitulo,
   moneda,
   costoEstimado
 }) => {
+  const [modo, setModo] = useState<'GASTO' | 'CUOTAS'>('GASTO');
+  const [totalCuotas, setTotalCuotas] = useState<number>(3);
+  const [entidadFinanciera, setEntidadFinanciera] = useState<string>('Tarjeta / Cuotas');
+
+  useEffect(() => {
+    if (isOpen) {
+      setModo('GASTO');
+      setTotalCuotas(3);
+      setEntidadFinanciera('Tarjeta / Cuotas');
+    }
+  }, [isOpen]);
+
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -25,15 +44,29 @@ export const ModalConvertirWishlistGasto: React.FC<ModalConvertirWishlistGastoPr
         e.preventDefault();
         e.stopPropagation();
         onClose();
-      } else if (e.key === 'Enter') {
+      } else if (e.key === 'Enter' && modo === 'GASTO') {
         onConfirmar();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose, onConfirmar]);
+  }, [isOpen, onClose, onConfirmar, modo]);
 
   if (!isOpen) return null;
+
+  const cuotasSeguras = Math.max(2, Math.min(36, Math.round(totalCuotas) || 2));
+  const montoPorCuota = cuotasSeguras > 0 ? costoEstimado / cuotasSeguras : costoEstimado;
+
+  const handleAccionPrincipal = () => {
+    if (modo === 'CUOTAS' && onConfirmarCuotas) {
+      onConfirmarCuotas({
+        totalCuotas: cuotasSeguras,
+        entidadFinanciera: entidadFinanciera.trim() || 'Tarjeta / Cuotas'
+      });
+      return;
+    }
+    onConfirmar();
+  };
 
   return (
     <div
@@ -45,17 +78,23 @@ export const ModalConvertirWishlistGasto: React.FC<ModalConvertirWishlistGastoPr
     >
       <div
         id="modal-convertir-wishlist-card"
-        className="w-full max-w-md bg-[#0D1526] border border-emerald-500/40 rounded-t-3xl sm:rounded-2xl p-5 shadow-[0_10px_35px_-5px_rgba(2,6,23,0.9),0_0_20px_rgba(16,185,129,0.15)] transform-gpu transition-[transform,opacity] duration-200 ease-out space-y-4 text-slate-100 select-none relative"
+        className="w-full max-w-md bg-[#0D1526] border border-emerald-500/40 rounded-t-3xl sm:rounded-2xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 shadow-[0_10px_35px_-5px_rgba(2,6,23,0.9),0_0_20px_rgba(16,185,129,0.15)] transform-gpu transition-[transform,opacity] duration-200 ease-out space-y-4 text-slate-100 select-none relative"
       >
         <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto -mt-1 mb-2 block sm:hidden shrink-0" />
         {/* Cabecera con Ícono */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 shrink-0 shadow-sm">
-              <DollarSign className="w-5 h-5" strokeWidth={2} />
+              {modo === 'CUOTAS' ? (
+                <CreditCard className="w-5 h-5" strokeWidth={1.75} />
+              ) : (
+                <DollarSign className="w-5 h-5" strokeWidth={1.75} />
+              )}
             </span>
             <div>
-              <h3 className="font-bold text-sm text-white">Convertir Deseo en Gasto</h3>
+              <h3 className="font-bold text-sm text-white">
+                {modo === 'CUOTAS' ? 'Crear Plan de Cuotas' : 'Convertir Deseo en Gasto'}
+              </h3>
               <span className="text-[11px] font-mono tabular-nums text-emerald-400 font-semibold">
                 Wishlist • Registro Financiero
               </span>
@@ -71,18 +110,87 @@ export const ModalConvertirWishlistGasto: React.FC<ModalConvertirWishlistGastoPr
           </button>
         </div>
 
+        {/* Selector de Destino: Gasto Directo vs Plan de Cuotas */}
+        {onConfirmarCuotas && (
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#040711] border border-slate-800/70">
+            <button
+              type="button"
+              onClick={() => setModo('GASTO')}
+              className={`min-h-[38px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                modo === 'GASTO'
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              <DollarSign className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Gasto Único</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setModo('CUOTAS')}
+              className={`min-h-[38px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                modo === 'CUOTAS'
+                  ? 'bg-sky-500/20 text-sky-300 border border-sky-500/35'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              <CreditCard className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Plan de Cuotas</span>
+            </button>
+          </div>
+        )}
+
         {/* Mensaje de Confirmación Contextual */}
-        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-3 space-y-2 text-xs text-slate-300">
-          <p className="font-semibold text-slate-200 line-clamp-2">
-            {notaTitulo}
-          </p>
-          <p className="text-slate-400 text-xs leading-relaxed">
-            Se registrará una transacción de gasto real en el Tablero de Finanzas por un importe de:{' '}
-            <b className="text-emerald-400 font-mono tabular-nums text-sm">
-              {moneda} {costoEstimado.toFixed(2)}
-            </b>
-            . La nota se marcará automáticamente como conseguida.
-          </p>
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-3 space-y-2.5 text-xs text-slate-300">
+          <p className="font-semibold text-slate-200 line-clamp-2">{notaTitulo}</p>
+
+          {modo === 'GASTO' ? (
+            <p className="text-slate-400 text-xs leading-relaxed">
+              Se registrará un gasto real vinculado a esta nota en Finanzas por:{' '}
+              <b className="text-emerald-400 font-mono tabular-nums text-sm">
+                {moneda} {costoEstimado.toFixed(2)}
+              </b>
+              . La Wishlist se marcará como conseguida.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[11px] text-slate-400 block">N.° de Cuotas</span>
+                  <input
+                    type="number"
+                    min={2}
+                    max={36}
+                    value={totalCuotas}
+                    onChange={(e) => setTotalCuotas(Number(e.target.value))}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[#040711] border border-slate-700/70 focus:border-sky-500/60 font-mono tabular-nums text-xs text-slate-100 outline-none"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[11px] text-slate-400 block">Entidad / Tarjeta</span>
+                  <input
+                    type="text"
+                    value={entidadFinanciera}
+                    onChange={(e) => setEntidadFinanciera(e.target.value)}
+                    placeholder="Ej. BCP Visa"
+                    className="w-full h-9 px-2.5 rounded-lg bg-[#040711] border border-slate-700/70 focus:border-sky-500/60 text-xs text-slate-100 outline-none"
+                  />
+                </label>
+              </div>
+              <p className="text-slate-400 text-xs leading-relaxed">
+                Se crearán{' '}
+                <b className="text-sky-300 font-mono tabular-nums">{cuotasSeguras} cuotas</b> de{' '}
+                <b className="text-sky-300 font-mono tabular-nums">
+                  {moneda} {montoPorCuota.toFixed(2)}
+                </b>{' '}
+                cada una (total{' '}
+                <span className="font-mono tabular-nums">
+                  {moneda} {costoEstimado.toFixed(2)}
+                </span>
+                ).
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Botonera de Acción */}
@@ -90,21 +198,24 @@ export const ModalConvertirWishlistGasto: React.FC<ModalConvertirWishlistGastoPr
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-1.5 rounded-xl border border-slate-700/80 bg-slate-900/80 hover:bg-slate-800 text-slate-300 hover:text-white text-xs font-semibold transition active:scale-95 cursor-pointer"
+            className="min-h-[40px] px-3.5 rounded-xl border border-slate-700/80 bg-slate-900/80 hover:bg-slate-800 text-slate-300 hover:text-white text-xs font-semibold transition active:scale-95 cursor-pointer"
           >
             Cancelar
           </button>
           <button
             type="button"
-            onClick={onConfirmar}
-            className="px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition-[transform,box-shadow] duration-150 shadow-[0_0_12px_rgba(16,185,129,0.3)] active:scale-95 flex items-center gap-1.5 cursor-pointer"
+            onClick={handleAccionPrincipal}
+            className={`min-h-[40px] px-4 rounded-xl text-slate-950 font-bold text-xs transition-[transform,box-shadow] duration-150 active:scale-95 flex items-center gap-1.5 cursor-pointer ${
+              modo === 'CUOTAS'
+                ? 'bg-sky-400 hover:bg-sky-300 shadow-[0_0_12px_rgba(56,189,248,0.3)]'
+                : 'bg-emerald-500 hover:bg-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.3)]'
+            }`}
           >
-            <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={2.5} />
-            <span>Registrar Gasto</span>
+            <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={2.25} />
+            <span>{modo === 'CUOTAS' ? 'Crear Plan de Cuotas' : 'Registrar Gasto'}</span>
           </button>
         </div>
       </div>
     </div>
   );
 };
-

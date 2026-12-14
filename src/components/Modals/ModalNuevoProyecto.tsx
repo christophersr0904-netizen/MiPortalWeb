@@ -52,6 +52,8 @@ interface ModalNuevoProyectoProps {
   onCerrar: () => void;
   onProyectoCreado?: (proyectoCodigo: string) => void;
   proyectoAEditarId?: string | null;
+  initialNombre?: string;
+  initialDescripcion?: string;
 }
 
 interface HitoWizItem {
@@ -88,7 +90,9 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
   abierto,
   onCerrar,
   onProyectoCreado,
-  proyectoAEditarId
+  proyectoAEditarId,
+  initialNombre,
+  initialDescripcion
 }) => {
   // Bloqueo incondicional de scroll de fondo según abierto
   useBodyScrollLock(abierto);
@@ -286,8 +290,8 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
         const hoy = formatFechaIsoLocal(new Date());
         setFechaInicioPlan(hoy);
         setFechaFinPlan('');
-        setNombreProyecto('');
-        setDescripcion('');
+        setNombreProyecto(initialNombre?.trim() || '');
+        setDescripcion(initialDescripcion?.trim() || '');
         setEstadoProyecto('02_Planificado');
         setEstadoPartida('Cero Absoluto (Greenfield)');
         setPerfilEjecutor('Ejecutor Directo');
@@ -311,7 +315,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
         setTabActiva('datos');
       }
     }
-  }, [abierto, proyectoAEditarId]);
+  }, [abierto, proyectoAEditarId, initialNombre, initialDescripcion]);
 
   // Arquitecto IA: invocación real con streaming + validación interactiva
   const lanzarArquitectoIA = (instruccionRefinamiento?: string) => {

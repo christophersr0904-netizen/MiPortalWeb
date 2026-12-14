@@ -25,7 +25,7 @@ export async function crearNota(datos: Partial<NotaRecord>): Promise<NotaRecord>
     titulo: (datos.titulo || 'Nueva Nota').trim(),
     contenido_markdown: datos.contenido_markdown || '',
     tipo_nota: datos.tipo_nota || 'MODULAR',
-    block_nombre: datos.block_nombre || 'Inbox',
+    block_nombre: datos.block_nombre?.trim() || '',
     color_tema: datos.color_tema || 'slate',
     es_fijada: Boolean(datos.es_fijada),
     checklists_json: datos.checklists_json || [],
@@ -51,7 +51,7 @@ export async function crearNota(datos: Partial<NotaRecord>): Promise<NotaRecord>
 export async function actualizarNota(id: string, cambios: Partial<NotaRecord>): Promise<NotaRecord> {
   const actual = await db.notas.get(id);
   const nowIso = new Date().toISOString();
-  const versionActual = Math.max(1, Number((actual as any)?.version) || 1);
+  const versionActual = Math.max(1, Number(actual?.version) || 1);
 
   const updates: Partial<NotaRecord> & { version: number; sync_status: 'pending'; updated_at: string } = {
     ...cambios,

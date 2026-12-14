@@ -4,7 +4,10 @@ import { db, obtenerConfiguracion, guardarConfiguracion } from '../../db/db';
 import type { NotaRecord, WishlistMeta, CuadernoMeta } from '../../types';
 import { SidebarCuadernos, CarruselCuadernosMovil, type SubFiltroRapido } from './SidebarCuadernos';
 import { ModalCrearCuaderno } from './ModalCrearCuaderno';
-import { ModalConvertirWishlistGasto } from '../Modals/ModalConvertirWishlistGasto';
+import {
+  ModalConvertirWishlistGasto,
+  type OpcionesPlanCuotasWishlist
+} from '../Modals/ModalConvertirWishlistGasto';
 import { normalizeNota } from '../../utils/entityNormalizer';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import { TarjetaNota } from './TarjetaNota';
@@ -34,8 +37,16 @@ import {
 import { useUndoDelete } from '../../hooks/useUndoDelete';
 import { crearNota, actualizarNota, eliminarNota } from '../../services/notasService';
 import { crearGasto } from '../../services/gastosService';
+import { crearCuota } from '../../services/cuotasService';
 import { syncManager } from '../../services/syncManager';
 import { generateSafeUUID } from '../../utils/uuidGenerator';
+import {
+  convertirAPen,
+  DEFAULT_TIPO_CAMBIO,
+  TIPO_CAMBIO_CONFIG_KEY,
+  type TipoCambioConfig
+} from '../../utils/finanzasHelpers';
+import { obtenerFechaLocalIsoHoy } from '../../utils/wishlistFinanzasHelpers';
 
 const CUADERNOS_PREDETERMINADOS = ['General', 'Proyectos', 'Personal', 'Ideas'] as const;
 
@@ -296,31 +307,97 @@ export const VisorNotas: React.FC = () => {
     if (!notaParaConvertirGasto) return;
     const costoEstimado = Number(notaParaConvertirGasto.wishlist_json?.costoEstimado || 0);
     const moneda = notaParaConvertirGasto.wishlist_json?.moneda || 'PEN';
-    const nowIso = new Date().toISOString();
-    const montoPen = moneda === 'USD' ? costoEstimado * 3.75 : costoEstimado;
+    const tcConfig = await obtenerConfiguracion<TipoCambioConfig>(
+      TIPO_CAMBIO_CONFIG_KEY,
+      DEFAULT_TIPO_CAMBIO
+    );
+    const tcUsd = Number(tcConfig?.usd) > 0 ? Number(tcConfig.usd) : DEFAULT_TIPO_CAMBIO.usd;
+    const tcEur = Number(tcConfig?.eur) > 0 ? Number(tcConfig.eur) : DEFAULT_TIPO_CAMBIO.eur;
+    const monedaNorm = String(moneda).toUpperCase();
+    const tcAplicado = monedaNorm === 'USD' ? tcUsd : monedaNorm === 'EUR' ? tcEur : 1;
+    const montoPen = convertirAPen(costoEstimado, moneda, tcUsd, tcEur);
+    const fechaLocal = obtenerFechaLocalIsoHoy();
 
-    await crearGasto({
-      tipo_origen: 'Personal',
+    const gastoCreado = await crearGasto({
+      tipo_origen: 'NOTA',
+      id_origen_vinculado: notaParaConvertirGasto.codigo_legado,
       categoria_gasto: 'Deseos / Wishlist',
-      fecha_gasto: nowIso.split('T')[0],
+      fecha_gasto: fechaLocal,
       descripcion_gasto: `Wishlist: ${notaParaConvertirGasto.titulo}`,
       moneda_original: moneda,
       monto_original: costoEstimado,
-      tipo_cambio: 3.75,
+      tipo_cambio: tcAplicado,
       monto_pen: montoPen,
       estado_pago: 'PAGADO'
     });
+
+    const enlacesPrevios = Array.isArray(notaParaConvertirGasto.enlaces_entidades_json)
+      ? notaParaConvertirGasto.enlaces_entidades_json
+      : [];
+    const yaVinculado = enlacesPrevios.some((e) => e.codigo === gastoCreado.codigo_legado);
+    const nuevosEnlaces = yaVinculado
+      ? enlacesPrevios
+      : [
+          ...enlacesPrevios,
+          {
+            tipo: 'GASTO' as const,
+            id_entidad: gastoCreado.id,
+            codigo: gastoCreado.codigo_legado,
+            titulo: gastoCreado.descripcion_gasto
+          }
+        ];
 
     await actualizarNota(notaParaConvertirGasto.id, {
       wishlist_json: {
         ...notaParaConvertirGasto.wishlist_json,
         montoRealGastado: costoEstimado,
+        comprado: true,
         estado: 'CONSEGUIDO'
-      }
+      },
+      enlaces_entidades_json: nuevosEnlaces
     });
 
+    mostrarToastCobalt(`Gasto ${gastoCreado.codigo_legado} vinculado a la nota`, 'success');
     setNotaParaConvertirGasto(null);
   }, [notaParaConvertirGasto]);
+
+  const handleConfirmarConvertirCuotas = useCallback(
+    async (opciones: OpcionesPlanCuotasWishlist) => {
+      if (!notaParaConvertirGasto) return;
+      const costoEstimado = Number(notaParaConvertirGasto.wishlist_json?.costoEstimado || 0);
+      const moneda = notaParaConvertirGasto.wishlist_json?.moneda || 'PEN';
+      const total = Math.max(2, Math.min(36, opciones.totalCuotas));
+      const montoCuota = Math.round((costoEstimado / total) * 100) / 100;
+      const hoy = new Date();
+
+      for (let i = 0; i < total; i++) {
+        const fechaCuota = new Date(hoy.getFullYear(), hoy.getMonth() + i, hoy.getDate());
+        await crearCuota({
+          id_credito_padre: notaParaConvertirGasto.codigo_legado,
+          entidad_financiera: `${opciones.entidadFinanciera} · ${notaParaConvertirGasto.titulo}`.slice(0, 80),
+          numero_cuota: i + 1,
+          total_cuotas: total,
+          monto_cuota: montoCuota,
+          moneda,
+          fecha_vencimiento: obtenerFechaLocalIsoHoy(fechaCuota),
+          estado_cuota: 'PENDIENTE'
+        });
+      }
+
+      await actualizarNota(notaParaConvertirGasto.id, {
+        wishlist_json: {
+          ...notaParaConvertirGasto.wishlist_json,
+          montoRealGastado: costoEstimado,
+          comprado: true,
+          estado: 'CONSEGUIDO'
+        }
+      });
+
+      mostrarToastCobalt(`Plan de ${total} cuotas creado desde Wishlist`, 'success');
+      setNotaParaConvertirGasto(null);
+    },
+    [notaParaConvertirGasto]
+  );
 
   // Catálogo unificado de blocks únicos proyectado reactivamente desde cuadernosMeta y notasRaw
   const bloquesUnicos = useMemo(() => {
@@ -490,6 +567,7 @@ export const VisorNotas: React.FC = () => {
                     cuaderno: undefined,
                     categoria: undefined,
                     updated_at: nowIso,
+                    version: (n.version || 1) + 1,
                     sync_status: 'pending'
                   } as unknown as Partial<NotaRecord>
                 }))
@@ -533,6 +611,7 @@ export const VisorNotas: React.FC = () => {
         version: (notaActual.version || 1) + 1,
         sync_status: 'pending'
       });
+      syncManager.syncPendingRecords().catch(() => {});
 
       const mensajeDestino = nuevoBlock ? `al cuaderno "${nuevoBlock}"` : 'a Notas Sueltas';
       mostrarToastCobalt(`Nota movida ${mensajeDestino}`, 'success');
@@ -632,11 +711,14 @@ export const VisorNotas: React.FC = () => {
 
     let wishlistPayload: WishlistMeta | undefined = undefined;
     if (quickTipo === 'wishlist' && quickWishlistCosto > 0) {
+      const nivelUpper = (quickWishlistNivel || 'Media').trim().toUpperCase();
+      const prioridadNormalizada: 'ALTA' | 'MEDIA' | 'BAJA' =
+        nivelUpper === 'ALTA' || nivelUpper === 'BAJA' ? nivelUpper : 'MEDIA';
       wishlistPayload = {
         costoEstimado: quickWishlistCosto,
         montoRealGastado: 0,
         moneda: quickWishlistMoneda,
-        prioridad: 'MEDIA',
+        prioridad: prioridadNormalizada,
         comprado: false,
         urlReferencia: quickWishlistEnlace,
         estado: 'DESEADO'
@@ -668,6 +750,7 @@ export const VisorNotas: React.FC = () => {
     setQuickTags([]);
     setQuickChecklistItems([]);
     setQuickWishlistCosto(0);
+    setQuickWishlistNivel('Media');
     setQuickWishlistEnlace('');
     setQuickExpanded(false);
 
@@ -855,12 +938,18 @@ export const VisorNotas: React.FC = () => {
                 </button>
 
                 {filtrosNotasAbiertos && (
-                  <div
-                    id="popover-filtros-unificados-notas"
-                    role="dialog"
-                    aria-label="Filtros de notas"
-                    className="absolute right-0 top-full mt-1.5 z-[9990] w-[352px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
-                  >
+                  <>
+                    <div
+                      aria-hidden="true"
+                      onClick={() => setFiltrosNotasAbiertos(false)}
+                      className="fixed inset-0 bg-black/60 z-[9997] md:hidden"
+                    />
+                    <div
+                      id="popover-filtros-unificados-notas"
+                      role="dialog"
+                      aria-label="Filtros de notas"
+                      className="fixed inset-x-0 bottom-0 z-[9998] rounded-t-2xl max-h-[82dvh] overflow-y-auto pb-[calc(16px+env(safe-area-inset-bottom))] md:absolute md:inset-x-auto md:bottom-auto md:right-0 md:top-full md:mt-1.5 md:z-[9990] md:w-[352px] md:max-w-[calc(100vw-24px)] md:rounded-xl md:max-h-none md:overflow-visible md:pb-3.5 bg-[#0B1221]/95 backdrop-blur-xl border-t md:border border-white/[0.08] shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
+                    >
                     {/* Cabecera del Popover */}
                     <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">
                       <div className="flex items-center gap-2 min-w-0">
@@ -1024,6 +1113,7 @@ export const VisorNotas: React.FC = () => {
                       </div>
                     </div>
                   </div>
+                  </>
                 )}
               </div>
 
@@ -1700,27 +1790,13 @@ export const VisorNotas: React.FC = () => {
         </div>
       </div>
 
-      {/* FAB Flotante Cobalt Exclusivo Móvil (REQ-UX-NOTAS-04) */}
-      <button
-        type="button"
-        id="fab-nueva-nota-movil"
-        onClick={() => {
-          setNotaEnEdicion(null);
-          setModalAbierto(true);
-        }}
-        aria-label="Nueva Nota"
-        title="Crear nueva nota"
-        className="fixed bottom-20 right-4 z-30 w-11 h-11 rounded-full bg-sky-500/90 hover:bg-sky-400 text-white shadow-lg shadow-sky-500/25 flex items-center justify-center md:hidden transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/80"
-      >
-        <Plus className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
-      </button>
-
       {/* Modal Declarativo Bento Único para Transacción de Deseo (Single Instance) */}
       {notaParaConvertirGasto && (
         <ModalConvertirWishlistGasto
           isOpen={true}
           onClose={() => setNotaParaConvertirGasto(null)}
           onConfirmar={handleConfirmarConvertirGasto}
+          onConfirmarCuotas={handleConfirmarConvertirCuotas}
           notaTitulo={notaParaConvertirGasto.titulo}
           costoEstimado={Number(notaParaConvertirGasto.wishlist_json?.costoEstimado || 0)}
           moneda={notaParaConvertirGasto.wishlist_json?.moneda || 'PEN'}

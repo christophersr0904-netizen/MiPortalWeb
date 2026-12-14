@@ -2792,6 +2792,7 @@ class SyncManager {
     try {
       const payloads = pendientes.map((p) => ({
         id: String(p.id),
+        user_id: p.user_id || this.currentUserId || DEFAULT_USER_ID,
         codigo_legado: p.codigo_legado ? String(p.codigo_legado) : String(p.id),
         valor: p.valor !== undefined && p.valor !== null ? p.valor : {},
         updated_at: p.updated_at || new Date().toISOString()

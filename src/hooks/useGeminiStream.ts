@@ -4,7 +4,11 @@ export type GeminiAction =
   | 'clarificar_idea'
   | 'desglosar_wbs'
   | 'desglosar_tareas_paquete'
-  | 'arquitecto_proyecto_completo';
+  | 'arquitecto_proyecto_completo'
+  | 'resumir_nota'
+  | 'nota_a_checklist'
+  | 'extraer_tareas_nota'
+  | 'clasificar_idea';
 export type StreamStatus = 'idle' | 'streaming' | 'completed' | 'error';
 
 export interface UseGeminiStreamReturn {
@@ -533,6 +537,72 @@ La iniciativa aborda la optimización de procesos mediante arquitectura modular.
 - [ ] Implementar validación topológica con Algoritmo de Kahn (P1 - Alta, 4h).
 - [ ] Diseñar el drawer interactivo con estética Cobalt Aerodynamic (P2 - Media, 3h).
 - [ ] Ejecutar auditoría de regresión sobre archivos legacy (P1 - Alta, 2h).`;
+  } else if (action === 'resumir_nota') {
+    const titulo = leerTextoPayload(payload, 'titulo') || 'Nota';
+    const contenido = leerTextoPayload(payload, 'contenido', 'contenido_markdown');
+    const primeraLinea = contenido.split('\n').map((l) => l.trim()).filter(Boolean)[0] || titulo;
+    contenidoMock = `- **Idea central:** ${titulo}.\n- **Punto clave:** ${primeraLinea.slice(0, 140)}.\n- **Acción sugerida:** Revisar acuerdos y convertir los pendientes críticos en tareas.`;
+  } else if (action === 'nota_a_checklist') {
+    const titulo = leerTextoPayload(payload, 'titulo') || 'Nota';
+    const lineas = leerTextoPayload(payload, 'contenido', 'contenido_markdown')
+      .split('\n')
+      .map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim())
+      .filter((l) => l.length > 3)
+      .slice(0, 5);
+    const items =
+      lineas.length > 0
+        ? lineas
+        : [
+            `Definir alcance de ${titulo}`,
+            'Revisar recursos y dependencias',
+            'Ejecutar entregable principal',
+            'Verificar cierre y documentar'
+          ];
+    contenidoMock = JSON.stringify(items, null, 2);
+  } else if (action === 'extraer_tareas_nota') {
+    const titulo = leerTextoPayload(payload, 'titulo') || 'Nota';
+    const hoyIso = sumarDiasIsoLocal(new Date().toISOString().slice(0, 10), 1);
+    const proxIso = sumarDiasIsoLocal(new Date().toISOString().slice(0, 10), 3);
+    contenidoMock = JSON.stringify(
+      [
+        {
+          titulo: `Ejecutar acción principal de: ${titulo.slice(0, 50)}`,
+          prioridad: 'P1',
+          fecha_sugerida: hoyIso
+        },
+        {
+          titulo: `Validar seguimiento y cierre de ${titulo.slice(0, 45)}`,
+          prioridad: 'P2',
+          fecha_sugerida: proxIso
+        }
+      ],
+      null,
+      2
+    );
+  } else if (action === 'clasificar_idea') {
+    const enunciado = leerTextoPayload(payload, 'enunciado', 'titulo') || 'Nueva idea';
+    const lower = enunciado.toLowerCase();
+    let destino: 'TAREA' | 'PROYECTO' | 'HABITO' | 'NOTA' = 'TAREA';
+    let motivo = 'Acción concreta ejecutable en uno o pocos pasos dentro del Kanban.';
+    if (/(diario|cada día|semanal|rutina|leer|correr|entrenar|hábito|habito)/.test(lower)) {
+      destino = 'HABITO';
+      motivo = 'Implica repetición periódica ideal para seguimiento en Hábitos.';
+    } else if (/(sistema|lanzar|rediseño|proyecto|plan|arquitectura|construir|app|web)/.test(lower)) {
+      destino = 'PROYECTO';
+      motivo = 'Requiere múltiples hitos, entregables y seguimiento de alcance.';
+    } else if (/(apunte|referencia|lista|resumen|libro|artículo|articulo|investigar)/.test(lower)) {
+      destino = 'NOTA';
+      motivo = 'Funciona mejor como documento de referencia estructurado en Notas.';
+    }
+    contenidoMock = JSON.stringify(
+      {
+        destino,
+        titulo_sugerido: enunciado.slice(0, 80),
+        motivo
+      },
+      null,
+      2
+    );
   } else {
     // action === 'desglosar_tareas_paquete'
     const nom = leerTextoPayload(payload, 'nombrePaquete') || 'Paquete de Trabajo';

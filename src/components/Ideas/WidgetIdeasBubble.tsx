@@ -33,11 +33,22 @@ import type { IdeaRecord, NotaRecord } from '../../types';
 import { syncManager } from '../../services/syncManager';
 import { generarCodigoCorrelativoSeguro } from '../../utils/entityNormalizer';
 import { useSpeechRecognition } from '../../hooks/useSpeechRecognition';
+import { obtenerAtajosHabilitados } from '../../hooks/useGlobalShortcuts';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import { generateSafeUUID } from '../../utils/uuidGenerator';
 import { useIdeasBubbleWindow } from '../../hooks/useIdeasBubbleWindow';
+import { marcarIdeaConvertida } from '../../utils/ideasConversionHelpers';
+import {
+  procesarArchivoAdjunto,
+  construirAdjuntoDesdeIdea
+} from '../../utils/adjuntosHelpers';
+import { LightboxAdjuntoModal } from '../Notas/LightboxAdjuntoModal';
+import type { AdjuntoDrive } from '../../types';
+import type { VistaGlobal } from '../Layout/HeaderMaestro';
 import VoicePill from '../VoicePill';
 import SpotlightCard from '../SpotlightCard';
+
+export { marcarIdeaConvertida };
 
 interface WidgetIdeasBubbleProps {
   onAbrirAsistenteIA?: () => void;
@@ -45,7 +56,7 @@ interface WidgetIdeasBubbleProps {
   onConvertirAProyecto?: (idea: { id: string; enunciado: string; detalle: string }) => void;
   onConvertirAHabito?: (idea: { id: string; enunciado: string; detalle: string }) => void;
   onConvertirANota?: (idea: { id: string; enunciado: string; detalle: string }) => void;
-  onNavegarVista?: (vista: any) => void;
+  onNavegarVista?: (vista: VistaGlobal) => void;
 }
 
 type TabIdeasVentana = 'inbox' | 'incubacion' | 'procesadas';
@@ -57,11 +68,6 @@ interface AdjuntoCapturaRapida {
   esImagen: boolean;
   dataUri: string;
 }
-
-const MAX_IMAGEN_ANCHO = 1280;
-const CALIDAD_COMPRESION_IMAGEN = 0.75;
-const LIMITE_IMAGEN_BYTES = 400 * 1024;
-const LIMITE_DOC_BYTES = 500 * 1024;
 
 function acortarNombreArchivo(nombre: string, maxLen: number = 22): string {
   if (nombre.length <= maxLen) return nombre;
@@ -85,78 +91,6 @@ function generarCodigoIdeaOffline(): string {
   const dd = String(now.getDate()).padStart(2, '0');
   const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
   return `IDE-${yy}${mm}${dd}-${rand}`;
-}
-
-function calcularBytesDataUri(dataUri: string): number {
-  const commaIdx = dataUri.indexOf(',');
-  const base64 = commaIdx >= 0 ? dataUri.slice(commaIdx + 1) : dataUri;
-  return Math.ceil((base64.length * 3) / 4);
-}
-
-function leerArchivoComoDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('No se pudo leer el archivo seleccionado.'));
-    reader.readAsDataURL(file);
-  });
-}
-
-async function comprimirImagenCanvas(file: File): Promise<{ dataUri: string; pesoBytes: number; tipoMime: string }> {
-  const objectUrl = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
-    ? URL.createObjectURL(file)
-    : null;
-  const srcUrl = objectUrl ?? (await leerArchivoComoDataUrl(file));
-
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const imagen = new Image();
-      imagen.onload = () => resolve(imagen);
-      imagen.onerror = () => reject(new Error('No se pudo decodificar la imagen.'));
-      imagen.src = srcUrl;
-    });
-
-    const natW = img.naturalWidth || img.width || 1;
-    const natH = img.naturalHeight || img.height || 1;
-    let escala = natW > MAX_IMAGEN_ANCHO ? MAX_IMAGEN_ANCHO / natW : 1;
-    let calidad = CALIDAD_COMPRESION_IMAGEN;
-    let outputMime = 'image/webp';
-    let dataUri = '';
-    let pesoBytes = 0;
-
-    for (let intento = 0; intento < 3; intento++) {
-      const targetW = Math.max(1, Math.round(natW * escala));
-      const targetH = Math.max(1, Math.round(natH * escala));
-      const canvas = document.createElement('canvas');
-      canvas.width = targetW;
-      canvas.height = targetH;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        throw new Error('Contexto Canvas 2D no disponible.');
-      }
-      ctx.drawImage(img, 0, 0, targetW, targetH);
-
-      dataUri = canvas.toDataURL('image/webp', calidad);
-      outputMime = 'image/webp';
-      if (!dataUri.startsWith('data:image/webp')) {
-        dataUri = canvas.toDataURL('image/jpeg', calidad);
-        outputMime = 'image/jpeg';
-      }
-
-      pesoBytes = calcularBytesDataUri(dataUri);
-      if (pesoBytes < LIMITE_IMAGEN_BYTES) {
-        break;
-      }
-      escala *= 0.78;
-      calidad = Math.max(0.5, calidad - 0.12);
-    }
-
-    return { dataUri, pesoBytes, tipoMime: outputMime };
-  } finally {
-    if (objectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-      URL.revokeObjectURL(objectUrl);
-    }
-  }
 }
 
 export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
@@ -514,10 +448,19 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
   const [guardandoEdicion, setGuardandoEdicion] = useState(false);
   const [confirmandoEliminarId, setConfirmandoEliminarId] = useState<string | null>(null);
 
-  // Atajos globales ejecutivos Ctrl+I / Alt+I para captura rápida (REQ-UI-31-HOTFIX)
+  // Atajos globales ejecutivos Ctrl+I / Alt+I para captura rápida blindados fuera de inputs (REQ-NOTAS-01)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.altKey) && !e.shiftKey && !e.metaKey && (e.key === 'i' || e.key === 'I')) {
+        if (!obtenerAtajosHabilitados()) return;
+        const target = e.target as HTMLElement | null;
+        const active = document.activeElement as HTMLElement | null;
+        const esEditable = (el: HTMLElement | null): boolean => {
+          if (!el) return false;
+          const tag = el.tagName;
+          return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+        };
+        if (esEditable(target) || esEditable(active)) return;
         e.preventDefault();
         togglePopover();
       }
@@ -691,7 +634,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
         titulo: tituloNota.trim() || 'Nota Rápida',
         contenido_markdown: contenidoFinal,
         tipo_nota: tieneChecklist ? 'CHECKLIST' : 'RAPIDA',
-        block_nombre: 'Inbox',
+        block_nombre: '',
         color_tema: 'emerald',
         color: 'emerald',
         es_fijada: false,
@@ -722,147 +665,123 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
     }
   };
 
-  // Convertir idea a Tarea
+  // Convertir idea a Tarea (solo marca CONVERTIDA tras confirmación de guardado en App.tsx)
   const handleConvertirATarea = async (idea: IdeaRecord) => {
     const enun = idea.enunciado_idea || '';
     const det = idea.detalle_contexto || '';
-    const nowIso = new Date().toISOString();
-
-    // Actualizar idea a CONVERTIDA
-    await db.ideas.update(idea.id, {
-      estado: 'CONVERTIDA',
-      entidad_convertida: 'Tarea',
-      updated_at: nowIso,
-      sync_status: 'pending'
-    });
 
     if (onConvertirATarea) {
       onConvertirATarea({ id: idea.id, enunciado: enun, detalle: det });
-    } else {
-      // Fallback: crear tarea directa en 02_Por_Hacer si no hay callback
-      const count = await db.tareas.count();
-      await db.tareas.add({
-        id: generateSafeUUID(),
-        user_id: '00000000-0000-0000-0000-000000000001',
-        codigo_legado: `TAR-${String(count + 1).padStart(3, '0')}`,
-        nombre_tarea_actividad: enun,
-        estado_tarea: '02_Por_Hacer',
-        notas_impedimentos: det,
-        prioridad_eisenhower: '02_P2_Media',
-        nivel_energia_requerido: 'Media_Operativa',
-        updated_at: nowIso,
-        sync_status: 'pending'
-      });
-      if (onNavegarVista) onNavegarVista('kanban');
+      return;
     }
 
+    // Fallback directo si no hay callback de modal
+    const nowIso = new Date().toISOString();
+    const tareaId = generateSafeUUID();
+    const codigoLegado = await generarCodigoCorrelativoSeguro(db.tareas, 'TAR', 3);
+    await db.tareas.add({
+      id: tareaId,
+      user_id: '00000000-0000-0000-0000-000000000001',
+      codigo_legado: codigoLegado,
+      nombre_tarea_actividad: enun,
+      estado_tarea: '02_Por_Hacer',
+      notas_impedimentos: det,
+      prioridad_eisenhower: '02_P2_Media',
+      nivel_energia_requerido: 'Media_Operativa',
+      updated_at: nowIso,
+      sync_status: 'pending'
+    });
+    await marcarIdeaConvertida(idea.id, 'TAREA', codigoLegado);
+    if (onNavegarVista) onNavegarVista('kanban');
     mostrarToastCobalt('Idea convertida en Tarea', 'success');
-    syncManager.sincronizarTodo().catch(() => { });
   };
 
-  // Convertir idea a Proyecto
+  // Convertir idea a Proyecto (solo marca CONVERTIDA tras confirmación de guardado en App.tsx)
   const handleConvertirAProyecto = async (idea: IdeaRecord) => {
     const enun = idea.enunciado_idea || '';
     const det = idea.detalle_contexto || '';
-    const nowIso = new Date().toISOString();
-
-    await db.ideas.update(idea.id, {
-      estado: 'CONVERTIDA',
-      entidad_convertida: 'Proyecto',
-      updated_at: nowIso,
-      sync_status: 'pending'
-    });
 
     if (onConvertirAProyecto) {
       onConvertirAProyecto({ id: idea.id, enunciado: enun, detalle: det });
-    } else {
-      const count = await db.proyectos.count();
-      await db.proyectos.add({
-        id: generateSafeUUID(),
-        user_id: '00000000-0000-0000-0000-000000000001',
-        codigo_legado: `PRO-${String(count + 1).padStart(3, '0')}`,
-        nombre_proyecto: enun,
-        tipo_iniciativa: 'Personal',
-        estado_proyecto: '01_Ideacion',
-        avance_real_pct: 0,
-        moneda_base: 'PEN',
-        presupuesto_tope: 1000,
-        costo_ejecutado_real_pen: 0,
-        costo_ejecutado_real_usd: 0,
-        north_star_okr: det,
-        updated_at: nowIso,
-        sync_status: 'pending'
-      });
-      if (onNavegarVista) onNavegarVista('portafolio');
+      return;
     }
 
-    mostrarToastCobalt('Idea convertida en Proyecto', 'success');
-    syncManager.sincronizarTodo().catch(() => { });
-  };
-
-  // Convertir idea a Hábito
-  const handleConvertirAHabito = async (idea: IdeaRecord) => {
-    const enun = idea.enunciado_idea || '';
-    const det = idea.detalle_contexto || '';
     const nowIso = new Date().toISOString();
-
-    await db.ideas.update(idea.id, {
-      estado: 'CONVERTIDA',
-      entidad_convertida: 'Hábito',
+    const proyId = generateSafeUUID();
+    const codigoLegado = await generarCodigoCorrelativoSeguro(db.proyectos, 'PRO', 3);
+    await db.proyectos.add({
+      id: proyId,
+      user_id: '00000000-0000-0000-0000-000000000001',
+      codigo_legado: codigoLegado,
+      nombre_proyecto: enun,
+      tipo_iniciativa: 'Personal',
+      estado_proyecto: '01_Ideacion',
+      avance_real_pct: 0,
+      moneda_base: 'PEN',
+      presupuesto_tope: 1000,
+      costo_ejecutado_real_pen: 0,
+      costo_ejecutado_real_usd: 0,
+      north_star_okr: det,
       updated_at: nowIso,
       sync_status: 'pending'
     });
+    await marcarIdeaConvertida(idea.id, 'PROYECTO', codigoLegado);
+    if (onNavegarVista) onNavegarVista('portafolio');
+    mostrarToastCobalt('Idea convertida en Proyecto', 'success');
+  };
+
+  // Convertir idea a Hábito (solo marca CONVERTIDA tras confirmación de guardado en App.tsx)
+  const handleConvertirAHabito = async (idea: IdeaRecord) => {
+    const enun = idea.enunciado_idea || '';
+    const det = idea.detalle_contexto || '';
 
     if (onConvertirAHabito) {
       onConvertirAHabito({ id: idea.id, enunciado: enun, detalle: det });
-    } else {
-      const count = await db.actividades_personales.count();
-      await db.actividades_personales.add({
-        id: generateSafeUUID(),
-        user_id: '00000000-0000-0000-0000-000000000001',
-        codigo_legado: `ACT-${String(count + 1).padStart(3, '0')}`,
-        nombre_actividad: enun,
-        estado: '01_Backlog',
-        categoria_vida: 'PERSONAL_DESCANSO',
-        tipo_compromiso: 'HABITUAL',
-        frecuencia_ciclo: 'DIARIA',
-        racha_actual: 0,
-        fecha_programada: new Date().toISOString().split('T')[0],
-        duracion_horas: 0.5,
-        agendado_calendar: 'No',
-        version: 1,
-        created_at: nowIso,
-        updated_at: nowIso,
-        sync_status: 'pending'
-      });
-      if (onNavegarVista) onNavegarVista('habitos');
+      return;
     }
 
+    const nowIso = new Date().toISOString();
+    const actId = generateSafeUUID();
+    const codigoLegado = await generarCodigoCorrelativoSeguro(db.actividades_personales, 'ACT', 3);
+    await db.actividades_personales.add({
+      id: actId,
+      user_id: '00000000-0000-0000-0000-000000000001',
+      codigo_legado: codigoLegado,
+      nombre_actividad: enun,
+      estado: '01_Backlog',
+      categoria_vida: 'PERSONAL_DESCANSO',
+      tipo_compromiso: 'HABITUAL',
+      frecuencia_ciclo: 'DIARIA',
+      racha_actual: 0,
+      fecha_programada: new Date().toISOString().split('T')[0],
+      duracion_horas: 0.5,
+      agendado_calendar: 'No',
+      version: 1,
+      created_at: nowIso,
+      updated_at: nowIso,
+      sync_status: 'pending'
+    });
+    await marcarIdeaConvertida(idea.id, 'HABITO', codigoLegado);
+    if (onNavegarVista) onNavegarVista('habitos');
     mostrarToastCobalt('Idea convertida en Hábito', 'success');
-    syncManager.sincronizarTodo().catch(() => { });
   };
 
-  // Convertir idea a Nota
+  // Convertir idea a Nota (correlativo seguro 5 dígitos + sin cuaderno fantasma 'Inbox')
   const handleConvertirANota = async (idea: IdeaRecord) => {
     const enun = idea.enunciado_idea || '';
     const det = idea.detalle_contexto || '';
     const nowIso = new Date().toISOString();
+    const notaId = generateSafeUUID();
+    const codigoLegado = await generarCodigoCorrelativoSeguro(db.notas, 'NOT', 5);
 
-    await db.ideas.update(idea.id, {
-      estado: 'CONVERTIDA',
-      entidad_convertida: 'Nota',
-      updated_at: nowIso,
-      sync_status: 'pending'
-    });
-
-    const count = await db.notas.count();
     await db.notas.add({
-      id: generateSafeUUID(),
+      id: notaId,
       user_id: '00000000-0000-0000-0000-000000000001',
-      codigo_legado: `NOT-${String(count + 1).padStart(3, '0')}`,
+      codigo_legado: codigoLegado,
       titulo: enun,
       contenido_markdown: det || enun,
       tipo_nota: 'TEXTO_LIBRE',
+      block_nombre: '',
       checklists_json: [],
       color_tema: 'indigo',
       es_fijada: false,
@@ -875,6 +794,8 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
       sync_status: 'pending'
     });
 
+    await marcarIdeaConvertida(idea.id, 'NOTA', codigoLegado);
+
     if (onConvertirANota) {
       onConvertirANota({ id: idea.id, enunciado: enun, detalle: det });
     } else if (onNavegarVista) {
@@ -882,7 +803,6 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
     }
 
     mostrarToastCobalt('Idea convertida en Nota', 'success');
-    syncManager.sincronizarTodo().catch(() => { });
   };
 
   // Alternar Incubación
@@ -992,49 +912,27 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
     }
   };
 
+  const [adjuntoLightbox, setAdjuntoLightbox] = useState<AdjuntoDrive | null>(null);
+
   const procesarArchivoSeleccionado = async (file: File) => {
     setProcesandoAdjunto(true);
     try {
-      const esImagen = file.type.startsWith('image/');
-      if (esImagen) {
-        const comprimido = await comprimirImagenCanvas(file);
-        const pesoKb = Math.max(1, Math.round(comprimido.pesoBytes / 1024));
-        if (comprimido.pesoBytes > LIMITE_IMAGEN_BYTES) {
-          mostrarToastCobalt(`Imagen pesada (${pesoKb}KB). Intenta con una foto más ligera (< 400KB).`, 'warning');
-          return;
-        }
-        setAdjunto({
-          nombre: file.name,
-          pesoKb,
-          tipoMime: comprimido.tipoMime,
-          esImagen: true,
-          dataUri: comprimido.dataUri
-        });
-        mostrarToastCobalt(`Imagen lista (${pesoKb}KB)`, 'success');
-        return;
-      }
-
-      const pesoKb = Math.max(1, Math.round(file.size / 1024));
-      if (file.size <= LIMITE_DOC_BYTES) {
-        const dataUri = await leerArchivoComoDataUrl(file);
-        setAdjunto({
-          nombre: file.name,
-          pesoKb,
-          tipoMime: file.type || 'application/octet-stream',
-          esImagen: false,
-          dataUri
-        });
-        mostrarToastCobalt(`Archivo adjuntado (${pesoKb}KB)`, 'success');
+      const procesado = await procesarArchivoAdjunto(file);
+      const pesoKb = Math.max(1, Math.round(procesado.pesoBytes / 1024));
+      setAdjunto({
+        nombre: procesado.adjunto.nombre,
+        pesoKb,
+        tipoMime: procesado.adjunto.mimeType || 'application/octet-stream',
+        esImagen: procesado.esImagen,
+        dataUri: procesado.adjunto.url
+      });
+      if (procesado.degradadoAMeta) {
+        mostrarToastCobalt(`Archivo > 450KB (${pesoKb}KB): se adjuntó referencia de metadata`, 'info');
       } else {
-        const metadataRef = `meta://adjunto?name=${encodeURIComponent(file.name)}&size=${file.size}&type=${encodeURIComponent(file.type || 'application/octet-stream')}`;
-        setAdjunto({
-          nombre: file.name,
-          pesoKb,
-          tipoMime: file.type || 'application/octet-stream',
-          esImagen: false,
-          dataUri: metadataRef
-        });
-        mostrarToastCobalt(`Archivo > 500KB (${pesoKb}KB): se adjuntó referencia de metadata`, 'info');
+        mostrarToastCobalt(
+          procesado.esImagen ? `Imagen lista (${pesoKb}KB)` : `Archivo adjuntado (${pesoKb}KB)`,
+          'success'
+        );
       }
     } catch (err) {
       console.error('Error al procesar archivo adjunto:', err);
@@ -1123,7 +1021,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
         id="widget-ideas-bubble-container"
         style={containerStyle}
         className={`${
-          !posicion || esMovil ? 'fixed bottom-20 right-3 md:bottom-6 md:right-6' : 'fixed'
+          !posicion || esMovil ? 'fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-3 md:bottom-6 md:right-6' : 'fixed'
         } z-[9990] select-none pointer-events-none`}
       >
         {/* POPOVER DE MICRO-CAPTURA MULTIMODAL CON SPOTLIGHTCARD SUTIL Y TRANSICIÓN VOLUMÉTRICA (REQ-UI-31-HOTFIX-2) */}
@@ -1563,8 +1461,8 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
           id="widget-ideas-pill"
           className="group flex items-center p-1 rounded-full bg-[#0D1526]/90 backdrop-blur-xl border border-slate-800/80 hover:border-sky-500/40 text-slate-200 shadow-sm hover:shadow-[0_0_15px_rgba(56,189,248,0.12)] transition-colors duration-200 select-none pointer-events-auto"
         >
-          {/* Botón Gestor Completo desplegable hacia la izquierda en Hover */}
-          <div className="max-w-0 opacity-0 overflow-hidden group-hover:max-w-xs group-hover:opacity-100 group-focus-within:max-w-xs group-focus-within:opacity-100 transition-[max-width,opacity] duration-300 ease-out flex items-center pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto">
+          {/* Botón Gestor Completo: accesible táctilmente en móvil y Hover-Reveal en Desktop */}
+          <div className="max-w-xs opacity-100 pointer-events-auto md:max-w-0 md:opacity-0 md:pointer-events-none overflow-hidden md:group-hover:max-w-xs md:group-hover:opacity-100 md:group-hover:pointer-events-auto md:group-focus-within:max-w-xs md:group-focus-within:opacity-100 md:group-focus-within:pointer-events-auto transition-[max-width,opacity] duration-300 ease-out flex items-center">
             <button
               type="button"
               id="btn-widget-ideas-bubble"
@@ -1622,12 +1520,14 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
         <div
           id="ventana-flotante-ideas"
           style={ventanaStyle}
-          className="ideas-floating-window fixed z-[9995] rounded-3xl bg-[#0D1526]/95 backdrop-blur-2xl border border-slate-800/60 shadow-[0_25px_60px_-15px_rgba(2,6,23,0.9),0_0_20px_rgba(30,58,138,0.25)] select-none flex flex-col overflow-hidden transition-[box-shadow,border-color] duration-200 pointer-events-auto"
+          className={`ideas-floating-window fixed ${
+            ventanaMaximizada ? 'z-[10000] pb-[calc(64px+env(safe-area-inset-bottom))] md:pb-0' : 'z-[9995]'
+          } rounded-3xl bg-[#0D1526]/95 backdrop-blur-2xl border border-slate-800/60 shadow-[0_25px_60px_-15px_rgba(2,6,23,0.9),0_0_20px_rgba(30,58,138,0.25)] select-none flex flex-col overflow-hidden transition-[box-shadow,border-color] duration-200 pointer-events-auto`}
         >
           {/* Cabecera Arrastrable con Controles PIP */}
           <div
             id="ideas-floating-drag-header"
-            onMouseDown={handleMouseDownVentanaHeader}
+            onPointerDown={handleMouseDownVentanaHeader}
             className="p-3 px-4 border-b border-slate-800/60 flex items-center justify-between shrink-0 bg-[#040711]/40 cursor-grab active:cursor-grabbing select-none"
             title="Arrastrar ventana"
           >
@@ -1902,18 +1802,27 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                             </div>
                           )}
 
-                          {/* Indicador de adjunto o foto persistida */}
+                          {/* Indicador clickable de adjunto o foto persistida (abre Lightbox) */}
                           {idea.url_adjunto_drive && (
-                            <div className="flex items-center gap-1.5 text-[10px] font-mono text-sky-300 bg-sky-500/10 border border-sky-500/20 px-2 py-1 rounded-lg w-fit">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const adj = construirAdjuntoDesdeIdea(idea);
+                                if (adj) setAdjuntoLightbox(adj);
+                              }}
+                              className="flex items-center gap-1.5 text-[10px] font-mono text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 hover:border-sky-400/50 px-2 py-1 rounded-lg w-fit transition cursor-pointer"
+                              title="Abrir adjunto en visor"
+                            >
                               {idea.tipo_captura === 'FOTO' ? (
                                 <ImageIcon className="w-3 h-3 shrink-0" strokeWidth={1.75} />
                               ) : (
                                 <Paperclip className="w-3 h-3 shrink-0" strokeWidth={1.75} />
                               )}
                               <span>
-                                {idea.tipo_captura === 'FOTO' ? 'Imagen adjunta' : 'Archivo adjunto'}
+                                {idea.tipo_captura === 'FOTO' ? 'Ver imagen adjunta' : 'Abrir archivo adjunto'}
                               </span>
-                            </div>
+                            </button>
                           )}
 
                           {/* Badges de Estado o Entidad Convertida */}
@@ -2076,10 +1985,10 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
           )}
 
           {/* Resizable Corner Handle interactivo (REQ-IDEAS-UX-REFINEMENT-22) */}
-          {!ventanaMaximizada && !ventanaMinimizada && (
+          {!ventanaMaximizada && !ventanaMinimizada && !esMovil && (
             <div
               id="ideas-floating-resize-handle"
-              onMouseDown={handleMouseDownVentanaResize}
+              onPointerDown={handleMouseDownVentanaResize}
               className="absolute bottom-1 right-1 w-4 h-4 cursor-se-resize flex items-center justify-center text-slate-500 hover:text-sky-400 transition-colors select-none z-20"
               title="Redimensionar ventana"
             >
@@ -2095,6 +2004,12 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
           )}
         </div>
       )}
+      <LightboxAdjuntoModal
+        isOpen={adjuntoLightbox !== null}
+        adjuntos={adjuntoLightbox ? [adjuntoLightbox] : []}
+        indiceInicial={0}
+        onClose={() => setAdjuntoLightbox(null)}
+      />
     </>
   );
 };

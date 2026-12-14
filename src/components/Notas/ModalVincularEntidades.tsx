@@ -15,7 +15,10 @@ import {
   Target,
   DollarSign,
   Lightbulb,
-  Check
+  Check,
+  Flag,
+  CreditCard,
+  FileText
 } from 'lucide-react';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
 
@@ -32,7 +35,17 @@ interface ModalVincularEntidadesProps {
   notaId?: string;
 }
 
-type TabEntidad = 'PROYECTO' | 'TAREA' | 'HABITO' | 'META' | 'GASTO' | 'INGRESO' | 'IDEA';
+type TabEntidad =
+  | 'PROYECTO'
+  | 'HITO'
+  | 'TAREA'
+  | 'HABITO'
+  | 'META'
+  | 'GASTO'
+  | 'INGRESO'
+  | 'CUOTA'
+  | 'IDEA'
+  | 'NOTA';
 
 export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
   isOpen,
@@ -41,7 +54,8 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
   tipoEntidad,
   tituloEntidad,
   enlacesActuales,
-  onGuardarEnlaces
+  onGuardarEnlaces,
+  notaId
 }) => {
   // Estado para Modo A: Vincular nota existente o nueva a una tarjeta
   const [modoCrearNueva, setModoCrearNueva] = useState(false);
@@ -55,15 +69,25 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
     enlacesActuales || []
   );
 
-  // Queries reactivos a Dexie
-  const notasRaw = useLiveQuery(() => db.notas.toArray(), []) ?? [];
-  const proyectosRaw = useLiveQuery(() => db.proyectos.toArray(), []) ?? [];
-  const tareasRaw = useLiveQuery(() => db.tareas.toArray(), []) ?? [];
-  const actividadesRaw = useLiveQuery(() => db.actividades_personales.toArray(), []) ?? [];
-  const metasRaw = useLiveQuery(() => db.metas_planes.toArray(), []) ?? [];
-  const gastosRaw = useLiveQuery(() => db.gastos.toArray(), []) ?? [];
-  const ingresosRaw = useLiveQuery(() => db.ingresos.toArray(), []) ?? [];
-  const ideasRaw = useLiveQuery(() => db.ideas.toArray(), []) ?? [];
+  // Sincronización de seleccionadosLocal al abrir el modal (corrige estado obsoleto)
+  useEffect(() => {
+    if (isOpen) {
+      setSeleccionadosLocal(enlacesActuales || []);
+      setBusqueda('');
+    }
+  }, [isOpen, enlacesActuales]);
+
+  // Queries perezosos a Dexie (0 suscripciones activas cuando el modal está cerrado)
+  const notasRaw = useLiveQuery(async () => (isOpen ? await db.notas.toArray() : []), [isOpen]) ?? [];
+  const proyectosRaw = useLiveQuery(async () => (isOpen ? await db.proyectos.toArray() : []), [isOpen]) ?? [];
+  const hitosRaw = useLiveQuery(async () => (isOpen ? await db.hitos_wbs.toArray() : []), [isOpen]) ?? [];
+  const tareasRaw = useLiveQuery(async () => (isOpen ? await db.tareas.toArray() : []), [isOpen]) ?? [];
+  const actividadesRaw = useLiveQuery(async () => (isOpen ? await db.actividades_personales.toArray() : []), [isOpen]) ?? [];
+  const metasRaw = useLiveQuery(async () => (isOpen ? await db.metas_planes.toArray() : []), [isOpen]) ?? [];
+  const gastosRaw = useLiveQuery(async () => (isOpen ? await db.gastos.toArray() : []), [isOpen]) ?? [];
+  const ingresosRaw = useLiveQuery(async () => (isOpen ? await db.ingresos.toArray() : []), [isOpen]) ?? [];
+  const cuotasRaw = useLiveQuery(async () => (isOpen ? await db.cuotas.toArray() : []), [isOpen]) ?? [];
+  const ideasRaw = useLiveQuery(async () => (isOpen ? await db.ideas.toArray() : []), [isOpen]) ?? [];
 
   const esModoEntidad = Boolean(codigoEntidad && tipoEntidad);
 
@@ -162,6 +186,7 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
   return typeof document !== 'undefined'
     ? createPortal(
         <div
+          data-modal-notas-secundario="true"
           className="fixed inset-0 z-[100001] flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm transition-opacity duration-150"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
@@ -328,12 +353,15 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
               {(
                 [
                   { id: 'TAREA', label: 'Tareas', icon: CheckSquare },
+                  { id: 'PROYECTO', label: 'Proyectos', icon: FolderKanban },
+                  { id: 'HITO', label: 'Hitos WBS', icon: Flag },
                   { id: 'HABITO', label: 'Hábitos', icon: Flame },
                   { id: 'META', label: 'Meta / Plan', icon: Target },
-                  { id: 'PROYECTO', label: 'Proyectos', icon: FolderKanban },
                   { id: 'GASTO', label: 'Gastos', icon: DollarSign },
                   { id: 'INGRESO', label: 'Ingresos', icon: DollarSign },
-                  { id: 'IDEA', label: 'Ideas', icon: Lightbulb }
+                  { id: 'CUOTA', label: 'Cuotas', icon: CreditCard },
+                  { id: 'IDEA', label: 'Ideas', icon: Lightbulb },
+                  { id: 'NOTA', label: 'Notas', icon: FileText }
                 ] as const
               ).map((tab) => {
                 const Icon = tab.icon;
@@ -401,6 +429,13 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
                     titulo: p.nombre_proyecto || 'Proyecto sin nombre',
                     id_entidad: p.id
                   }));
+                } else if (tabActiva === 'HITO') {
+                  items = hitosRaw.map((h) => ({
+                    tipo: 'HITO',
+                    codigo: h.codigo_legado,
+                    titulo: h.nombre_elemento || 'Hito WBS',
+                    id_entidad: h.id
+                  }));
                 } else if (tabActiva === 'GASTO') {
                   items = gastosRaw.map((g) => ({
                     tipo: 'GASTO',
@@ -415,6 +450,13 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
                     titulo: i.descripcion_ingreso || 'Ingreso',
                     id_entidad: i.id
                   }));
+                } else if (tabActiva === 'CUOTA') {
+                  items = cuotasRaw.map((c) => ({
+                    tipo: 'CUOTA',
+                    codigo: c.codigo_legado,
+                    titulo: `${c.entidad_financiera || 'Cuota'} (${c.numero_cuota}/${c.total_cuotas})`,
+                    id_entidad: c.id
+                  }));
                 } else if (tabActiva === 'IDEA') {
                   items = ideasRaw.map((id) => ({
                     tipo: 'IDEA',
@@ -422,6 +464,15 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
                     titulo: id.enunciado_idea || 'Idea',
                     id_entidad: id.id
                   }));
+                } else if (tabActiva === 'NOTA') {
+                  items = notasRaw
+                    .filter((n) => (!notaId || n.id !== notaId) && (!codigoEntidad || n.codigo_legado !== codigoEntidad))
+                    .map((n) => ({
+                      tipo: 'NOTA',
+                      codigo: n.codigo_legado,
+                      titulo: n.titulo || 'Nota sin título',
+                      id_entidad: n.id
+                    }));
                 }
 
                 const filtrados = items.filter(

@@ -45,8 +45,8 @@ export interface UseIdeasBubbleWindowReturn {
   tamanoVentana: { width: number; height: number } | null;
   setTamanoVentana: Dispatch<SetStateAction<{ width: number; height: number } | null>>;
   ventanaStyle: CSSProperties;
-  handleMouseDownVentanaHeader: (e: React.MouseEvent) => void;
-  handleMouseDownVentanaResize: (e: React.MouseEvent) => void;
+  handleMouseDownVentanaHeader: (e: React.PointerEvent) => void;
+  handleMouseDownVentanaResize: (e: React.PointerEvent) => void;
 }
 
 /**
@@ -249,8 +249,9 @@ export function useIdeasBubbleWindow(): UseIdeasBubbleWindowReturn {
     !esMovil && posicion && typeof window !== 'undefined' && posicion.x < window.innerWidth / 2
   );
 
-  // Drag and Drop de la ventana de gestión
-  const handleMouseDownVentanaHeader = (e: React.MouseEvent) => {
+  // Drag and Drop de la ventana de gestión (PointerEvent + bloqueo seguro en móvil)
+  const handleMouseDownVentanaHeader = (e: React.PointerEvent) => {
+    if (esMovil) return;
     if ((e.target as HTMLElement).closest('button')) return;
     if (ventanaMaximizada) return;
 
@@ -269,7 +270,7 @@ export function useIdeasBubbleWindow(): UseIdeasBubbleWindowReturn {
       initialY: currentY
     };
 
-    const handleMouseMove = (moveEv: MouseEvent) => {
+    const handlePointerMove = (moveEv: PointerEvent) => {
       if (!ventanaDragRef.current) return;
       const dx = moveEv.clientX - ventanaDragRef.current.startX;
       const dy = moveEv.clientY - ventanaDragRef.current.startY;
@@ -292,26 +293,30 @@ export function useIdeasBubbleWindow(): UseIdeasBubbleWindowReturn {
       }
     };
 
-    const handleMouseUp = () => {
+    const handlePointerUp = () => {
       ventanaDragRef.current = null;
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
       ventanaDragCleanupRef.current = null;
     };
 
     ventanaDragCleanupRef.current = () => {
       ventanaDragRef.current = null;
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
       ventanaDragCleanupRef.current = null;
     };
 
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
   };
 
-  // Redimensionamiento de la ventana de gestión
-  const handleMouseDownVentanaResize = (e: React.MouseEvent) => {
+  // Redimensionamiento de la ventana de gestión (PointerEvent + bloqueo seguro en móvil)
+  const handleMouseDownVentanaResize = (e: React.PointerEvent) => {
+    if (esMovil) return;
     e.preventDefault();
     e.stopPropagation();
     if (ventanaMaximizada || ventanaMinimizada) return;
@@ -330,7 +335,7 @@ export function useIdeasBubbleWindow(): UseIdeasBubbleWindowReturn {
       initialH: currentH
     };
 
-    const handleMouseMove = (moveEv: MouseEvent) => {
+    const handlePointerMove = (moveEv: PointerEvent) => {
       if (!ventanaResizeRef.current) return;
       const dw = moveEv.clientX - ventanaResizeRef.current.startX;
       const dh = moveEv.clientY - ventanaResizeRef.current.startY;
@@ -352,22 +357,25 @@ export function useIdeasBubbleWindow(): UseIdeasBubbleWindowReturn {
       }
     };
 
-    const handleMouseUp = () => {
+    const handlePointerUp = () => {
       ventanaResizeRef.current = null;
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
       ventanaResizeCleanupRef.current = null;
     };
 
     ventanaResizeCleanupRef.current = () => {
       ventanaResizeRef.current = null;
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
       ventanaResizeCleanupRef.current = null;
     };
 
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
   };
 
   // Estilo reactivo de posición y tamaño de la ventana
@@ -377,10 +385,10 @@ export function useIdeasBubbleWindow(): UseIdeasBubbleWindowReturn {
         top: '16px',
         left: '16px',
         right: '16px',
-        bottom: '16px',
+        bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
         width: 'calc(100vw - 32px)',
-        height: 'calc(100vh - 32px)',
-        zIndex: 9995
+        height: 'calc(100dvh - 32px - env(safe-area-inset-bottom, 0px))',
+        zIndex: 10000
       }
     : ventanaMinimizada
     ? {

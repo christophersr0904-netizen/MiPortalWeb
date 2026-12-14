@@ -1,9 +1,55 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 
+interface SpeechRecognitionAlternativeLike {
+  readonly transcript: string;
+  readonly confidence?: number;
+}
+
+interface SpeechRecognitionResultLike {
+  readonly isFinal: boolean;
+  readonly length: number;
+  readonly [index: number]: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionResultListLike {
+  readonly length: number;
+  readonly [index: number]: SpeechRecognitionResultLike;
+}
+
+export interface SpeechRecognitionEventLike {
+  readonly results: SpeechRecognitionResultListLike;
+  readonly resultIndex?: number;
+}
+
+export interface SpeechRecognitionErrorEventLike {
+  readonly error: string;
+  readonly message?: string;
+}
+
+export interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onstart: (() => void) | null;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type SpeechRecognitionConstructorLike = new () => SpeechRecognitionLike;
+
+interface WindowWithSpeechRecognition extends Window {
+  SpeechRecognition?: SpeechRecognitionConstructorLike;
+  webkitSpeechRecognition?: SpeechRecognitionConstructorLike;
+}
+
 export interface UseSpeechRecognitionOptions {
   onTranscript: (texto: string, esFinal: boolean) => void;
   onError?: (error: string) => void;
-  /** Callback opcional invocado cuando se detecta inactividad vocal prolongada (VAD) */
+  /** Callback opcional invocado cuando se detecta inactividad vocal prolongada (VAD). Si es undefined, el dictado es continuo. */
   onSilenceTimeout?: () => void;
   /** Tiempo en milisegundos de silencio continuo antes de auto-detener (default: 2500ms) */
   silenceTimeoutMs?: number;
@@ -12,34 +58,44 @@ export interface UseSpeechRecognitionOptions {
 export interface UseSpeechRecognitionReturn {
   isListening: boolean;
   isSupported: boolean;
+  interimTranscript: string;
   startListening: () => void;
   stopListening: () => void;
   toggleListening: () => void;
 }
 
+function obtenerSpeechRecognitionCtor(): SpeechRecognitionConstructorLike | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as WindowWithSpeechRecognition;
+  return win.SpeechRecognition || win.webkitSpeechRecognition || null;
+}
+
 /**
- * Controlador de orquestación de la Web Speech API
+ * Controlador de orquestación de la Web Speech API (0 `any`)
  */
 export class SpeechRecognitionController {
-  private recognition: any = null;
+  private recognition: SpeechRecognitionLike | null = null;
   private onTranscript: (texto: string, esFinal: boolean) => void;
   private onError?: (error: string) => void;
   private onStateChange?: (isListening: boolean) => void;
+  private onInterimChange?: (interim: string) => void;
   private onSilenceTimeout?: () => void;
   private silenceTimeoutMs: number;
-  private silenceTimer: any = null;
+  private silenceTimer: ReturnType<typeof setTimeout> | null = null;
   public isListening = false;
 
   constructor(options: {
     onTranscript: (texto: string, esFinal: boolean) => void;
     onError?: (error: string) => void;
     onStateChange?: (isListening: boolean) => void;
+    onInterimChange?: (interim: string) => void;
     onSilenceTimeout?: () => void;
     silenceTimeoutMs?: number;
   }) {
     this.onTranscript = options.onTranscript;
     this.onError = options.onError;
     this.onStateChange = options.onStateChange;
+    this.onInterimChange = options.onInterimChange;
     this.onSilenceTimeout = options.onSilenceTimeout;
     this.silenceTimeoutMs = options.silenceTimeoutMs ?? 2500;
   }
@@ -59,21 +115,19 @@ export class SpeechRecognitionController {
   }
 
   private clearSilenceTimer(): void {
-    if (this.silenceTimer) {
+    if (this.silenceTimer !== null) {
       clearTimeout(this.silenceTimer);
       this.silenceTimer = null;
     }
   }
 
   public isSupported(): boolean {
-    if (typeof window === 'undefined') return false;
-    return Boolean(
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-    );
+    return obtenerSpeechRecognitionCtor() !== null;
   }
 
   public start(): void {
-    if (!this.isSupported()) {
+    const SpeechRecognitionClass = obtenerSpeechRecognitionCtor();
+    if (!SpeechRecognitionClass) {
       if (this.onError) {
         this.onError('Reconocimiento de voz no soportado en este navegador.');
       }
@@ -92,8 +146,6 @@ export class SpeechRecognitionController {
     }
 
     try {
-      const SpeechRecognitionClass =
-        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
       const rec = new SpeechRecognitionClass();
 
       rec.continuous = true;
@@ -104,11 +156,12 @@ export class SpeechRecognitionController {
 
       rec.onstart = () => {
         this.isListening = true;
+        if (this.onInterimChange) this.onInterimChange('');
         if (this.onStateChange) this.onStateChange(true);
         this.resetSilenceTimer();
       };
 
-      rec.onresult = (event: any) => {
+      rec.onresult = (event: SpeechRecognitionEventLike) => {
         this.resetSilenceTimer();
 
         let finalTranscript = '';
@@ -116,11 +169,17 @@ export class SpeechRecognitionController {
 
         for (let i = 0; i < event.results.length; i++) {
           const res = event.results[i];
+          const fragmento = res[0]?.transcript?.trim() || '';
+          if (!fragmento) continue;
           if (res.isFinal) {
-            finalTranscript += (finalTranscript ? ' ' : '') + res[0].transcript.trim();
+            finalTranscript += (finalTranscript ? ' ' : '') + fragmento;
           } else {
-            interimTranscript += (interimTranscript ? ' ' : '') + res[0].transcript.trim();
+            interimTranscript += (interimTranscript ? ' ' : '') + fragmento;
           }
+        }
+
+        if (this.onInterimChange) {
+          this.onInterimChange(interimTranscript);
         }
 
         const textoCompleto = (finalTranscript + (interimTranscript ? ' ' + interimTranscript : '')).trim();
@@ -131,7 +190,7 @@ export class SpeechRecognitionController {
         }
       };
 
-      rec.onerror = (event: any) => {
+      rec.onerror = (event: SpeechRecognitionErrorEventLike) => {
         this.clearSilenceTimer();
 
         let mensaje = 'Error en el reconocimiento de voz.';
@@ -149,6 +208,7 @@ export class SpeechRecognitionController {
           this.onError(mensaje);
         }
         this.isListening = false;
+        if (this.onInterimChange) this.onInterimChange('');
         if (this.onStateChange) this.onStateChange(false);
       };
 
@@ -156,17 +216,20 @@ export class SpeechRecognitionController {
         this.clearSilenceTimer();
         this.isListening = false;
         this.recognition = null;
+        if (this.onInterimChange) this.onInterimChange('');
         if (this.onStateChange) this.onStateChange(false);
       };
 
       this.recognition = rec;
       rec.start();
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.clearSilenceTimer();
       this.isListening = false;
+      if (this.onInterimChange) this.onInterimChange('');
       if (this.onStateChange) this.onStateChange(false);
       if (this.onError) {
-        this.onError(err.message || 'No se pudo activar el micrófono.');
+        const msg = err instanceof Error ? err.message : 'No se pudo activar el micrófono.';
+        this.onError(msg || 'No se pudo activar el micrófono.');
       }
     }
   }
@@ -182,6 +245,7 @@ export class SpeechRecognitionController {
       this.recognition = null;
     }
     this.isListening = false;
+    if (this.onInterimChange) this.onInterimChange('');
     if (this.onStateChange) this.onStateChange(false);
   }
 
@@ -196,6 +260,7 @@ export class SpeechRecognitionController {
       this.recognition = null;
     }
     this.isListening = false;
+    if (this.onInterimChange) this.onInterimChange('');
     if (this.onStateChange) this.onStateChange(false);
   }
 
@@ -223,8 +288,9 @@ export class SpeechRecognitionController {
 }
 
 /**
- * REQ-IDEAS-VOICE-RECOGNITION-19: Hook de Reconocimiento de Voz Nativo (Web Speech API)
- * Provee transcripción en tiempo real con soporte multi-navegador (SpeechRecognition / webkitSpeechRecognition).
+ * REQ-IDEAS-VOICE-RECOGNITION-19 / REQ-NOTAS-03:
+ * Hook de Reconocimiento de Voz Nativo (Web Speech API, 0 `any`).
+ * Provee transcripción en tiempo real con modo continuo cuando `onSilenceTimeout` es `undefined`.
  */
 export function useSpeechRecognition({
   onTranscript,
@@ -233,6 +299,7 @@ export function useSpeechRecognition({
   silenceTimeoutMs = 2500
 }: UseSpeechRecognitionOptions): UseSpeechRecognitionReturn {
   const [isListening, setIsListening] = useState<boolean>(false);
+  const [interimTranscript, setInterimTranscript] = useState<string>('');
   const controllerRef = useRef<SpeechRecognitionController | null>(null);
 
   if (!controllerRef.current) {
@@ -241,7 +308,8 @@ export function useSpeechRecognition({
       onError,
       onSilenceTimeout,
       silenceTimeoutMs,
-      onStateChange: (listening) => setIsListening(listening)
+      onStateChange: (listening) => setIsListening(listening),
+      onInterimChange: (interim) => setInterimTranscript(interim)
     });
   } else {
     controllerRef.current.updateCallbacks(onTranscript, onError, onSilenceTimeout, silenceTimeoutMs);
@@ -270,6 +338,7 @@ export function useSpeechRecognition({
   return {
     isListening,
     isSupported,
+    interimTranscript,
     startListening,
     stopListening,
     toggleListening

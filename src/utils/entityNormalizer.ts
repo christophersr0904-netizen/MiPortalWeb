@@ -982,7 +982,7 @@ export function normalizeNota(raw: unknown): NotaRecord {
     .map((e): VinculoEntidad | null => {
       if (!e || typeof e !== 'object') return null;
       const rawTipo = String(e.tipo || 'PROYECTO').toUpperCase();
-      const tipo = (['PROYECTO', 'HITO', 'TAREA', 'ACTIVIDAD', 'HABITO', 'META', 'GASTO', 'INGRESO', 'CUOTA', 'EVENTO_GCAL', 'IDEA', 'FINANZAS'].includes(rawTipo)
+      const tipo = (['PROYECTO', 'HITO', 'TAREA', 'ACTIVIDAD', 'HABITO', 'META', 'GASTO', 'INGRESO', 'CUOTA', 'EVENTO_GCAL', 'IDEA', 'FINANZAS', 'NOTA'].includes(rawTipo)
         ? rawTipo
         : 'PROYECTO') as TipoEntidadVinculable;
       const codigo = String(e.codigo || e.code || '').trim();

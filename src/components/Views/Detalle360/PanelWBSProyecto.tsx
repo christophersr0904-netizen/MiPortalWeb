@@ -38,6 +38,7 @@ import {
   CalendarCheck
 } from 'lucide-react';
 import { db } from '../../../db/db';
+import { BadgeNotasVinculadas } from '../../Notas/BadgeNotasVinculadas';
 import { syncManager } from '../../../services/syncManager';
 import type {
   ProyectoRecord,
@@ -540,6 +541,15 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                         return Math.round(rawP > 1 ? rawP : rawP * 100);
                                       })()}%
                                     </span>
+                                    {hitoIdKey && (
+                                      <span onClick={(e) => e.stopPropagation()}>
+                                        <BadgeNotasVinculadas
+                                          codigo={hitoIdKey}
+                                          tipo="HITO"
+                                          tituloEntidad={nomElem}
+                                        />
+                                      </span>
+                                    )}
                                   </div>
 
                                   <h3 className="font-bold text-slate-100 text-sm sm:text-base leading-snug break-words">
@@ -1264,6 +1274,22 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                         </span>
                                       );
                                     })()}
+                                    {h.codigo_legado && (
+                                      <span onClick={(e) => e.stopPropagation()}>
+                                        <BadgeNotasVinculadas
+                                          codigo={h.codigo_legado}
+                                          tipo="HITO"
+                                          tituloEntidad={
+                                            h.nombre_elemento ||
+                                            h.Nombre_Elemento ||
+                                            h.nombre_hito ||
+                                            h.Nombre_Hito ||
+                                            h.nombre ||
+                                            h.codigo_legado
+                                          }
+                                        />
+                                      </span>
+                                    )}
                                   </div>
                                   <p className="text-[11px] text-slate-400 break-words leading-relaxed">
                                     DoD: {h.criterio_dod || h.criterio_aceptacion_dod || h.Criterio_Aceptacion_DoD || 'Criterio de aceptación estándar'}

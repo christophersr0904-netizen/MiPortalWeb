@@ -73,15 +73,6 @@ export interface ActividadPersonal {
   sync_status: SyncStatus;
 }
 
-export interface CuadernoMeta {
-  id: string;
-  nombre: string;
-  descripcion: string;
-  icono: string; // Nombre del ícono Lucide (ej. 'BookOpen', 'Briefcase', 'Code', etc.)
-  color?: string;
-  created_at: string;
-}
-
 export interface SubtareaPaso {
   id: string; // UUID primary key
   user_id: string;
@@ -99,15 +90,6 @@ export interface SubtareaPaso {
   sync_status: SyncStatus;
   tarea_id?: string;
   actividad_id?: string;
-}
-
-export interface CuadernoMeta {
-  id: string;
-  nombre: string;
-  descripcion: string;
-  icono: string; // Nombre del ícono Lucide (ej. 'BookOpen', 'Briefcase', 'Code', etc.)
-  color?: string;
-  created_at: string;
 }
 
 export interface CategoriaConfig {
@@ -206,15 +188,6 @@ export interface MetaPlanRecord {
   sync_status: SyncStatus;
 }
 
-export interface CuadernoMeta {
-  id: string;
-  nombre: string;
-  descripcion: string;
-  icono: string; // Nombre del ícono Lucide (ej. 'BookOpen', 'Briefcase', 'Code', etc.)
-  color?: string;
-  created_at: string;
-}
-
 export interface HitoPlanRecord {
   id: string; // UUID primary key
   user_id: string;
@@ -230,15 +203,6 @@ export interface HitoPlanRecord {
   updated_at: string;
   version: number;
   sync_status: SyncStatus;
-}
-
-export interface CuadernoMeta {
-  id: string;
-  nombre: string;
-  descripcion: string;
-  icono: string; // Nombre del ícono Lucide (ej. 'BookOpen', 'Briefcase', 'Code', etc.)
-  color?: string;
-  created_at: string;
 }
 
 export type ModoComputoVinculo = 'VOLUMEN_DIRECTO' | 'TASA_CONVERSION' | 'CHECK_BINARIO';
@@ -328,15 +292,6 @@ export interface HitoWbsRecord {
   criterio_aceptacion_dod?: string;
 }
 
-export interface CuadernoMeta {
-  id: string;
-  nombre: string;
-  descripcion: string;
-  icono: string; // Nombre del ícono Lucide (ej. 'BookOpen', 'Briefcase', 'Code', etc.)
-  color?: string;
-  created_at: string;
-}
-
 export type TipoNota = 'TEXTO' | 'CHECKLIST' | 'WISHLIST' | 'TABLA' | 'TEXTO_LIBRE';
 
 export interface ChecklistItem {
@@ -379,7 +334,8 @@ export type TipoEntidadVinculable =
   | 'CUOTA'
   | 'EVENTO_GCAL'
   | 'IDEA'
-  | 'FINANZAS';
+  | 'FINANZAS'
+  | 'NOTA';
 
 export interface VinculoEntidad {
   tipo: TipoEntidadVinculable;
@@ -411,15 +367,6 @@ export interface NotaRecord {
   sync_status: SyncStatus;
   // Compatibilidad polimórfica heredada (GAS / Sheets / Vistas Legacy)
   Vinculos?: VinculoEntidad[];
-}
-
-export interface CuadernoMeta {
-  id: string;
-  nombre: string;
-  descripcion: string;
-  icono: string;
-  color?: string;
-  created_at: string;
 }
 
 export interface CuadernoMeta {

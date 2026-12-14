@@ -33,6 +33,7 @@ import { formatFechaIsoLocal } from '../../utils/timeFormatters';
 import { generateSafeUUID } from '../../utils/uuidGenerator';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import type { TipoElementoWBS, HitoWbsRecord } from '../../types';
+import { SeccionNotasVinculadasModal } from '../Notas/SeccionNotasVinculadasModal';
 import { SelectIconicoCobalt, type OpcionSelectCobalt } from '../UI/SelectIconicoCobalt';
 import { InputFechaCobalt } from '../UI/InputFechaCobalt';
 import { SwitchCobalt } from '../UI/SwitchCobalt';
@@ -198,11 +199,18 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
     setWbsCode(`1.${totalExistentes + 1}`);
   }, [visible, hitoAEditar, faseSugerida, fasesDisponibles, hitosExistentes.length]);
 
-  // Manejo de ESC
+  // Manejo de ESC con protección LIFO ante modales secundarios de notas
   useEffect(() => {
     if (!visible) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (
+          e.defaultPrevented ||
+          (typeof document !== 'undefined' &&
+            document.querySelector('[data-modal-notas-secundario="true"]'))
+        ) {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         cerrar();
@@ -630,6 +638,14 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
                 </div>
               )}
             </div>
+
+            {esEdicion && hitoAEditar?.codigo_legado && (
+              <SeccionNotasVinculadasModal
+                codigoEntidad={hitoAEditar.codigo_legado}
+                tipoEntidad="HITO"
+                tituloEntidad={nombre || hitoAEditar.nombre_elemento}
+              />
+            )}
           </div>
 
           {/* Footer Bento */}

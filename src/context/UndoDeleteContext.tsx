@@ -12,7 +12,8 @@ export type TipoEntidadUndo =
   | 'ACTIVIDAD'
   | 'META'
   | 'NOTA'
-  | 'CUADERNO';
+  | 'CUADERNO'
+  | 'IDEA';
 
 export interface PendingDelete {
   key: string; // `${tabla}:${id}`

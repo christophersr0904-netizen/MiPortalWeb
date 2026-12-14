@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
 import { syncManager } from '../services/syncManager';
 import type { NotaRecord, VinculoEntidad } from '../types';
-import { normalizeNota } from '../utils/entityNormalizer';
+import { normalizeNota, generarCodigoCorrelativoSeguro } from '../utils/entityNormalizer';
 import { generateSafeUUID } from '../utils/uuidGenerator';
 
 /**
@@ -136,8 +136,7 @@ export async function crearNotaConVinculo(
   },
   vinculo: VinculoEntidad
 ): Promise<NotaRecord> {
-  const count = await db.notas.count();
-  const codigoCorrelativo = `NOT-${String(count + 1).padStart(5, '0')}`;
+  const codigoCorrelativo = await generarCodigoCorrelativoSeguro(db.notas, 'NOT', 5);
   const nuevoId = generateSafeUUID();
   const nowIso = new Date().toISOString();
 

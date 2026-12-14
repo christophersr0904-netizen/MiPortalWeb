@@ -6,6 +6,12 @@ import type { NotaRecord, VinculoEntidad } from '../../types';
 import { actualizarNota } from '../../services/notasService';
 import { serializarNotaATextoPlano, sanitizarUrlExterna } from '../../utils/entityNormalizer';
 import { toastCobalt } from '../../utils/toastCobalt';
+import { LightboxAdjuntoModal } from './LightboxAdjuntoModal';
+import { esImagenAdjunto } from '../../utils/adjuntosHelpers';
+import {
+  extraerMencionesUnicasDeTexto,
+  inferirTipoEntidadDesdeCodigo
+} from '../../utils/mencionesNotasHelpers';
 import {
   Pin,
   CheckSquare,
@@ -25,7 +31,9 @@ import {
   Clock,
   Paperclip,
   CalendarCheck,
-  CreditCard
+  CreditCard,
+  FileText,
+  Flag
 } from 'lucide-react';
 
 export interface TarjetaNotaProps {
@@ -86,6 +94,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
 
   const [copiado, setCopiado] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [indiceLightbox, setIndiceLightbox] = useState<number | null>(null);
 
   // Manejadores Drag and Drop Nativo (Arrastrar nota hacia Cuadernos Temáticos)
   const handleDragStart = (e: React.DragEvent) => {
@@ -171,25 +180,33 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
     onEliminar(nota.id);
   };
 
-  // Renderizado del contenido con menciones contextuales formateadas (@PROY-, @TAR-, @GAS-)
-  const renderContenidoMenciones = (texto: string) => {
-    if (!texto) return null;
+  // Menciones únicas extraídas sin duplicar el cuerpo del Markdown
+  const mencionesUnicas = useMemo(
+    () => extraerMencionesUnicasDeTexto(nota.contenido_markdown || ''),
+    [nota.contenido_markdown]
+  );
 
-    // Detectar menciones @PROY-XXX, @TAR-XXX, @GAS-XXX
-    const partes = texto.split(/(@(?:PROY|TAR|GAS|ACT)-\w+)/g);
-    return partes.map((parte, i) => {
-      if (parte.startsWith('@PROY-') || parte.startsWith('@TAR-') || parte.startsWith('@GAS-') || parte.startsWith('@ACT-')) {
-        return (
-          <span
-            key={i}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/60 border border-slate-700/60 text-slate-400 text-xs font-mono font-medium mx-0.5"
-          >
-            <Link2 className="w-2.5 h-2.5 shrink-0 text-slate-500" />
-            <span>{parte}</span>
-          </span>
-        );
-      }
-      return parte;
+  const renderChipsMenciones = () => {
+    if (mencionesUnicas.length === 0) return null;
+    return mencionesUnicas.map((cod) => {
+      const tipo = inferirTipoEntidadDesdeCodigo(cod);
+      return (
+        <button
+          key={cod}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            window.dispatchEvent(
+              new CustomEvent('pmo:abrir-entidad', { detail: { tipo, codigo: cod } })
+            );
+          }}
+          title={`Abrir ${tipo} ${cod}`}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 text-[11px] font-mono tabular-nums font-medium transition cursor-pointer"
+        >
+          <Link2 className="w-2.5 h-2.5 shrink-0 text-sky-400" strokeWidth={1.75} />
+          <span>@{cod}</span>
+        </button>
+      );
     });
   };
 
@@ -283,7 +300,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
               onClick={handleCopiarNota}
               title="Copiar texto plano al portapapeles"
               aria-label="Copiar texto plano"
-              className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-sky-300 hover:bg-slate-800/70 rounded-lg transition-colors active:scale-90 cursor-pointer"
+              className="min-h-[40px] min-w-[40px] md:min-h-[28px] md:min-w-[28px] md:w-7 md:h-7 flex items-center justify-center text-slate-400 hover:text-sky-300 hover:bg-slate-800/70 rounded-lg transition-colors active:scale-90 cursor-pointer"
             >
               {copiado ? (
                 <Check className="w-3.5 h-3.5 text-emerald-400 kinetic-pop-bounce" strokeWidth={1.75} />
@@ -296,7 +313,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
               onClick={handleEliminarDirecto}
               title="Eliminar Nota"
               aria-label="Eliminar Nota"
-              className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors active:scale-90 cursor-pointer"
+              className="min-h-[40px] min-w-[40px] md:min-h-[28px] md:min-w-[28px] md:w-7 md:h-7 flex items-center justify-center text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors active:scale-90 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
@@ -329,7 +346,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
         onClick={handleTogglePin}
         title={nota.es_fijada ? 'Desfijar nota' : 'Fijar nota en la parte superior'}
         aria-label={nota.es_fijada ? 'Desfijar nota' : 'Fijar nota'}
-        className={`absolute top-2 right-2 rounded-lg transition-all duration-150 cursor-pointer w-8 h-8 flex items-center justify-center ${
+        className={`absolute top-2 right-2 rounded-lg transition-all duration-150 cursor-pointer min-h-[40px] min-w-[40px] md:min-h-[28px] md:min-w-[28px] md:w-7 md:h-7 flex items-center justify-center ${
           nota.es_fijada
             ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35 opacity-100'
             : 'text-slate-400 hover:text-amber-300 hover:bg-slate-800/80 border border-transparent opacity-80 md:opacity-0 md:pointer-events-none md:group-hover:opacity-100 md:group-hover:pointer-events-auto md:focus-within:opacity-100 md:focus-within:pointer-events-auto'
@@ -382,9 +399,9 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
         {tieneTexto && (
           <div className="text-xs text-slate-300 prose prose-invert prose-sky max-w-none line-clamp-6 font-normal leading-relaxed overflow-hidden">
             {markdownRendered}
-            {/@(?:PROY|TAR|GAS|ACT)-\w+/.test(nota.contenido_markdown) && (
+            {mencionesUnicas.length > 0 && (
               <div className="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap gap-1 not-prose">
-                {renderContenidoMenciones(nota.contenido_markdown)}
+                {renderChipsMenciones()}
               </div>
             )}
           </div>
@@ -506,6 +523,10 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
                 ? 'bg-teal-500/10 text-teal-300 border-teal-500/30 hover:bg-teal-500/20 hover:border-teal-400'
                 : t === 'PROYECTO'
                 ? 'bg-indigo-500/10 text-indigo-300 border-indigo-500/30 hover:bg-indigo-500/20 hover:border-indigo-400'
+                : t === 'HITO'
+                ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/20 hover:border-cyan-400'
+                : t === 'NOTA'
+                ? 'bg-slate-700/30 text-indigo-200 border-indigo-400/30 hover:bg-indigo-500/15 hover:border-indigo-400/60'
                 : t === 'GASTO' || t === 'INGRESO' || t === 'FINANZAS'
                 ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20 hover:border-emerald-400'
                 : t === 'CUOTA'
@@ -518,6 +539,8 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
               if (t === 'HABITO' || t === 'ACTIVIDAD') return <Activity className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
               if (t === 'META') return <Target className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
               if (t === 'PROYECTO') return <Briefcase className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
+              if (t === 'HITO') return <Flag className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
+              if (t === 'NOTA') return <FileText className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
               if (t === 'CUOTA') return <CreditCard className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
               if (t === 'GASTO' || t === 'INGRESO' || t === 'FINANZAS') return <DollarSign className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
               return <Link2 className="w-3 h-3 shrink-0" strokeWidth={1.75} />;
@@ -553,6 +576,64 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
               </button>
             );
           })}
+        </div>
+      )}
+
+      {/* Tira Compacta de Miniaturas Reales de Adjuntos (hasta 3 + pill +N) */}
+      {Array.isArray(nota.adjuntos_drive_json) && nota.adjuntos_drive_json.length > 0 && (
+        <div
+          className="flex items-center gap-1.5 mt-2.5 flex-wrap"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {nota.adjuntos_drive_json.slice(0, 3).map((adj, idx) => {
+            const esImg = esImagenAdjunto(adj);
+            return esImg ? (
+              <button
+                key={adj.id || idx}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIndiceLightbox(idx);
+                }}
+                title={`Ver ${adj.nombre}`}
+                className="h-14 w-14 rounded-lg overflow-hidden border border-slate-800/60 hover:border-sky-400/60 transition cursor-pointer shrink-0"
+              >
+                <img
+                  src={adj.url}
+                  alt={adj.nombre}
+                  loading="lazy"
+                  className="h-full w-full object-cover"
+                />
+              </button>
+            ) : (
+              <button
+                key={adj.id || idx}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIndiceLightbox(idx);
+                }}
+                title={`Abrir ${adj.nombre}`}
+                className="h-10 max-w-[130px] px-2 rounded-lg bg-[#040711]/70 border border-slate-800/60 hover:border-sky-400/50 text-[11px] text-slate-300 inline-flex items-center gap-1 transition cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} />
+                <span className="truncate">{adj.nombre}</span>
+              </button>
+            );
+          })}
+          {nota.adjuntos_drive_json.length > 3 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setIndiceLightbox(3);
+              }}
+              className="h-14 px-2.5 rounded-lg bg-[#040711]/80 border border-slate-800/70 hover:border-sky-400/50 font-mono tabular-nums text-xs font-semibold text-sky-300 cursor-pointer"
+              title="Ver adjuntos restantes"
+            >
+              +{nota.adjuntos_drive_json.length - 3}
+            </button>
+          )}
         </div>
       )}
 
@@ -594,7 +675,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
             onClick={handleCopiarNota}
             title="Copiar texto plano al portapapeles"
             aria-label="Copiar texto plano"
-            className="w-8 h-8 md:w-7 md:h-7 flex items-center justify-center text-slate-400 hover:text-sky-300 hover:bg-slate-800/70 rounded-lg transition-colors active:scale-90 cursor-pointer"
+            className="min-h-[40px] min-w-[40px] md:min-h-[28px] md:min-w-[28px] md:w-7 md:h-7 flex items-center justify-center text-slate-400 hover:text-sky-300 hover:bg-slate-800/70 rounded-lg transition-colors active:scale-90 cursor-pointer"
           >
             {copiado ? (
               <Check className="w-3.5 h-3.5 text-emerald-400 kinetic-pop-bounce" strokeWidth={1.75} />
@@ -610,7 +691,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
             }}
             title="Editar Nota"
             aria-label="Editar Nota"
-            className="w-8 h-8 md:w-7 md:h-7 flex items-center justify-center text-slate-400 hover:text-sky-300 hover:bg-slate-800/70 rounded-lg transition-colors active:scale-90 cursor-pointer"
+            className="min-h-[40px] min-w-[40px] md:min-h-[28px] md:min-w-[28px] md:w-7 md:h-7 flex items-center justify-center text-slate-400 hover:text-sky-300 hover:bg-slate-800/70 rounded-lg transition-colors active:scale-90 cursor-pointer"
           >
             <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
@@ -619,13 +700,19 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
             onClick={handleEliminarDirecto}
             title="Eliminar Nota"
             aria-label="Eliminar Nota"
-            className="w-8 h-8 md:w-7 md:h-7 flex items-center justify-center text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors active:scale-90 cursor-pointer"
+            className="min-h-[40px] min-w-[40px] md:min-h-[28px] md:min-w-[28px] md:w-7 md:h-7 flex items-center justify-center text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors active:scale-90 cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
         </div>
       </div>
 
+      <LightboxAdjuntoModal
+        isOpen={indiceLightbox !== null}
+        adjuntos={nota.adjuntos_drive_json || []}
+        indiceInicial={indiceLightbox ?? 0}
+        onClose={() => setIndiceLightbox(null)}
+      />
     </div>
   );
 };

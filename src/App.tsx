@@ -5,12 +5,20 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronRight, Pause, Play, Square, Timer, X } from 'lucide-react';
 import { HeaderMaestro, type VistaGlobal } from './components/Layout/HeaderMaestro';
 import { BottomNavMobile } from './components/Layout/BottomNavMobile';
-import { WidgetIdeasBubble } from './components/Ideas/WidgetIdeasBubble';
+import { WidgetIdeasBubble, marcarIdeaConvertida } from './components/Ideas/WidgetIdeasBubble';
 import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { useUndoDelete } from './hooks/useUndoDelete';
 import { db, inicializarDatosSemillaSiVacio } from './db/db';
 import { syncManager } from './services/syncManager';
-import type { ActividadPersonal, GastoRecord, IngresoRecord, TareaRecord, VinculoEntidad } from './types';
+import type {
+  ActividadPersonal,
+  GastoRecord,
+  IngresoRecord,
+  NotaRecord,
+  TareaRecord,
+  VinculoEntidad
+} from './types';
+import { resolverDestinoNavegacionEntidad } from './utils/mencionesNotasHelpers';
 import type { CalendarSlotPrefill } from './hooks/useCalendarEngine';
 import { UndoDeleteProvider } from './context/UndoDeleteContext';
 import {
@@ -196,6 +204,9 @@ const ModalTareaFlow = lazy(() =>
 );
 const ModalActividadFlow = lazy(() =>
   import('./components/Modals/ModalActividadFlow').then((m) => ({ default: m.ModalActividadFlow }))
+);
+const ModalNuevoProyecto = lazy(() =>
+  import('./components/Modals/ModalNuevoProyecto').then((m) => ({ default: m.ModalNuevoProyecto }))
 );
 const ModalGasto = lazy(() =>
   import('./components/Modals/ModalGasto').then((m) => ({ default: m.ModalGasto }))
@@ -501,6 +512,13 @@ export const App: React.FC = () => {
   const [actividadEditarGlobal, setActividadEditarGlobal] = useState<ActividadPersonal | null>(null);
   const [actividadFechaOcurrenciaGlobal, setActividadFechaOcurrenciaGlobal] = useState<string | null>(null);
   const [actividadPrefillGlobal, setActividadPrefillGlobal] = useState<CalendarSlotPrefill | null>(null);
+  const [actividadIdeaPrefill, setActividadIdeaPrefill] = useState<{ titulo: string; notas: string } | null>(null);
+  const [modalProyectoGlobalAbierto, setModalProyectoGlobalAbierto] = useState(false);
+  const [proyectoIdeaPrefill, setProyectoIdeaPrefill] = useState<{ nombre: string; descripcion: string } | null>(null);
+  const [ideaEnConversion, setIdeaEnConversion] = useState<{
+    ideaId: string;
+    destino: 'TAREA' | 'PROYECTO' | 'HABITO';
+  } | null>(null);
   const [modalGastoGlobalAbierto, setModalGastoGlobalAbierto] = useState(false);
   const [gastoEditarGlobal, setGastoEditarGlobal] = useState<GastoRecord | null>(null);
   const [gastoPrefillGlobal, setGastoPrefillGlobal] = useState<CalendarSlotPrefill | null>(null);
@@ -508,6 +526,8 @@ export const App: React.FC = () => {
   const [ingresoEditarGlobal, setIngresoEditarGlobal] = useState<IngresoRecord | null>(null);
   const [ingresoPrefillGlobal, setIngresoPrefillGlobal] = useState<CalendarSlotPrefill | null>(null);
   const [modalNotaGlobalAbierto, setModalNotaGlobalAbierto] = useState(false);
+  const [notaEditarGlobal, setNotaEditarGlobal] = useState<NotaRecord | null>(null);
+  const [notasTabInicial, setNotasTabInicial] = useState<'notas' | 'ideas'>('notas');
   const [modalTareaProps, setModalTareaProps] = useState<{
     isOpen: boolean;
     tareaId: string | null;
@@ -664,16 +684,52 @@ export const App: React.FC = () => {
       const v = customEvent.detail;
       if (!v || !v.codigo) return;
 
-      const t = (v.tipo || 'PROYECTO').toUpperCase();
-      if (t === 'TAREA') {
+      const destino = resolverDestinoNavegacionEntidad({ tipo: v.tipo, codigo: v.codigo });
+      const codigoLimpio = v.codigo.trim();
+
+      if (destino === 'NOTA') {
+        const notaTarget =
+          (v.id_entidad ? await db.notas.get(v.id_entidad) : undefined) ||
+          (await db.notas.where('codigo_legado').equals(codigoLimpio).first());
+        if (notaTarget) {
+          setNotaEditarGlobal(notaTarget);
+          setModalNotaGlobalAbierto(true);
+        } else {
+          setNotasTabInicial('notas');
+          handleCambiarVista('notas');
+        }
+      } else if (destino === 'IDEA') {
+        setNotasTabInicial('ideas');
+        handleCambiarVista('notas');
+      } else if (destino === 'HITO') {
+        const hitoTarget =
+          (v.id_entidad ? await db.hitos_wbs.get(v.id_entidad) : undefined) ||
+          (await db.hitos_wbs.where('codigo_legado').equals(codigoLimpio).first());
+        if (hitoTarget) {
+          const proyPadre =
+            (hitoTarget.proyecto_id ? await db.proyectos.get(hitoTarget.proyecto_id) : undefined) ||
+            (hitoTarget.proyecto_codigo
+              ? await db.proyectos.where('codigo_legado').equals(hitoTarget.proyecto_codigo).first()
+              : undefined);
+          if (proyPadre) {
+            setProyectoSeleccionadoId(proyPadre.id);
+            setHitoCodigoDetalleInicial(hitoTarget.codigo_legado || codigoLimpio);
+            handleCambiarVista('detalle');
+          } else {
+            handleCambiarVista('portafolio');
+          }
+        } else {
+          handleCambiarVista('portafolio');
+        }
+      } else if (destino === 'TAREA') {
         setModalTareaProps({
           isOpen: true,
-          tareaId: v.codigo
+          tareaId: codigoLimpio
         });
-      } else if (t === 'HABITO' || t === 'ACTIVIDAD') {
+      } else if (destino === 'HABITO') {
         const act = await db.actividades_personales
           .where('codigo_legado')
-          .equals(v.codigo.trim())
+          .equals(codigoLimpio)
           .first();
         if (act) {
           setActividadEditarGlobal(act);
@@ -681,22 +737,22 @@ export const App: React.FC = () => {
         } else {
           handleCambiarVista('habitos');
         }
-      } else if (t === 'META' || v.codigo.trim().toUpperCase().startsWith('MET-')) {
+      } else if (destino === 'META') {
         setSubtabHabitosInicial('metas');
         handleCambiarVista('habitos');
-      } else if (t === 'PROYECTO') {
+      } else if (destino === 'PROYECTO') {
         const proy =
           (v.id_entidad ? await db.proyectos.get(v.id_entidad) : undefined) ||
-          (await db.proyectos.where('codigo_legado').equals(v.codigo.trim()).first());
+          (await db.proyectos.where('codigo_legado').equals(codigoLimpio).first());
         if (proy) {
           setProyectoSeleccionadoId(proy.id);
           handleCambiarVista('detalle');
         } else {
           handleCambiarVista('portafolio');
         }
-      } else if (t === 'EVENTO_GCAL' || v.codigo.trim().toUpperCase().startsWith('GCAL:')) {
+      } else if (destino === 'EVENTO_GCAL') {
         handleCambiarVista('calendario');
-      } else if (t === 'GASTO' || t === 'INGRESO' || t === 'CUOTA' || t === 'FINANZAS') {
+      } else if (destino === 'FINANZAS') {
         handleCambiarVista('financiero');
       }
     };
@@ -909,7 +965,37 @@ export const App: React.FC = () => {
 
                     {vistaActiva === 'notas' && (
                       <ViewErrorBoundary vistaNombre="Bóveda de Notas">
-                        <ViewNotas />
+                        <ViewNotas
+                          tabInicial={notasTabInicial}
+                          onConvertirIdeaATarea={(idea) => {
+                            setIdeaEnConversion({ ideaId: idea.id, destino: 'TAREA' });
+                            setModalTareaProps({
+                              isOpen: true,
+                              tareaId: null,
+                              initialColumna: '02_Por_Hacer',
+                              initialTitulo: idea.enunciado,
+                              initialNotas: idea.detalle
+                            });
+                          }}
+                          onConvertirIdeaAProyecto={(idea) => {
+                            setIdeaEnConversion({ ideaId: idea.id, destino: 'PROYECTO' });
+                            setProyectoIdeaPrefill({
+                              nombre: idea.enunciado,
+                              descripcion: idea.detalle || ''
+                            });
+                            setModalProyectoGlobalAbierto(true);
+                          }}
+                          onConvertirIdeaAHabito={(idea) => {
+                            setIdeaEnConversion({ ideaId: idea.id, destino: 'HABITO' });
+                            setActividadEditarGlobal(null);
+                            setActividadPrefillGlobal(null);
+                            setActividadIdeaPrefill({
+                              titulo: idea.enunciado,
+                              notas: idea.detalle || ''
+                            });
+                            setModalHabitoGlobalAbierto(true);
+                          }}
+                        />
                       </ViewErrorBoundary>
                     )}
                 </motion.div>
@@ -930,6 +1016,7 @@ export const App: React.FC = () => {
         <WidgetIdeasBubble
           onAbrirAsistenteIA={() => setAsistenteAbierto(true)}
           onConvertirATarea={(idea) => {
+            setIdeaEnConversion({ ideaId: idea.id, destino: 'TAREA' });
             setModalTareaProps({
               isOpen: true,
               tareaId: null,
@@ -938,11 +1025,23 @@ export const App: React.FC = () => {
               initialNotas: idea.detalle
             });
           }}
-          onConvertirAProyecto={() => {
-            handleCambiarVista('portafolio');
+          onConvertirAProyecto={(idea) => {
+            setIdeaEnConversion({ ideaId: idea.id, destino: 'PROYECTO' });
+            setProyectoIdeaPrefill({
+              nombre: idea.enunciado,
+              descripcion: idea.detalle
+            });
+            setModalProyectoGlobalAbierto(true);
           }}
-          onConvertirAHabito={() => {
-            handleCambiarVista('habitos');
+          onConvertirAHabito={(idea) => {
+            setIdeaEnConversion({ ideaId: idea.id, destino: 'HABITO' });
+            setActividadEditarGlobal(null);
+            setActividadPrefillGlobal(null);
+            setActividadIdeaPrefill({
+              titulo: idea.enunciado,
+              notas: idea.detalle
+            });
+            setModalHabitoGlobalAbierto(true);
           }}
           onConvertirANota={() => {
             handleCambiarVista('notas');
@@ -955,7 +1054,17 @@ export const App: React.FC = () => {
           <Suspense fallback={null}>
             <ModalTareaFlow
               isOpen={modalTareaProps.isOpen}
-              onClose={() => setModalTareaProps(null)}
+              onClose={() => {
+                setModalTareaProps(null);
+                setIdeaEnConversion((prev) => (prev?.destino === 'TAREA' ? null : prev));
+              }}
+              onGuardado={(tareaCodigo) => {
+                if (ideaEnConversion?.destino === 'TAREA') {
+                  void marcarIdeaConvertida(ideaEnConversion.ideaId, 'TAREA', tareaCodigo || '');
+                  setIdeaEnConversion(null);
+                  mostrarToastCobalt('Idea convertida en Tarea', 'success');
+                }
+              }}
               tareaId={modalTareaProps.tareaId}
               initialColumna={modalTareaProps.initialColumna}
               initialProyectoCodigo={modalTareaProps.initialProyectoCodigo}
@@ -966,6 +1075,32 @@ export const App: React.FC = () => {
               initialHoraFin={modalTareaProps.initialHoraFin}
               initialDuracionMinutos={modalTareaProps.initialDuracionMinutos}
               initialDuracionHoras={modalTareaProps.initialDuracionHoras}
+            />
+          </Suspense>
+        )}
+
+        {/* Modal NuevoProyecto para conversión segura de Ideas (REQ-NOTAS-01) */}
+        {modalProyectoGlobalAbierto && (
+          <Suspense fallback={null}>
+            <ModalNuevoProyecto
+              abierto={modalProyectoGlobalAbierto}
+              initialNombre={proyectoIdeaPrefill?.nombre}
+              initialDescripcion={proyectoIdeaPrefill?.descripcion}
+              onCerrar={() => {
+                setModalProyectoGlobalAbierto(false);
+                setProyectoIdeaPrefill(null);
+                setIdeaEnConversion((prev) => (prev?.destino === 'PROYECTO' ? null : prev));
+              }}
+              onProyectoCreado={(proyectoCodigo) => {
+                if (ideaEnConversion?.destino === 'PROYECTO') {
+                  void marcarIdeaConvertida(ideaEnConversion.ideaId, 'PROYECTO', proyectoCodigo || '');
+                  setIdeaEnConversion(null);
+                }
+                setModalProyectoGlobalAbierto(false);
+                setProyectoIdeaPrefill(null);
+                mostrarToastCobalt('Idea convertida en Proyecto', 'success');
+                handleCambiarVista('portafolio');
+              }}
             />
           </Suspense>
         )}
@@ -984,9 +1119,13 @@ export const App: React.FC = () => {
           onCrearHabitoRapido={() => {
             setActividadEditarGlobal(null);
             setActividadPrefillGlobal(null);
+            setActividadIdeaPrefill(null);
             setModalHabitoGlobalAbierto(true);
           }}
-          onCrearNotaRapida={() => handleCambiarVista('notas')}
+          onCrearNotaRapida={() => {
+            setNotaEditarGlobal(null);
+            setModalNotaGlobalAbierto(true);
+          }}
           onCrearGastoRapido={() => {
             setGastoEditarGlobal(null);
             setGastoPrefillGlobal(null);
@@ -1003,11 +1142,26 @@ export const App: React.FC = () => {
             actividadEditar={actividadEditarGlobal}
             fechaOcurrencia={actividadFechaOcurrenciaGlobal}
             initialSlot={actividadPrefillGlobal}
+            initialTitulo={actividadIdeaPrefill?.titulo}
+            initialNotas={actividadIdeaPrefill?.notas}
+            onGuardadoExitoso={(actividadGuardada) => {
+              if (ideaEnConversion?.destino === 'HABITO') {
+                void marcarIdeaConvertida(
+                  ideaEnConversion.ideaId,
+                  'HABITO',
+                  actividadGuardada.codigo_legado || actividadGuardada.id
+                );
+                setIdeaEnConversion(null);
+                mostrarToastCobalt('Idea convertida en Hábito', 'success');
+              }
+            }}
             onClose={() => {
               setModalHabitoGlobalAbierto(false);
               setActividadEditarGlobal(null);
               setActividadFechaOcurrenciaGlobal(null);
               setActividadPrefillGlobal(null);
+              setActividadIdeaPrefill(null);
+              setIdeaEnConversion((prev) => (prev?.destino === 'HABITO' ? null : prev));
             }}
           />
         </Suspense>
@@ -1050,8 +1204,11 @@ export const App: React.FC = () => {
         <Suspense fallback={null}>
           <EditorNotaModal
             isOpen={modalNotaGlobalAbierto}
-            nota={null}
-            onClose={() => setModalNotaGlobalAbierto(false)}
+            nota={notaEditarGlobal}
+            onClose={() => {
+              setModalNotaGlobalAbierto(false);
+              setNotaEditarGlobal(null);
+            }}
           />
         </Suspense>
       )}

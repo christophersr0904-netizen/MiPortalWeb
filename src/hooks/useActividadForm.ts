@@ -194,6 +194,8 @@ export interface ModalActividadFlowProps {
   alcanceEdicion?: AlcanceRecurrencia;
   fechaOcurrencia?: string | null;
   initialSlot?: CalendarSlotPrefill | null;
+  initialTitulo?: string;
+  initialNotas?: string;
   onGuardadoExitoso?: (actividad: ActividadPersonal) => void;
   modo?: 'detalle' | 'edicion' | 'creacion';
   soloLectura?: boolean;
@@ -208,6 +210,8 @@ export function useActividadForm({
   alcanceEdicion,
   fechaOcurrencia = null,
   initialSlot = null,
+  initialTitulo,
+  initialNotas,
   onGuardadoExitoso,
   modo,
   soloLectura = false
@@ -500,12 +504,12 @@ export function useActividadForm({
           : initialSlot && initialSlot.duracionMinutos > 0
           ? Number((initialSlot.duracionMinutos / 60).toFixed(2))
           : 0;
-      setTitulo(initialSlot?.titulo?.trim() || '');
+      setTitulo(initialSlot?.titulo?.trim() || initialTitulo?.trim() || '');
       setCategoria(categoriaInicial !== undefined ? categoriaInicial : initialSlot ? '' : 'SALUD_DEPORTE');
       setTipoCompromiso('HABITUAL');
       setPrioridad('02_P2_Media');
       setCalendarSync('Sí');
-      setNotas('');
+      setNotas(initialNotas?.trim() || '');
       const hoy = formatFechaIsoLocal();
       setFecha(initialSlot?.fecha || hoy);
       setHora(initialSlot?.horaInicio || '08:00');

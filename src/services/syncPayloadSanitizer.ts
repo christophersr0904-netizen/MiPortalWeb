@@ -580,7 +580,28 @@ export function sanitizarTareaInbound(
 export function sanitizarNotaPayload(raw: NotaRecord, userId: string = DEFAULT_USER_ID) {
   const checklists = Array.isArray(raw.checklists_json) ? raw.checklists_json : [];
   const wishlist = raw.wishlist_json && typeof raw.wishlist_json === 'object' ? raw.wishlist_json : {};
-  const adjuntos = Array.isArray(raw.adjuntos_drive_json) ? raw.adjuntos_drive_json : [];
+  const MAX_ADJUNTO_CHARS = 500 * 1024;
+  const MAX_TOTAL_ADJUNTOS_CHARS = 1_500_000;
+  let acumuladoAdjuntosChars = 0;
+  const adjuntos = (Array.isArray(raw.adjuntos_drive_json) ? raw.adjuntos_drive_json : []).map((adj) => {
+    const urlStr = typeof adj.url === 'string' ? adj.url : '';
+    const nombreSeguro = typeof adj.nombre === 'string' && adj.nombre.trim() ? adj.nombre.trim() : 'archivo';
+    const superaIndividual = urlStr.length > MAX_ADJUNTO_CHARS;
+    const superaAcumulado = acumuladoAdjuntosChars + urlStr.length > MAX_TOTAL_ADJUNTOS_CHARS;
+
+    if (superaIndividual || superaAcumulado) {
+      const urlDegradada = urlStr.startsWith('meta://') ? urlStr : `meta://${nombreSeguro}`;
+      acumuladoAdjuntosChars += urlDegradada.length;
+      return {
+        ...adj,
+        nombre: nombreSeguro,
+        url: urlDegradada
+      };
+    }
+
+    acumuladoAdjuntosChars += urlStr.length;
+    return adj;
+  });
   const enlaces = Array.isArray(raw.enlaces_entidades_json) ? raw.enlaces_entidades_json : [];
   const etiquetas = Array.isArray(raw.etiquetas) ? raw.etiquetas : [];
 
