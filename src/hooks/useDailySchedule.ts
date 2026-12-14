@@ -20,6 +20,10 @@ import {
   generarEventosTarjetasEnRango,
   type EventoTarjetaCalendario
 } from '../utils/tarjetasCalendarioHelpers';
+import {
+  calcularRangoHoraFinanciera,
+  esEventoTarjetaSintetico
+} from '../components/Cockpit/cockpitUiHelpers';
 import { mostrarToastCobalt } from '../utils/toastCobalt';
 import type { TareaRecord, ActividadPersonal, GastoRecord, IngresoRecord, CuotaRecord } from '../types';
 
@@ -82,6 +86,10 @@ export async function ejecutarToggleItemAgenda(
   fechaActual: string,
   modoMora: ModoResolucionMora = 'AVANZAR_UN_PASO'
 ): Promise<ResultadoToggleCockpit> {
+  if (esEventoTarjetaSintetico(item)) {
+    return { ok: false };
+  }
+
   const nowIso = new Date().toISOString();
   const marcarCompletado = !item.completado;
   const realId = item.raw?.id || item.id.split('_')[0];
@@ -550,8 +558,11 @@ export function useDailySchedule(horizonte: HorizonteAgenda = 'HOY') {
       if (!incluirEnHorizonte) continue;
 
       const fechaEfectiva = incluirEnHoy && !fechasSet.has(fGasto) ? fechaActual : fGasto;
-      const horaIni = '08:00'; // Slot contable diurno gastos
-      const horaFin = '08:30';
+      const { horaInicio: horaIni, horaFin } = calcularRangoHoraFinanciera(
+        getProp<string>(g, 'hora_inicio', 'Hora_Inicio'),
+        '08:00',
+        30
+      );
 
       // Estado del ritmo base (desacoplado de hora de pared)
       let estadoRitmo: EstadoRitmoItem = 'PROXIMO_EN_ESPERA';
@@ -617,8 +628,11 @@ export function useDailySchedule(horizonte: HorizonteAgenda = 'HOY') {
       if (!incluirEnHorizonte) continue;
 
       const fechaEfectiva = incluirEnHoy && !fechasSet.has(fIngreso) ? fechaActual : fIngreso;
-      const horaIni = '10:00'; // Slot contable diurno ingresos
-      const horaFin = '10:30';
+      const { horaInicio: horaIni, horaFin } = calcularRangoHoraFinanciera(
+        getProp<string>(ing, 'hora_inicio', 'Hora_Inicio'),
+        '10:00',
+        30
+      );
 
       // Estado del ritmo base (desacoplado de hora de pared)
       let estadoRitmo: EstadoRitmoItem = 'PROXIMO_EN_ESPERA';

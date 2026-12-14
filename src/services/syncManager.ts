@@ -3879,7 +3879,7 @@ class SyncManager {
     if (typeof fetch === 'undefined') return false;
 
     try {
-      const [tareas, actividades, gastos, ingresos, cuotas, proyectos, hitos, metas, hitosPlan, vinculosMeta, ideas] = await Promise.all([
+      const [tareas, actividades, gastos, ingresos, cuotas, proyectos, hitos, metas, hitosPlan, vinculosMeta, ideas, notas] = await Promise.all([
         db.tareas.toArray(),
         db.actividades_personales.toArray(),
         db.gastos.toArray(),
@@ -3890,7 +3890,8 @@ class SyncManager {
         db.metas_planes.toArray(),
         db.planes_accion_hitos.toArray(),
         db.habitos_metas_vinculos.toArray(),
-        db.ideas.toArray()
+        db.ideas.toArray(),
+        db.notas.toArray()
       ]);
 
       const payload = {
@@ -3907,7 +3908,8 @@ class SyncManager {
           metas: metas.filter((m) => !esIdSemillaSintetico(m?.id)),
           hitosPlan,
           vinculosMeta,
-          ideas: ideas.filter((idRec) => !esIdSemillaSintetico(idRec?.id))
+          ideas: ideas.filter((idRec) => !esIdSemillaSintetico(idRec?.id)),
+          notas: notas.filter((n) => !esIdSemillaSintetico(n?.id))
         }
       };
 
@@ -3952,7 +3954,7 @@ class SyncManager {
       const json = await res.json();
       if (!json || !json.data) return false;
 
-      const { tareas, actividades, gastos, ingresos, cuotas, proyectos, hitos, metas, hitosPlan, vinculosMeta, ideas } = json.data;
+      const { tareas, actividades, gastos, ingresos, cuotas, proyectos, hitos, metas, hitosPlan, vinculosMeta, ideas, notas } = json.data;
 
       // REQ-FIX-FINANZAS-SYNC-PARIDAD-01: Cargar tombstones locales por tabla para impedir resurrecciones desde el puente local
       const tombstonesPorTabla = new Map<string, Set<string>>();
@@ -4002,7 +4004,8 @@ class SyncManager {
         db.metas_planes,
         db.planes_accion_hitos,
         db.habitos_metas_vinculos,
-        db.ideas
+        db.ideas,
+        db.notas
       ], async () => {
         if (Array.isArray(tareas) && tareas.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.tareas);
@@ -4080,6 +4083,13 @@ class SyncManager {
             (i) => i.id && !esIdSemillaSintetico(i.id) && !esBloqueadoPorTombstone('ideas', i.id) && !pendingIds.has(String(i.id))
           );
           if (toPut.length > 0) await db.ideas.bulkPut(toPut);
+        }
+        if (Array.isArray(notas) && notas.length > 0) {
+          const pendingIds = await obtenerKeysPendientes(db.notas);
+          const toPut = notas.filter(
+            (n) => n.id && !esIdSemillaSintetico(n.id) && !esBloqueadoPorTombstone('notas', n.id) && !pendingIds.has(String(n.id))
+          );
+          if (toPut.length > 0) await db.notas.bulkPut(toPut);
         }
       });
 

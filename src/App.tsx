@@ -789,6 +789,39 @@ export const App: React.FC = () => {
     }
   }, [esModoHud, esWidgetNativo]);
 
+  // Lector de Deep-Links desde Cockpit HUD hacia el Portal Web (REQ-COCKPIT-05)
+  useEffect(() => {
+    if (esModoHud || esWidgetNativo || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const openTipo = (params.get('openTipo') || '').trim().toUpperCase();
+    const openCodigo = (params.get('openCodigo') || '').trim();
+    const openFecha = (params.get('openFecha') || '').trim();
+    if (!openTipo) return;
+
+    try {
+      const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanUrl);
+    } catch {
+      // Silencioso en entornos sin History API mutable
+    }
+
+    if (openTipo === 'CALENDARIO' && openFecha) {
+      handleNavegarACalendarioConFecha(openFecha);
+      return;
+    }
+
+    if (openCodigo) {
+      const timer = setTimeout(() => {
+        window.dispatchEvent(
+          new CustomEvent('pmo:abrir-entidad', {
+            detail: { tipo: openTipo, codigo: openCodigo }
+          })
+        );
+      }, 150);
+      return () => clearTimeout(timer);
+    }
+  }, [esModoHud, esWidgetNativo, handleNavegarACalendarioConFecha]);
+
   // Si está en modo widget flotante de escritorio (Electron / Desktop HUD / Standalone)
   if (esModoHud || esWidgetNativo) {
     return (
@@ -800,6 +833,7 @@ export const App: React.FC = () => {
                 <ViewErrorBoundary vistaNombre="Cockpit Diario">
                   <DailyCockpit
                     modoForzadoDesacoplado={true}
+                    onAbrirAsistenteIa={() => setAsistenteAbierto(true)}
                     onCerrarDesacoplado={() => {
                       if (esWidgetNativo && window.desktopWidget?.close) {
                         window.desktopWidget.close();

@@ -512,7 +512,9 @@ function createWindow() {
   // Inicialización Blindada de la Bandeja del Sistema (System Tray - REQ-DESKTOP-06 Paso 2 / REQ-DESKTOP-16 Paso 2)
   if (!tray) {
     try {
-      const iconPath = path.resolve(__dirname, '../public/icon-192.png');
+      const distIconPath = path.resolve(__dirname, '../dist/icon-192.png');
+      const publicIconPath = path.resolve(__dirname, '../public/icon-192.png');
+      const iconPath = fs.existsSync(distIconPath) ? distIconPath : publicIconPath;
       const iconExists = fs.existsSync(iconPath);
       console.log(`[Tray Init] Ruta del icono: "${iconPath}" | Existe: ${iconExists}`);
 

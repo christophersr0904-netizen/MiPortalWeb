@@ -9,12 +9,46 @@
  * ============================================================================
  */
 
-import { useState, useEffect, useMemo, useRef } from 'react';
-import { db } from '../db/db';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { db, obtenerConfiguracion, guardarConfiguracion } from '../db/db';
 import { syncManager } from '../services/syncManager';
+import { acreditarHorasFocoEnHabitoPorId } from '../services/habitosService';
 import { formatFechaIsoLocal } from '../utils/timeFormatters';
+import {
+  calcularSiguienteFasePomodoro,
+  fusionarHistorialPomodoroDiario,
+  type FasePomodoro,
+  type MetricaPomodoroDia
+} from '../components/Cockpit/cockpitUiHelpers';
 import type { DailyScheduleItem } from './useDailySchedule';
 import type { TareaRecord } from '../types';
+
+const CLAVE_HISTORIAL_POMODORO = 'pmo_pomodoro_historial_diario';
+const CLAVE_SESION_ACTIVA_POMODORO = 'pmo_pomodoro_sesion_activa';
+const CLAVE_CICLOS_AUTO_LS = 'pmo_pomodoro_ciclos_auto';
+const PMO_HUD_BUS_CHANNEL = 'pmo_hud_bus';
+const DESCANSO_CORTO_MIN = 5;
+const DESCANSO_LARGO_MIN = 15;
+const CICLOS_PARA_LARGO = 4;
+
+export interface SesionActivaPomodoro {
+  finTimestamp: number;
+  faseActual: FasePomodoro;
+  activo: boolean;
+  itemFocoId: string | null;
+  itemFocoTipo: DailyScheduleItem['tipo'] | null;
+  itemFocoTitulo: string | null;
+  duracionMinutos: number;
+  updatedAt: string;
+}
+
+interface MensajeHudBusPomodoro {
+  type?: string;
+  sourceId?: string;
+  entidad?: 'TAREA' | 'HABITO';
+  titulo?: string;
+  duracionMinutos?: number;
+}
 
 interface WindowConWebkitAudio extends Window {
   webkitAudioContext?: typeof AudioContext;
@@ -78,12 +112,14 @@ export interface UseCockpitPomodoroProps {
   esWidgetNativo?: boolean;
   itemFocoActivo?: DailyScheduleItem | null;
   pipWindow?: Window | null;
+  onSincronizarItemFocoRemoto?: (itemId: string) => void;
 }
 
 export function useCockpitPomodoro({
   esWidgetNativo: _esWidgetNativo = false,
   itemFocoActivo = null,
-  pipWindow = null
+  pipWindow = null,
+  onSincronizarItemFocoRemoto
 }: UseCockpitPomodoroProps = {}) {
   // Duración inicial configurada en localStorage (1 - 180 min)
   const duracionInicialMin = (() => {
@@ -95,19 +131,42 @@ export function useCockpitPomodoro({
   })();
 
   const duracionInicialPomodoro = duracionInicialMin * 60;
+  const [trabajoMin, setTrabajoMin] = useState<number>(duracionInicialMin);
+  const [faseActual, setFaseActual] = useState<FasePomodoro>('TRABAJO');
+  const [ciclosCompletados, setCiclosCompletados] = useState<number>(0);
+  const [ciclosAutomaticos, setCiclosAutomaticos] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const raw = localStorage.getItem(CLAVE_CICLOS_AUTO_LS);
+      return raw === null ? true : raw === 'true';
+    } catch {
+      return true;
+    }
+  });
   const [pomodoroSegundos, setPomodoroSegundos] = useState(duracionInicialPomodoro);
   const [pomodoroCorriendo, setPomodoroCorriendo] = useState(false);
   const [pomodoroTotal, setPomodoroTotal] = useState(duracionInicialPomodoro);
   const timerPomodoroRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const targetEndTimestampRef = useRef<number | null>(null);
+  const segmentoInicioRef = useRef<number | null>(null);
   const expiracionNotificadaRef = useRef(false);
   const activeAudioCtxRef = useRef<AudioContext | null>(null);
   const audioCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const itemFocoActivoRef = useRef<DailyScheduleItem | null>(itemFocoActivo);
   itemFocoActivoRef.current = itemFocoActivo;
+  const onSincronizarItemFocoRemotoRef = useRef(onSincronizarItemFocoRemoto);
+  onSincronizarItemFocoRemotoRef.current = onSincronizarItemFocoRemoto;
 
   const pomodoroTotalRef = useRef<number>(duracionInicialPomodoro);
   pomodoroTotalRef.current = pomodoroTotal;
+  const trabajoMinRef = useRef<number>(trabajoMin);
+  trabajoMinRef.current = trabajoMin;
+  const faseActualRef = useRef<FasePomodoro>(faseActual);
+  faseActualRef.current = faseActual;
+  const ciclosCompletadosRef = useRef<number>(ciclosCompletados);
+  ciclosCompletadosRef.current = ciclosCompletados;
+  const ciclosAutomaticosRef = useRef<boolean>(ciclosAutomaticos);
+  ciclosAutomaticosRef.current = ciclosAutomaticos;
 
   // Popover minimalista de duración personalizada (1-180 min)
   const [customMinutosAbierto, setCustomMinutosAbierto] = useState(false);
@@ -172,10 +231,152 @@ export function useCockpitPomodoro({
     return { bloques: 0, minutos: 0 };
   });
 
+  const publicarSesionActiva = useCallback(
+    async (activo: boolean, finTimestamp: number | null, fase: FasePomodoro, duracionMin: number) => {
+      try {
+        const item = itemFocoActivoRef.current;
+        const payload: SesionActivaPomodoro = {
+          finTimestamp: finTimestamp ?? 0,
+          faseActual: fase,
+          activo,
+          itemFocoId: item ? item.id : null,
+          itemFocoTipo: item ? item.tipo : null,
+          itemFocoTitulo: item ? item.titulo : null,
+          duracionMinutos: Math.max(1, Math.round(duracionMin)),
+          updatedAt: new Date().toISOString()
+        };
+        await guardarConfiguracion<SesionActivaPomodoro>(CLAVE_SESION_ACTIVA_POMODORO, payload);
+        syncManager.syncPendingRecords().catch(() => {});
+      } catch (err) {
+        console.warn('[Cockpit Pomodoro] Error al publicar sesión activa:', err);
+      }
+    },
+    []
+  );
+
+  // Hidratación inicial multi-dispositivo desde configuracion_usuario (historial + sesión activa)
+  useEffect(() => {
+    let cancelado = false;
+    const hidratarDesdeConfig = async () => {
+      try {
+        const hoyStr = formatFechaIsoLocal(new Date());
+        const keyHoy = `pmo_foco_metric_${hoyStr}`;
+        let localHoy: MetricaPomodoroDia | null = null;
+        try {
+          const rawLs = localStorage.getItem(keyHoy);
+          if (rawLs) {
+            const p = JSON.parse(rawLs);
+            localHoy = {
+              bloques: Number(p.bloques) || 0,
+              minutos: Number(p.minutos) || 0,
+              updatedAt: new Date().toISOString()
+            };
+          }
+        } catch {
+          // noop
+        }
+
+        const remotoMap = await obtenerConfiguracion<Record<string, MetricaPomodoroDia>>(
+          CLAVE_HISTORIAL_POMODORO,
+          {}
+        );
+        if (cancelado) return;
+
+        const localMap: Record<string, MetricaPomodoroDia> = localHoy ? { [hoyStr]: localHoy } : {};
+        const fusionado = fusionarHistorialPomodoroDiario(localMap, remotoMap);
+        const metricaHoy = fusionado[hoyStr];
+        if (metricaHoy) {
+          setMetricasFocoHoy({ bloques: metricaHoy.bloques, minutos: metricaHoy.minutos });
+          try {
+            localStorage.setItem(
+              keyHoy,
+              JSON.stringify({ bloques: metricaHoy.bloques, minutos: metricaHoy.minutos })
+            );
+          } catch {
+            // noop
+          }
+        }
+
+        // Sesión activa sincronizada entre dispositivos
+        const sesionRemota = await obtenerConfiguracion<SesionActivaPomodoro | null>(
+          CLAVE_SESION_ACTIVA_POMODORO,
+          null
+        );
+        if (cancelado || !sesionRemota || !sesionRemota.activo) return;
+        const restanteRemoto = Math.ceil((sesionRemota.finTimestamp - Date.now()) / 1000);
+        if (restanteRemoto > 2) {
+          const durSeg = Math.max(60, Math.round((sesionRemota.duracionMinutos || 25) * 60));
+          setFaseActual(sesionRemota.faseActual || 'TRABAJO');
+          faseActualRef.current = sesionRemota.faseActual || 'TRABAJO';
+          setPomodoroTotal(durSeg);
+          pomodoroTotalRef.current = durSeg;
+          setPomodoroSegundos(Math.min(durSeg, restanteRemoto));
+          targetEndTimestampRef.current = sesionRemota.finTimestamp;
+          segmentoInicioRef.current = sesionRemota.faseActual === 'TRABAJO' ? Date.now() : null;
+          setTiempoExpirado(false);
+          setPomodoroCorriendo(true);
+          if (sesionRemota.itemFocoId) {
+            onSincronizarItemFocoRemotoRef.current?.(sesionRemota.itemFocoId);
+          }
+        }
+      } catch (err) {
+        console.warn('[Cockpit Pomodoro] Error al hidratar configuración multi-dispositivo:', err);
+      }
+    };
+
+    void hidratarDesdeConfig();
+    return () => {
+      cancelado = true;
+    };
+  }, []);
+
+  // Escucha de BroadcastChannel('pmo_hud_bus') para inicios desde Kanban / Detalle 360° (REQ-COCKPIT-04)
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    let canal: BroadcastChannel | null = null;
+    try {
+      canal = new BroadcastChannel(PMO_HUD_BUS_CHANNEL);
+      canal.onmessage = (event: MessageEvent<MensajeHudBusPomodoro>) => {
+        const msg = event.data;
+        if (!msg || msg.type !== 'START_POMODORO_FROM_KANBAN') return;
+        const mins = Math.max(1, Math.min(180, Math.round(msg.duracionMinutos || trabajoMinRef.current || 25)));
+        const segs = mins * 60;
+        if (msg.sourceId) {
+          onSincronizarItemFocoRemotoRef.current?.(msg.sourceId);
+        }
+        expiracionNotificadaRef.current = false;
+        setFaseActual('TRABAJO');
+        faseActualRef.current = 'TRABAJO';
+        setPomodoroTotal(segs);
+        pomodoroTotalRef.current = segs;
+        setPomodoroSegundos(segs);
+        const finTs = Date.now() + segs * 1000;
+        targetEndTimestampRef.current = finTs;
+        segmentoInicioRef.current = Date.now();
+        setTiempoExpirado(false);
+        setPomodoroCorriendo(true);
+        void publicarSesionActiva(true, finTs, 'TRABAJO', mins);
+      };
+    } catch {
+      // Silencioso en entornos sin BroadcastChannel
+    }
+
+    return () => {
+      if (canal) {
+        try {
+          canal.close();
+        } catch {
+          // noop
+        }
+      }
+    };
+  }, [publicarSesionActiva]);
+
   const registrarBloqueCompletado = (duracionSegundos: number) => {
     try {
       const minBloque = Math.max(1, Math.round(duracionSegundos / 60));
-      const key = obtenerKeyFocoHoy();
+      const hoyStr = formatFechaIsoLocal(new Date());
+      const key = `pmo_foco_metric_${hoyStr}`;
       const actual = (() => {
         try {
           const raw = localStorage.getItem(key);
@@ -191,19 +392,57 @@ export function useCockpitPomodoro({
       };
       localStorage.setItem(key, JSON.stringify(actualizado));
       setMetricasFocoHoy(actualizado);
+
+      // Persistir historial diario fusionado en configuracion_usuario para sync multi-dispositivo
+      void (async () => {
+        try {
+          const remotoPrevio = await obtenerConfiguracion<Record<string, MetricaPomodoroDia>>(
+            CLAVE_HISTORIAL_POMODORO,
+            {}
+          );
+          const fusionado = fusionarHistorialPomodoroDiario(
+            {
+              [hoyStr]: {
+                bloques: actualizado.bloques,
+                minutos: actualizado.minutos,
+                updatedAt: new Date().toISOString()
+              }
+            },
+            remotoPrevio
+          );
+          await guardarConfiguracion(CLAVE_HISTORIAL_POMODORO, fusionado);
+          syncManager.syncPendingRecords().catch(() => {});
+        } catch (errSync) {
+          console.warn('[Cockpit FocusMetric] Error al sincronizar historial diario:', errSync);
+        }
+      })();
     } catch (e) {
       console.warn('[Cockpit FocusMetric] Error al persistir bloque de foco:', e);
     }
   };
 
-  const acreditarHorasFocoEnTarea = async (duracionSegundos: number) => {
+  const acreditarHorasFocoEnEntidad = async (duracionSegundos: number) => {
     const itemFoco = itemFocoActivoRef.current;
-    if (!itemFoco || itemFoco.tipo !== 'TAREA') return;
+    if (!itemFoco || !Number.isFinite(duracionSegundos) || duracionSegundos <= 0) return;
 
-    const tareaId = String(itemFoco.raw?.id || itemFoco.id || '').trim();
-    if (!tareaId) return;
+    const entidadId = String(itemFoco.raw?.id || itemFoco.id || '').trim();
+    if (!entidadId) return;
 
-    await acreditarHorasFocoEnTareaPorId(tareaId, duracionSegundos);
+    if (itemFoco.tipo === 'TAREA') {
+      await acreditarHorasFocoEnTareaPorId(entidadId, duracionSegundos);
+    } else if (itemFoco.tipo === 'HABITO') {
+      await acreditarHorasFocoEnHabitoPorId(entidadId, duracionSegundos);
+    }
+  };
+
+  const acreditarSegmentoPendienteSiAplica = (minSegundos: number = 15) => {
+    if (faseActualRef.current !== 'TRABAJO' || segmentoInicioRef.current === null) return;
+    const inicio = segmentoInicioRef.current;
+    segmentoInicioRef.current = null;
+    const transcurrido = Math.max(0, Math.round((Date.now() - inicio) / 1000));
+    if (transcurrido >= minSegundos) {
+      void acreditarHorasFocoEnEntidad(transcurrido);
+    }
   };
 
   const cerrarAudioActivo = () => {
@@ -350,7 +589,11 @@ export function useCockpitPomodoro({
     return 1.0;
   };
 
-  const reproducirAlarmaFin = async (perfilOverride?: PerfilAlarma, repeticiones: number = 1) => {
+  const reproducirAlarmaFin = async (
+    perfilOverride?: PerfilAlarma,
+    repeticiones: number = 1,
+    esFinDescanso: boolean = false
+  ) => {
     const perfilActivo = perfilOverride ?? perfilAlarmaRef.current;
     if (perfilActivo === 'silencio') {
       cerrarAudioActivo();
@@ -377,14 +620,35 @@ export function useCockpitPomodoro({
       limiter.release.setValueAtTime(0.1, ctx.currentTime);
       limiter.connect(ctx.destination);
 
-      const ciclos = Math.max(1, repeticiones);
-      const pausaEntreCiclosSec = 0.6;
       let cursor = ctx.currentTime;
-      let duracionCiclo = 0;
+      if (esFinDescanso) {
+        // Señal diferenciada suave (arpegio ascendente cálido) para fin de descanso
+        [
+          { freq: 440, t: 0, dur: 0.22 },
+          { freq: 659.25, t: 0.16, dur: 0.35 }
+        ].forEach(({ freq, t, dur }) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, cursor + t);
+          gain.gain.setValueAtTime(0.0001, cursor + t);
+          gain.gain.exponentialRampToValueAtTime(0.32, cursor + t + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, cursor + t + dur);
+          osc.connect(gain);
+          gain.connect(limiter);
+          osc.start(cursor + t);
+          osc.stop(cursor + t + dur + 0.03);
+        });
+        cursor += 0.6;
+      } else {
+        const ciclos = Math.max(1, repeticiones);
+        const pausaEntreCiclosSec = 0.6;
+        let duracionCiclo = 0;
 
-      for (let i = 0; i < ciclos; i++) {
-        duracionCiclo = programarCicloAlarma(ctx, limiter, perfilActivo, cursor);
-        cursor += duracionCiclo + (i < ciclos - 1 ? pausaEntreCiclosSec : 0);
+        for (let i = 0; i < ciclos; i++) {
+          duracionCiclo = programarCicloAlarma(ctx, limiter, perfilActivo, cursor);
+          cursor += duracionCiclo + (i < ciclos - 1 ? pausaEntreCiclosSec : 0);
+        }
       }
 
       const cierreMs = Math.ceil((cursor - ctx.currentTime + 0.35) * 1000);
@@ -408,19 +672,23 @@ export function useCockpitPomodoro({
     }
   };
 
-  const lanzarNotificacionExpirado = () => {
+  const lanzarNotificacionExpirado = (faseFinalizada: FasePomodoro) => {
+    const titulo =
+      faseFinalizada === 'TRABAJO'
+        ? 'Cockpit: Bloque de Foco Completado'
+        : 'Cockpit: Descanso Finalizado';
+    const cuerpo =
+      faseFinalizada === 'TRABAJO'
+        ? 'Buen trabajo. Momento de recargar energía en descanso.'
+        : 'Descanso completado. Listo para el siguiente bloque de enfoque.';
     try {
       if (typeof Notification === 'undefined') return;
       if (Notification.permission === 'granted') {
-        new Notification('Cockpit: Tiempo Cumplido', {
-          body: 'Tu bloque de enfoque ha finalizado con éxito.'
-        });
+        new Notification(titulo, { body: cuerpo });
       } else if (Notification.permission !== 'denied') {
         Notification.requestPermission().then((perm) => {
           if (perm === 'granted') {
-            new Notification('Cockpit: Tiempo Cumplido', {
-              body: 'Tu bloque de enfoque ha finalizado con éxito.'
-            });
+            new Notification(titulo, { body: cuerpo });
           }
         });
       }
@@ -473,7 +741,7 @@ export function useCockpitPomodoro({
     };
   }, [pomodoroCorriendo]);
 
-  // Efecto de Expiración
+  // Efecto de Expiración con Ciclos Automáticos y Acreditación Dual (REQ-COCKPIT-04)
   useEffect(() => {
     if (!tiempoExpirado) {
       expiracionNotificadaRef.current = false;
@@ -482,12 +750,90 @@ export function useCockpitPomodoro({
     if (expiracionNotificadaRef.current) return;
     expiracionNotificadaRef.current = true;
 
+    const faseTerminada = faseActualRef.current;
     const duracionCompletada = pomodoroTotalRef.current;
-    registrarBloqueCompletado(duracionCompletada);
-    void acreditarHorasFocoEnTarea(duracionCompletada);
-    void reproducirAlarmaFin(undefined, 2);
-    lanzarNotificacionExpirado();
-  }, [tiempoExpirado]);
+
+    if (faseTerminada === 'TRABAJO') {
+      registrarBloqueCompletado(duracionCompletada);
+      if (segmentoInicioRef.current !== null) {
+        acreditarSegmentoPendienteSiAplica(1);
+      } else {
+        void acreditarHorasFocoEnEntidad(duracionCompletada);
+      }
+      void reproducirAlarmaFin(undefined, 2, false);
+    } else {
+      segmentoInicioRef.current = null;
+      void reproducirAlarmaFin(undefined, 1, true);
+    }
+
+    lanzarNotificacionExpirado(faseTerminada);
+
+    const { siguienteFase, minutos, nuevosCiclosCompletados } = calcularSiguienteFasePomodoro(
+      faseTerminada,
+      ciclosCompletadosRef.current,
+      {
+        trabajoMin: trabajoMinRef.current,
+        descansoCortoMin: DESCANSO_CORTO_MIN,
+        descansoLargoMin: DESCANSO_LARGO_MIN,
+        ciclosParaLargo: CICLOS_PARA_LARGO
+      }
+    );
+
+    setFaseActual(siguienteFase);
+    faseActualRef.current = siguienteFase;
+    setCiclosCompletados(nuevosCiclosCompletados);
+    ciclosCompletadosRef.current = nuevosCiclosCompletados;
+
+    const nuevosSegundos = minutos * 60;
+    setPomodoroTotal(nuevosSegundos);
+    pomodoroTotalRef.current = nuevosSegundos;
+    setPomodoroSegundos(nuevosSegundos);
+
+    if (ciclosAutomaticosRef.current) {
+      const nuevoFin = Date.now() + nuevosSegundos * 1000;
+      targetEndTimestampRef.current = nuevoFin;
+      segmentoInicioRef.current = siguienteFase === 'TRABAJO' ? Date.now() : null;
+      expiracionNotificadaRef.current = false;
+      setTiempoExpirado(false);
+      setPomodoroCorriendo(true);
+      void publicarSesionActiva(true, nuevoFin, siguienteFase, minutos);
+    } else {
+      void publicarSesionActiva(false, null, siguienteFase, minutos);
+    }
+  }, [tiempoExpirado, publicarSesionActiva]);
+
+  const handleToggleCiclosAutomaticos = () => {
+    setCiclosAutomaticos((prev) => {
+      const next = !prev;
+      ciclosAutomaticosRef.current = next;
+      try {
+        localStorage.setItem(CLAVE_CICLOS_AUTO_LS, String(next));
+      } catch {
+        // noop
+      }
+      return next;
+    });
+  };
+
+  const saltarFase = () => {
+    if (timerPomodoroRef.current) {
+      clearInterval(timerPomodoroRef.current);
+      timerPomodoroRef.current = null;
+    }
+    cerrarAudioActivo();
+    targetEndTimestampRef.current = null;
+    segmentoInicioRef.current = null;
+    expiracionNotificadaRef.current = false;
+    const segsTrabajo = trabajoMinRef.current * 60;
+    setFaseActual('TRABAJO');
+    faseActualRef.current = 'TRABAJO';
+    setPomodoroTotal(segsTrabajo);
+    pomodoroTotalRef.current = segsTrabajo;
+    setPomodoroSegundos(segsTrabajo);
+    setPomodoroCorriendo(false);
+    setTiempoExpirado(false);
+    void publicarSesionActiva(false, null, 'TRABAJO', trabajoMinRef.current);
+  };
 
   const handleTogglePomodoro = () => {
     if (tiempoExpirado) {
@@ -499,16 +845,21 @@ export function useCockpitPomodoro({
         ? Math.max(0, Math.ceil((targetEndTimestampRef.current - Date.now()) / 1000))
         : pomodoroSegundos;
       targetEndTimestampRef.current = null;
+      acreditarSegmentoPendienteSiAplica(15);
       setPomodoroSegundos(restante);
       setPomodoroCorriendo(false);
+      void publicarSesionActiva(false, null, faseActualRef.current, Math.round(pomodoroTotalRef.current / 60));
     } else {
       expiracionNotificadaRef.current = false;
       const base = pomodoroSegundos > 0 ? pomodoroSegundos : pomodoroTotal;
       if (pomodoroSegundos <= 0) {
         setPomodoroSegundos(base);
       }
-      targetEndTimestampRef.current = Date.now() + base * 1000;
+      const finTs = Date.now() + base * 1000;
+      targetEndTimestampRef.current = finTs;
+      segmentoInicioRef.current = faseActualRef.current === 'TRABAJO' ? Date.now() : null;
       setPomodoroCorriendo(true);
+      void publicarSesionActiva(true, finTs, faseActualRef.current, Math.round(pomodoroTotalRef.current / 60));
     }
   };
 
@@ -518,11 +869,13 @@ export function useCockpitPomodoro({
       timerPomodoroRef.current = null;
     }
     cerrarAudioActivo();
+    acreditarSegmentoPendienteSiAplica(15);
     targetEndTimestampRef.current = null;
     expiracionNotificadaRef.current = false;
     setPomodoroCorriendo(false);
     setTiempoExpirado(false);
     setPomodoroSegundos(pomodoroTotal);
+    void publicarSesionActiva(false, null, faseActualRef.current, Math.round(pomodoroTotalRef.current / 60));
   };
 
   const handleSetPresetPomodoro = (minutos: number) => {
@@ -530,14 +883,21 @@ export function useCockpitPomodoro({
       clearInterval(timerPomodoroRef.current);
       timerPomodoroRef.current = null;
     }
+    acreditarSegmentoPendienteSiAplica(15);
     targetEndTimestampRef.current = null;
     expiracionNotificadaRef.current = false;
     const segundos = minutos * 60;
+    setTrabajoMin(minutos);
+    trabajoMinRef.current = minutos;
+    setFaseActual('TRABAJO');
+    faseActualRef.current = 'TRABAJO';
     setPomodoroTotal(segundos);
+    pomodoroTotalRef.current = segundos;
     setPomodoroSegundos(segundos);
     setInputMinutosCustom(String(minutos));
     setPomodoroCorriendo(false);
     setTiempoExpirado(false);
+    void publicarSesionActiva(false, null, 'TRABAJO', minutos);
     try {
       localStorage.setItem('pmo_pomodoro_minutos', String(minutos));
     } catch (err) {
@@ -620,6 +980,11 @@ export function useCockpitPomodoro({
     tiempoExpirado,
     tiempoPomodoroStr,
     pctPomodoro,
+    faseActual,
+    ciclosCompletados,
+    ciclosAutomaticos,
+    descansoCortoMin: DESCANSO_CORTO_MIN,
+    descansoLargoMin: DESCANSO_LARGO_MIN,
     perfilAlarma,
     metricasFocoHoy,
     customMinutosAbierto,
@@ -635,6 +1000,8 @@ export function useCockpitPomodoro({
     handleSetPresetPomodoro,
     handleAplicarMinutosCustom,
     handleCambiarPerfilAlarma,
+    handleToggleCiclosAutomaticos,
+    saltarFase,
     reproducirAlarmaFin,
     cerrarAudioActivo
   };

@@ -43,7 +43,15 @@ import {
   BellRing,
   Milestone,
   FileText,
-  Activity
+  Activity,
+  CheckCircle2,
+  CreditCard,
+  Pencil,
+  Mic,
+  MicOff,
+  Lightbulb,
+  SkipForward,
+  AlertTriangle
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import SpotlightCard from '../SpotlightCard';
@@ -57,8 +65,10 @@ import {
   type DailyScheduleItem
 } from '../../hooks/useDailySchedule';
 import { syncManager, esEntornoEscritorioLocal, type SyncState } from '../../services/syncManager';
-import { crearTarea } from '../../services/tareasService';
+import { crearTarea, actualizarTarea } from '../../services/tareasService';
+import { crearGasto } from '../../services/gastosService';
 import { ModalTareaFlow } from '../Modals/ModalTareaFlow';
+import { ModalActividadFlow } from '../Modals/ModalActividadFlow';
 import { ModalDecisionMoraHabito } from '../Modals/ModalDecisionMoraHabito';
 import {
   useCockpitPomodoro,
@@ -66,13 +76,25 @@ import {
   type PerfilAlarma
 } from '../../hooks/useCockpitPomodoro';
 import type { ModoResolucionMora } from '../../services/habitosService';
-import type { ActividadPersonal, NotaRecord } from '../../types';
+import type { ActividadPersonal, NotaRecord, IdeaRecord } from '../../types';
 import {
   obtenerIdentificadoresWbs,
   resolverSiguienteTareaFoco,
   formatearTiempoInvertido,
+  seleccionarTop3FocoDiario,
+  obtenerDiasRielSemana,
+  esEventoTarjetaSintetico,
+  calcularReprogramacionRapida,
+  parsearGastoRapidoCockpit,
+  evaluarCargaDiariaCockpit,
+  detectarProximoEventoCritico15m,
+  construirUrlDeepLinkPortal,
+  type ModoReprogramacionRapida,
+  type FasePomodoro,
+  type TipoDeepLinkPortal,
   type IdentificadoresWbsItem
 } from './cockpitUiHelpers';
+import { triggerHaptic } from '../../utils/haptics';
 import { generarCodigoCorrelativoSeguro, getProp } from '../../utils/entityNormalizer';
 import { generateSafeUUID } from '../../utils/uuidGenerator';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
@@ -86,13 +108,53 @@ import {
 const PRESETS_DURACION_FOCO = [10, 15, 25, 45, 60, 90] as const;
 const PORTAL_WEB_URL = 'https://miportalweb-aft.pages.dev/';
 
-type TipoQuickAddCockpit = 'TAREA' | 'ACTIVIDAD' | 'NOTA';
+type TipoQuickAddCockpit = 'TAREA' | 'ACTIVIDAD' | 'NOTA' | 'GASTO' | 'IDEA';
+
+interface SpeechRecognitionAlternativeLike {
+  readonly transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  readonly isFinal: boolean;
+  readonly length: number;
+  [index: number]: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike extends Event {
+  readonly resultIndex: number;
+  readonly results: {
+    readonly length: number;
+    [index: number]: SpeechRecognitionResultLike;
+  };
+}
+
+interface SpeechRecognitionErrorEventLike extends Event {
+  readonly error: string;
+}
+
+interface SpeechRecognitionLike extends EventTarget {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((ev: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+}
+
+interface SpeechRecognitionCtorLike {
+  new (): SpeechRecognitionLike;
+}
 
 interface WindowConWidgetYPiP extends Window {
   IS_DESKTOP_WIDGET?: boolean;
   documentPictureInPicture?: {
     requestWindow: (options: { width: number; height: number }) => Promise<Window>;
   };
+  SpeechRecognition?: SpeechRecognitionCtorLike;
+  webkitSpeechRecognition?: SpeechRecognitionCtorLike;
 }
 
 const DRAG_REGION_STYLE: React.CSSProperties = { WebkitAppRegion: 'drag' } as unknown as React.CSSProperties;
@@ -105,11 +167,15 @@ interface CockpitPomodoroCardProps {
   pomodoroTotal: number;
   tiempoPomodoroStr: string;
   pctPomodoro: number;
+  faseActual: FasePomodoro;
+  ciclosCompletados: number;
+  ciclosAutomaticos: boolean;
   perfilAlarma: PerfilAlarma;
   metricasFocoHoy: { bloques: number; minutos: number };
   tiempoInvertidoMin: number;
   itemFocoActivo: DailyScheduleItem | null;
   wbsItemFocoActivo: IdentificadoresWbsItem | null;
+  pendientesFoco: DailyScheduleItem[];
   pendientesFocoCount: number;
   customMinutosAbierto: boolean;
   setCustomMinutosAbierto: React.Dispatch<React.SetStateAction<boolean>>;
@@ -124,15 +190,18 @@ interface CockpitPomodoroCardProps {
   onSetPresetPomodoro: (mins: number) => void;
   onAplicarMinutosCustom: () => void;
   onCambiarPerfilAlarma: (perfil: PerfilAlarma) => void;
+  onToggleCiclosAutomaticos: () => void;
+  onSaltarFase: () => void;
   onReproducirAlarmaFin: (perfil?: PerfilAlarma, repeticiones?: number) => Promise<void>;
   onCerrarAudioActivo: () => void;
   onCompletarFoco: (item: DailyScheduleItem, e: React.MouseEvent) => void;
   onCambiarTareaFoco: () => void;
   onDesvincularTareaFoco: () => void;
   onVincularTareaFoco: () => void;
+  onSeleccionarItemFoco: (itemId: string) => void;
 }
 
-/** Subcomponente memoizado del Temporizador Pomodoro (REQ-PERF-COCKPIT-F2) */
+/** Subcomponente memoizado del Temporizador Pomodoro (REQ-PERF-COCKPIT-F2 / REQ-COCKPIT-04) */
 const CockpitPomodoroCard = React.memo<CockpitPomodoroCardProps>(({
   tiempoExpirado,
   focoActivoVisual,
@@ -140,11 +209,15 @@ const CockpitPomodoroCard = React.memo<CockpitPomodoroCardProps>(({
   pomodoroTotal,
   tiempoPomodoroStr,
   pctPomodoro,
+  faseActual,
+  ciclosCompletados,
+  ciclosAutomaticos,
   perfilAlarma,
   metricasFocoHoy,
   tiempoInvertidoMin,
   itemFocoActivo,
   wbsItemFocoActivo,
+  pendientesFoco,
   pendientesFocoCount,
   customMinutosAbierto,
   setCustomMinutosAbierto,
@@ -159,13 +232,20 @@ const CockpitPomodoroCard = React.memo<CockpitPomodoroCardProps>(({
   onSetPresetPomodoro,
   onAplicarMinutosCustom,
   onCambiarPerfilAlarma,
+  onToggleCiclosAutomaticos,
+  onSaltarFase,
   onReproducirAlarmaFin,
   onCerrarAudioActivo,
   onCompletarFoco,
   onCambiarTareaFoco,
   onDesvincularTareaFoco,
-  onVincularTareaFoco
+  onVincularTareaFoco,
+  onSeleccionarItemFoco
 }) => {
+  const [selectorFocoAbierto, setSelectorFocoAbierto] = useState(false);
+  const esDescanso = faseActual !== 'TRABAJO';
+  const cicloEnCurso = (ciclosCompletados % 4) + 1;
+
   const cardStyle = useMemo<React.CSSProperties>(
     () =>
       ({
@@ -178,29 +258,94 @@ const CockpitPomodoroCard = React.memo<CockpitPomodoroCardProps>(({
 
   return (
     <SpotlightCard
-      spotlightColor={tiempoExpirado ? 'rgba(245, 158, 11, 0.28)' : 'rgba(56, 189, 248, 0.14)'}
+      spotlightColor={
+        tiempoExpirado
+          ? 'rgba(245, 158, 11, 0.28)'
+          : esDescanso
+          ? 'rgba(16, 185, 129, 0.16)'
+          : 'rgba(56, 189, 248, 0.14)'
+      }
       proximity={0}
       flare={false}
       style={cardStyle}
       className={`!rounded-xl !p-3.5 !overflow-visible transition-[border-color,box-shadow] duration-150 border ${
-        customMinutosAbierto || sonidoPopoverAbierto ? 'z-20' : ''
+        customMinutosAbierto || sonidoPopoverAbierto || selectorFocoAbierto ? 'z-20' : ''
       } ${
         tiempoExpirado
           ? 'border-amber-500 bg-amber-500/15 ring-2 ring-amber-500/40 shadow-[0_0_28px_rgba(245,158,11,0.28)]'
+          : esDescanso && pomodoroCorriendo
+          ? 'border-emerald-500/50 ring-1 ring-emerald-500/20'
           : focoActivoVisual
           ? 'border-sky-500/60 ring-1 ring-sky-500/20'
           : 'border-slate-800/80 hover:border-sky-500/40'
       }`}
     >
-      {/* Fila Superior: Vínculo Opcional 1-Clic o Chip Ultra-Compacto de Tarea + Métrica Numérica */}
-      <div className="flex items-center justify-between gap-2 mb-2 min-w-0">
+      {/* Fila Fase Pomodoro 2.0 + Auto-ciclos + Saltar descanso (REQ-COCKPIT-04) */}
+      <div className="flex items-center justify-between gap-1.5 mb-2">
+        <span
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono tabular-nums font-semibold ${
+            esDescanso
+              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+              : 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+          }`}
+        >
+          {faseActual === 'DESCANSO_LARGO'
+            ? 'Descanso largo'
+            : faseActual === 'DESCANSO_CORTO'
+            ? 'Descanso corto'
+            : `Trabajo · Ciclo ${cicloEnCurso}/4`}
+        </span>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {esDescanso && (
+            <button
+              type="button"
+              onClick={onSaltarFase}
+              className="motion-ios-tactile px-2 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-[10px] font-mono font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+              title="Saltar descanso y volver a Trabajo"
+            >
+              <SkipForward className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+              <span>Saltar</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleCiclosAutomaticos}
+            aria-pressed={ciclosAutomaticos}
+            className={`motion-ios-tactile px-2 py-0.5 rounded-md border text-[10px] font-mono font-semibold transition-colors cursor-pointer ${
+              ciclosAutomaticos
+                ? 'bg-sky-500/15 text-sky-300 border-sky-500/40'
+                : 'bg-slate-900/70 text-slate-400 border-slate-800/80 hover:text-slate-200'
+            }`}
+            title={
+              ciclosAutomaticos
+                ? 'Auto-ciclos activos: inicia descanso y trabajo automáticamente'
+                : 'Auto-ciclos pausados: espera confirmación entre fases'
+            }
+          >
+            Auto-ciclos
+          </button>
+        </div>
+      </div>
+
+      {/* Fila Superior: Vínculo Opcional 1-Clic (Tarea o Hábito) + Métrica Numérica */}
+      <div className="relative flex items-center justify-between gap-2 mb-2 min-w-0">
         {itemFocoActivo && wbsItemFocoActivo ? (
           <>
             <div className="flex items-center gap-1.5 min-w-0 flex-1 px-2 py-0.5 rounded-lg bg-[#040711]/70 border border-slate-800/80">
-              <span className="text-[10px] font-mono font-bold text-sky-400 shrink-0">
+              <span
+                className={`text-[9px] font-mono font-bold px-1 py-0.2 rounded shrink-0 border ${
+                  itemFocoActivo.tipo === 'HABITO'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                }`}
+              >
+                {itemFocoActivo.tipo === 'HABITO' ? 'Hábito' : 'Tarea'}
+              </span>
+              <span className="text-[10px] font-mono font-bold text-slate-400 shrink-0">
                 {wbsItemFocoActivo.codigo}
               </span>
-              <span className="truncate max-w-[160px] text-xs text-slate-200" title={itemFocoActivo.titulo}>
+              <span className="truncate max-w-[140px] text-xs text-slate-200" title={itemFocoActivo.titulo}>
                 {itemFocoActivo.titulo}
               </span>
             </div>
@@ -209,8 +354,8 @@ const CockpitPomodoroCard = React.memo<CockpitPomodoroCardProps>(({
                 type="button"
                 onClick={(e) => onCompletarFoco(itemFocoActivo, e)}
                 className="w-6 h-6 min-w-0 min-h-0 rounded-md hover:bg-emerald-500/15 flex items-center justify-center transition-colors cursor-pointer"
-                title="Completar tarea"
-                aria-label="Completar tarea"
+                title="Completar elemento en foco"
+                aria-label="Completar elemento en foco"
               >
                 <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2} />
               </button>
@@ -219,8 +364,8 @@ const CockpitPomodoroCard = React.memo<CockpitPomodoroCardProps>(({
                 onClick={onCambiarTareaFoco}
                 disabled={pendientesFocoCount <= 1}
                 className="w-6 h-6 min-w-0 min-h-0 rounded-md hover:bg-slate-800/80 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                title="Cambiar tarea"
-                aria-label="Cambiar tarea"
+                title="Cambiar tarea o hábito en foco"
+                aria-label="Cambiar tarea o hábito en foco"
               >
                 <Repeat className="w-3 h-3 text-slate-400" strokeWidth={1.75} />
               </button>
@@ -239,9 +384,19 @@ const CockpitPomodoroCard = React.memo<CockpitPomodoroCardProps>(({
           <>
             <button
               type="button"
-              onClick={onVincularTareaFoco}
+              onClick={() => {
+                if (pendientesFoco.length === 1) {
+                  onVincularTareaFoco();
+                } else {
+                  setSelectorFocoAbierto((v) => !v);
+                }
+              }}
               disabled={pendientesFocoCount === 0}
-              title={pendientesFocoCount > 0 ? 'Vincular tarea (opcional)' : 'Sin tareas pendientes'}
+              title={
+                pendientesFocoCount > 0
+                  ? 'Vincular tarea o hábito de hoy (opcional)'
+                  : 'Sin tareas ni hábitos pendientes'
+              }
               className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border border-dashed border-slate-700 text-slate-400 hover:text-sky-400 hover:border-sky-500/40 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Link2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
@@ -255,6 +410,38 @@ const CockpitPomodoroCard = React.memo<CockpitPomodoroCardProps>(({
               <strong className="text-slate-200 font-bold">{formatearTiempoInvertido(tiempoInvertidoMin)}</strong>
             </span>
           </>
+        )}
+
+        {/* Selector rápido de Tareas y Hábitos de hoy para foco Pomodoro */}
+        {selectorFocoAbierto && !itemFocoActivo && pendientesFoco.length > 0 && (
+          <div
+            role="listbox"
+            aria-label="Seleccionar tarea o hábito para Pomodoro"
+            className="absolute left-0 top-full mt-1.5 w-full max-h-44 overflow-y-auto rounded-xl bg-[#0D1526] border border-slate-700/80 p-1.5 shadow-xl z-30 space-y-1"
+          >
+            {pendientesFoco.slice(0, 12).map((it) => (
+              <button
+                key={it.id}
+                type="button"
+                onClick={() => {
+                  onSeleccionarItemFoco(it.id);
+                  setSelectorFocoAbierto(false);
+                }}
+                className="w-full px-2 py-1.5 rounded-lg bg-[#040711]/70 hover:bg-sky-500/15 border border-slate-800/70 hover:border-sky-500/40 flex items-center gap-1.5 text-left transition-colors cursor-pointer"
+              >
+                <span
+                  className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+                    it.tipo === 'HABITO'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                      : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                  }`}
+                >
+                  {it.tipo === 'HABITO' ? 'Hábito' : 'Tarea'}
+                </span>
+                <span className="text-xs text-slate-200 truncate flex-1">{it.titulo}</span>
+              </button>
+            ))}
+          </div>
         )}
       </div>
 
@@ -294,6 +481,8 @@ const CockpitPomodoroCard = React.memo<CockpitPomodoroCardProps>(({
           className={`h-full transition-[width] duration-300 ease-out ${
             tiempoExpirado
               ? 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.45)]'
+              : esDescanso
+              ? 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.3)]'
               : 'bg-sky-500 shadow-[0_0_8px_rgba(56,189,248,0.25)]'
           }`}
           style={{ width: `${tiempoExpirado ? 100 : pctPomodoro}%` }}
@@ -524,24 +713,46 @@ CockpitPomodoroCard.displayName = 'CockpitPomodoroCard';
 
 interface CockpitBentoTareasListProps {
   tresTareasClave: DailyScheduleItem[];
+  focoDiarioCompletado: boolean;
   itemFocoActivoId: string | null;
   onSeleccionarDetalle: (tarea: DailyScheduleItem) => void;
   onToggle: (item: DailyScheduleItem, e?: React.MouseEvent) => Promise<boolean>;
+  onVerAgendaTareas: () => void;
 }
 
 /** Lista memoizada de Top 3 Tareas Clave para aislarlas del tick 1s del Pomodoro */
 const CockpitBentoTareasList = React.memo<CockpitBentoTareasListProps>(({
   tresTareasClave,
+  focoDiarioCompletado,
   itemFocoActivoId,
   onSeleccionarDetalle,
-  onToggle
+  onToggle,
+  onVerAgendaTareas
 }) => {
   return (
     <div className="space-y-2">
       {tresTareasClave.length === 0 ? (
-        <div className="text-center py-3 text-xs text-slate-400 font-mono">
-          Sin tareas prioritarias para hoy
-        </div>
+        focoDiarioCompletado ? (
+          <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-emerald-950/20 border border-emerald-500/30">
+            <div className="flex items-center gap-2 min-w-0">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
+              <span className="text-xs font-medium text-emerald-200 truncate">
+                Foco diario completado
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onVerAgendaTareas}
+              className="text-[11px] font-mono text-sky-300 hover:text-sky-200 px-2 py-1 rounded-lg hover:bg-sky-500/10 transition-colors cursor-pointer shrink-0"
+            >
+              Ver Agenda
+            </button>
+          </div>
+        ) : (
+          <div className="text-center py-3 text-xs text-slate-400 font-mono">
+            Sin tareas prioritarias para hoy
+          </div>
+        )
       ) : (
         tresTareasClave.map((tarea) => {
           const wbs = obtenerIdentificadoresWbs(tarea);
@@ -629,6 +840,7 @@ interface CockpitBentoHabitosCardProps {
   porcentajeRitmo: number;
   onToggle: (item: DailyScheduleItem, e?: React.MouseEvent) => Promise<boolean>;
   onVerMasHabitos: () => void;
+  onEditarHabito?: (item: DailyScheduleItem) => void;
 }
 
 /** Cuadrícula memoizada de Hábitos Personales aislada del tick 1s del Pomodoro */
@@ -639,7 +851,8 @@ const CockpitBentoHabitosCard = React.memo<CockpitBentoHabitosCardProps>(({
   colorRitmo,
   porcentajeRitmo,
   onToggle,
-  onVerMasHabitos
+  onVerMasHabitos,
+  onEditarHabito
 }) => {
   const habitosOcultosCount = Math.max(0, habitosHoy.length - 8);
 
@@ -680,10 +893,17 @@ const CockpitBentoHabitosCard = React.memo<CockpitBentoHabitosCardProps>(({
           {habitosHoy.slice(0, 8).map((habito) => {
             const estaCompletado = habito.completado;
             return (
-              <button
+              <div
                 key={habito.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() => void onToggle(habito)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    void onToggle(habito);
+                  }
+                }}
                 title={`${habito.codigoLegado} · ${habito.titulo}`}
                 className={`motion-ios-tactile p-3 rounded-xl text-left transition-colors cursor-pointer flex flex-col justify-between border ${
                   estaCompletado
@@ -695,19 +915,35 @@ const CockpitBentoHabitosCard = React.memo<CockpitBentoHabitosCardProps>(({
                   <span className="text-[11px] font-mono text-slate-400 truncate">
                     {habito.codigoLegado}
                   </span>
-                  <motion.span
-                    key={estaCompletado ? 'done' : 'todo'}
-                    initial={{ scale: 0.85, opacity: 0.75 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    transition={SPRING_IOS_TIGHT}
-                    className={`w-4 h-4 rounded border flex items-center justify-center transition-colors shrink-0 ${
-                      estaCompletado
-                        ? 'bg-emerald-500 border-emerald-400 text-slate-950 shadow-[0_0_8px_rgba(16,185,129,0.3)]'
-                        : 'border-slate-700 bg-slate-950/60 text-transparent'
-                    }`}
-                  >
-                    <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
-                  </motion.span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {onEditarHabito && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEditarHabito(habito);
+                        }}
+                        className="w-5 h-5 rounded flex items-center justify-center text-slate-500 hover:text-sky-300 hover:bg-slate-800/80 transition-colors cursor-pointer"
+                        title={`Editar ${habito.titulo}`}
+                        aria-label={`Editar ${habito.titulo}`}
+                      >
+                        <Pencil className="w-3 h-3" strokeWidth={1.75} />
+                      </button>
+                    )}
+                    <motion.span
+                      key={estaCompletado ? 'done' : 'todo'}
+                      initial={{ scale: 0.85, opacity: 0.75 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={SPRING_IOS_TIGHT}
+                      className={`w-4 h-4 rounded border flex items-center justify-center transition-colors shrink-0 ${
+                        estaCompletado
+                          ? 'bg-emerald-500 border-emerald-400 text-slate-950 shadow-[0_0_8px_rgba(16,185,129,0.3)]'
+                          : 'border-slate-700 bg-slate-950/60 text-transparent'
+                      }`}
+                    >
+                      <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
+                    </motion.span>
+                  </div>
                 </div>
                 <span
                   className={`text-xs font-medium leading-tight line-clamp-2 transition-colors ${
@@ -721,7 +957,7 @@ const CockpitBentoHabitosCard = React.memo<CockpitBentoHabitosCardProps>(({
                     {habito.horaInicio}
                   </span>
                 )}
-              </button>
+              </div>
             );
           })}
         </div>
@@ -790,17 +1026,26 @@ export class CockpitInternalErrorBoundary extends React.Component<
 export interface DailyCockpitProps {
   modoForzadoDesacoplado?: boolean;
   onCerrarDesacoplado?: () => void;
+  onAbrirAsistenteIa?: () => void;
 }
 
 export const DailyCockpit: React.FC<DailyCockpitProps> = ({
   modoForzadoDesacoplado = false,
-  onCerrarDesacoplado
+  onCerrarDesacoplado,
+  onAbrirAsistenteIa
 }) => {
+  // Distinción explícita entre Electron nativo y Mini-App Móvil Standalone (?mode=hud) (REQ-COCKPIT-02)
+  const esElectronNativo = typeof window !== 'undefined' && (
+    (window as WindowConWidgetYPiP).IS_DESKTOP_WIDGET === true ||
+    Boolean(window.desktopWidget?.isNative) ||
+    new URLSearchParams(window.location.search).get('widget') === 'desktop' ||
+    new URLSearchParams(window.location.hash.replace(/^#/, '')).get('widget') === 'desktop'
+  );
+  const esMiniAppMovilHud = modoForzadoDesacoplado && !esElectronNativo;
+
   // FIX-COCKPIT-NATIVE-SIGNAL-RESTORE-119: Reconocimiento dual de entorno nativo Electron
   const esWidgetNativo = typeof window !== 'undefined' && (
-    (window as WindowConWidgetYPiP).IS_DESKTOP_WIDGET === true ||
-    new URLSearchParams(window.location.search).get('widget') === 'desktop' ||
-    new URLSearchParams(window.location.hash.replace(/^#/, '')).get('widget') === 'desktop' ||
+    esElectronNativo ||
     new URLSearchParams(window.location.search).get('mode') === 'hud' ||
     new URLSearchParams(window.location.hash.replace(/^#/, '')).get('mode') === 'hud'
   );
@@ -1084,12 +1329,120 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     });
   }, [items, filtroTipo]);
 
-  // Top 3 Tareas Clave para Bento Card Focus (REQ-DESKTOP-05 / REQ-UX-COCKPIT-IOS-F3)
+  // Top 3 Tareas Clave Inteligente para Bento Card Focus (REQ-COCKPIT-01)
   const todasTareasHoy = useMemo(() => {
     return (items || []).filter((i) => i && i.tipo === 'TAREA');
   }, [items]);
-  const tresTareasClave = useMemo(() => todasTareasHoy.slice(0, 3), [todasTareasHoy]);
-  const tareasOcultasCount = Math.max(0, todasTareasHoy.length - 3);
+  const todasTareasPendientesHoy = useMemo(
+    () => todasTareasHoy.filter((t) => !t.completado),
+    [todasTareasHoy]
+  );
+  const tresTareasClave = useMemo(
+    () => seleccionarTop3FocoDiario(todasTareasHoy),
+    [todasTareasHoy]
+  );
+  const tareasOcultasCount = Math.max(0, todasTareasPendientesHoy.length - tresTareasClave.length);
+  const focoDiarioCompletado = todasTareasHoy.length > 0 && todasTareasPendientesHoy.length === 0;
+
+  // Selector de día para Riel Horario 24H en horizonte SEMANA + inspección segura de bloques (REQ-COCKPIT-01)
+  const [fechaRielSemana, setFechaRielSemana] = useState<string>(fechaActual);
+  const [bloqueInspeccionadoId, setBloqueInspeccionadoId] = useState<string | null>(null);
+
+  // Estados de edición completa y reprogramación rápida sin salir del HUD (REQ-COCKPIT-02)
+  const [tareaEditarId, setTareaEditarId] = useState<string | null>(null);
+  const [actividadEditarModal, setActividadEditarModal] = useState<ActividadPersonal | null>(null);
+  const [reprogramandoBloque, setReprogramandoBloque] = useState<boolean>(false);
+
+  const esItemReprogramableExpress = useCallback((item: DailyScheduleItem | null | undefined): boolean => {
+    if (!item || esEventoTarjetaSintetico(item)) return false;
+    if (item.tipo === 'TAREA') return true;
+    if (item.tipo === 'HABITO') {
+      const rawAct = item.raw as ActividadPersonal | undefined;
+      return (
+        rawAct?.tipo_compromiso === 'PUNTUAL' ||
+        !rawAct?.frecuencia_ciclo ||
+        rawAct.frecuencia_ciclo === 'NINGUNA'
+      );
+    }
+    return false;
+  }, []);
+
+  const handleAbrirEditarTarea = useCallback((item: DailyScheduleItem) => {
+    setTareaEditarId(item.id);
+    setModalTareaFlowAbierto(true);
+  }, []);
+
+  const handleAbrirEditarActividad = useCallback(async (item: DailyScheduleItem) => {
+    try {
+      const registroDb = await db.actividades_personales.get(item.id);
+      const actividadObjetivo = registroDb ?? (item.raw as ActividadPersonal | undefined) ?? null;
+      if (actividadObjetivo) {
+        setActividadEditarModal(actividadObjetivo);
+      }
+    } catch {
+      const fallbackAct = (item.raw as ActividadPersonal | undefined) ?? null;
+      if (fallbackAct) setActividadEditarModal(fallbackAct);
+    }
+  }, []);
+
+  const handleReprogramarRapido = useCallback(
+    async (item: DailyScheduleItem, modo: ModoReprogramacionRapida) => {
+      if (reprogramandoBloque || !esItemReprogramableExpress(item)) return;
+      setReprogramandoBloque(true);
+      try {
+        const { fecha: nuevaFecha, horaInicio: nuevaHora } = calcularReprogramacionRapida(
+          item.fecha || fechaActual,
+          item.horaInicio,
+          modo
+        );
+
+        if (item.tipo === 'TAREA') {
+          await actualizarTarea(item.id, {
+            fecha_programada: nuevaFecha,
+            hora_inicio: nuevaHora
+          });
+          marcarMutacionLocalCockpit();
+        } else if (item.tipo === 'HABITO') {
+          await db.actividades_personales.update(item.id, {
+            fecha_programada: nuevaFecha,
+            hora_inicio: nuevaHora,
+            updated_at: new Date().toISOString(),
+            sync_status: 'pending'
+          });
+          marcarMutacionLocalCockpit();
+          syncManager.syncPendingRecords().catch(() => {});
+          syncManager.guardarSnapshotEnPuenteLocal().catch(() => {});
+        }
+
+        triggerHaptic('selection');
+        const etiquetaDestino = modo === 'MANANA' ? `mañana ${nuevaHora}` : `${nuevaFecha} · ${nuevaHora}`;
+        mostrarToastCobalt(`Reprogramado para ${etiquetaDestino}`, 'success');
+        setBloqueInspeccionadoId(null);
+      } catch (err) {
+        console.error('[DailyCockpit] Error en reprogramación rápida:', err);
+        mostrarToastCobalt('No se pudo reprogramar el bloque', 'error');
+      } finally {
+        setReprogramandoBloque(false);
+      }
+    },
+    [reprogramandoBloque, esItemReprogramableExpress, fechaActual]
+  );
+
+  const diasRielSemana = useMemo(
+    () => obtenerDiasRielSemana(itemsFiltrados, fechaActual),
+    [itemsFiltrados, fechaActual]
+  );
+
+  useEffect(() => {
+    if (horizonte === 'SEMANA' && !diasRielSemana.some((d) => d.fecha === fechaRielSemana)) {
+      setFechaRielSemana(fechaActual);
+    }
+  }, [horizonte, diasRielSemana, fechaRielSemana, fechaActual]);
+
+  const bloqueInspeccionado = useMemo(() => {
+    if (!bloqueInspeccionadoId) return null;
+    return itemsFiltrados.find((i) => i.id === bloqueInspeccionadoId) || null;
+  }, [bloqueInspeccionadoId, itemsFiltrados]);
 
   const handleVerMasTareas = useCallback(() => {
     setFiltroTipo('TAREAS');
@@ -1107,19 +1460,79 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     }
   }, []);
 
-  // Elementos pendientes elegibles para ejecución en Bloque de Modo Foco (REQ-UI-33)
+  const handleAbrirEnPortalConDeepLink = useCallback(
+    (item: DailyScheduleItem) => {
+      if (typeof window === 'undefined') return;
+      const base = esMiniAppMovilHud ? window.location.origin : PORTAL_WEB_URL;
+      const esTc = esEventoTarjetaSintetico(item);
+      const tipoDestino: TipoDeepLinkPortal = esTc
+        ? 'CALENDARIO'
+        : item.tipo === 'TAREA' ||
+          item.tipo === 'HABITO' ||
+          item.tipo === 'GASTO' ||
+          item.tipo === 'INGRESO' ||
+          item.tipo === 'CUOTA'
+        ? item.tipo
+        : 'CALENDARIO';
+
+      const url = construirUrlDeepLinkPortal(base, {
+        tipo: tipoDestino,
+        codigo: esTc ? undefined : item.codigoLegado || item.id,
+        fecha: tipoDestino === 'CALENDARIO' ? item.fecha || fechaActual : undefined
+      });
+
+      if (esMiniAppMovilHud) {
+        window.location.assign(url);
+      } else {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    },
+    [esMiniAppMovilHud, fechaActual]
+  );
+
+  // Radar de sobrecarga diaria y alerta proactiva <= 15m (REQ-COCKPIT-05)
+  const [radarSobrecargaAbierto, setRadarSobrecargaAbierto] = useState(false);
+
+  const minutosActuales = useMemo(() => {
+    const match = /^(\d{1,2}):(\d{2})$/.exec((horaActual || '').trim());
+    if (match) {
+      return (parseInt(match[1], 10) || 0) * 60 + (parseInt(match[2], 10) || 0);
+    }
+    const ahora = new Date();
+    return ahora.getHours() * 60 + ahora.getMinutes();
+  }, [horaActual]);
+
+  const itemsHoyOperativos = useMemo(() => {
+    if (horizonte === 'HOY') return items || [];
+    return (items || []).filter((i) => i && i.fecha === fechaActual);
+  }, [items, horizonte, fechaActual]);
+
+  const cargaDiaria = useMemo(
+    () => evaluarCargaDiariaCockpit(itemsHoyOperativos, minutosActuales),
+    [itemsHoyOperativos, minutosActuales]
+  );
+
+  const alerta15m = useMemo(
+    () => detectarProximoEventoCritico15m(itemsHoyOperativos, minutosActuales),
+    [itemsHoyOperativos, minutosActuales]
+  );
+
+  // Elementos pendientes elegibles para ejecución en Bloque de Modo Foco (Tareas + Hábitos de hoy)
   const pendientesFoco = useMemo(() => {
-    return (items || []).filter((i): i is DailyScheduleItem => Boolean(i && !i.completado));
+    return (items || []).filter(
+      (i): i is DailyScheduleItem =>
+        Boolean(i && !i.completado && (i.tipo === 'TAREA' || i.tipo === 'HABITO'))
+    );
   }, [items]);
 
-  // Sesión libre por defecto: solo resuelve tarea vinculada cuando tareaFocoId está definido (REQ-UI-33-V2 Paso 2)
+  // Sesión libre por defecto: solo resuelve tarea/hábito vinculado cuando tareaFocoId está definido (REQ-UI-33-V2 Paso 2)
   const [tareaFocoId, setTareaFocoId] = useState<string | null>(null);
   const itemFocoActivo = useMemo(() => {
     if (!tareaFocoId) return null;
     return pendientesFoco.find((i) => i.id === tareaFocoId) || null;
   }, [tareaFocoId, pendientesFoco]);
 
-  // Motor Pomodoro, Web Audio API y Bus HUD desacoplados en hook canónico
+  // Motor Pomodoro 2.0, Web Audio API y Bus HUD desacoplados en hook canónico (REQ-COCKPIT-04)
   const {
     pomodoroSegundos,
     pomodoroTotal,
@@ -1127,6 +1540,9 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     tiempoExpirado,
     tiempoPomodoroStr,
     pctPomodoro,
+    faseActual,
+    ciclosCompletados,
+    ciclosAutomaticos,
     perfilAlarma,
     metricasFocoHoy,
     customMinutosAbierto,
@@ -1142,12 +1558,15 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     handleSetPresetPomodoro,
     handleAplicarMinutosCustom,
     handleCambiarPerfilAlarma,
+    handleToggleCiclosAutomaticos,
+    saltarFase,
     reproducirAlarmaFin,
     cerrarAudioActivo
   } = useCockpitPomodoro({
     esWidgetNativo,
     itemFocoActivo,
-    pipWindow
+    pipWindow,
+    onSincronizarItemFocoRemoto: setTareaFocoId
   });
 
   const handleVincularTareaFoco = () => {
@@ -1175,7 +1594,9 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
   const porcentajeCompletadoDia =
     metricas?.porcentajeTotal ?? (totalDia > 0 ? Math.round((completadasDia / totalDia) * 100) : 0);
   const minutosFocoEnCurso =
-    pomodoroTotal > pomodoroSegundos ? Math.floor((pomodoroTotal - pomodoroSegundos) / 60) : 0;
+    faseActual === 'TRABAJO' && pomodoroTotal > pomodoroSegundos
+      ? Math.floor((pomodoroTotal - pomodoroSegundos) / 60)
+      : 0;
   const tiempoInvertidoMin = metricasFocoHoy.minutos + minutosFocoEnCurso;
 
   // Estado para Detalle Expandible de Tareas Clave (REQ-DESKTOP-13 Paso 2)
@@ -1260,14 +1681,124 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     }
   };
 
-  // Quick-Add Multi-Entidad (Tarea / Actividad / Nota) con WBS Selectors (REQ-UX-COCKPIT-IOS-F3)
+  // Quick-Add Universal 5 Entidades (Tarea / Actividad / Nota / Gasto / Idea) + Dictado por Voz (REQ-COCKPIT-03)
   const [quickAddTareaAbierto, setQuickAddTareaAbierto] = useState(false);
   const [tipoQuickAdd, setTipoQuickAdd] = useState<TipoQuickAddCockpit>('TAREA');
   const [inputQuickAddTarea, setInputQuickAddTarea] = useState('');
+  const [montoQuickAddGasto, setMontoQuickAddGasto] = useState('');
   const [guardandoTareaRapida, setGuardandoTareaRapida] = useState(false);
   const [proyectoQuickAdd, setProyectoQuickAdd] = useState<string>('');
   const [hitoQuickAdd, setHitoQuickAdd] = useState<string>('');
   const [modalTareaFlowAbierto, setModalTareaFlowAbierto] = useState<boolean>(false);
+
+  // Dictado por Voz tipado (es-PE con fallback es-ES)
+  const [dictandoVoz, setDictandoVoz] = useState(false);
+  const reconocimientoVozRef = useRef<SpeechRecognitionLike | null>(null);
+  const soportaDictadoVoz =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as WindowConWidgetYPiP).SpeechRecognition ||
+        (window as WindowConWidgetYPiP).webkitSpeechRecognition
+    );
+
+  const detenerDictadoVoz = useCallback(() => {
+    if (reconocimientoVozRef.current) {
+      try {
+        reconocimientoVozRef.current.stop();
+      } catch {
+        // Silencioso si ya finalizó
+      }
+      reconocimientoVozRef.current = null;
+    }
+    setDictandoVoz(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (reconocimientoVozRef.current) {
+        try {
+          reconocimientoVozRef.current.abort();
+        } catch {
+          // Silencioso al desmontar
+        }
+        reconocimientoVozRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!quickAddTareaAbierto && dictandoVoz) {
+      detenerDictadoVoz();
+    }
+  }, [quickAddTareaAbierto, dictandoVoz, detenerDictadoVoz]);
+
+  const iniciarReconocimientoConIdioma = useCallback(
+    (idioma: 'es-PE' | 'es-ES') => {
+      if (typeof window === 'undefined') return;
+      const win = window as WindowConWidgetYPiP;
+      const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+      if (!SpeechCtor) return;
+
+      const rec = new SpeechCtor();
+      rec.lang = idioma;
+      rec.continuous = false;
+      rec.interimResults = false;
+
+      rec.onresult = (ev: SpeechRecognitionEventLike) => {
+        let transcrito = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const resultado = ev.results[i];
+          if (resultado && resultado.length > 0) {
+            transcrito += resultado[0].transcript;
+          }
+        }
+        const limpio = transcrito.trim();
+        if (limpio) {
+          setInputQuickAddTarea((prev) => (prev.trim() ? `${prev.trim()} ${limpio}` : limpio));
+        }
+      };
+
+      rec.onerror = (ev: SpeechRecognitionErrorEventLike) => {
+        if (ev.error === 'language-not-supported' && idioma === 'es-PE') {
+          reconocimientoVozRef.current = null;
+          iniciarReconocimientoConIdioma('es-ES');
+          return;
+        }
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+          mostrarToastCobalt('Permiso de micrófono denegado en el navegador.', 'warning');
+        } else if (ev.error !== 'aborted' && ev.error !== 'no-speech') {
+          mostrarToastCobalt('No se pudo transcribir el audio. Intenta nuevamente.', 'warning');
+        }
+        reconocimientoVozRef.current = null;
+        setDictandoVoz(false);
+      };
+
+      rec.onend = () => {
+        reconocimientoVozRef.current = null;
+        setDictandoVoz(false);
+      };
+
+      reconocimientoVozRef.current = rec;
+      try {
+        rec.start();
+        triggerHaptic('light');
+        setDictandoVoz(true);
+      } catch {
+        reconocimientoVozRef.current = null;
+        setDictandoVoz(false);
+      }
+    },
+    []
+  );
+
+  const handleToggleDictadoVoz = useCallback(() => {
+    if (!soportaDictadoVoz) return;
+    if (dictandoVoz) {
+      detenerDictadoVoz();
+      return;
+    }
+    iniciarReconocimientoConIdioma('es-PE');
+  }, [soportaDictadoVoz, dictandoVoz, detenerDictadoVoz, iniciarReconocimientoConIdioma]);
 
   const proyectosLive = useLiveQuery(() => db.proyectos.toArray(), []);
   const hitosLive = useLiveQuery(() => db.hitos_wbs.toArray(), []);
@@ -1338,7 +1869,62 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
         await db.notas.add(nuevaNota);
         marcarMutacionLocalCockpit();
         await syncManager.syncPendingRecords().catch(() => {});
+        await syncManager.guardarSnapshotEnPuenteLocal().catch(() => {});
         mostrarToastCobalt(`Nota rápida ${codigoLegado} guardada en tu bóveda.`, 'success');
+      } else if (tipoQuickAdd === 'GASTO') {
+        const montoManual = Number.parseFloat(montoQuickAddGasto.replace(',', '.'));
+        const tieneMontoManual = Number.isFinite(montoManual) && montoManual > 0;
+        const parseado = tieneMontoManual
+          ? { descripcion: texto, monto: Number(montoManual.toFixed(2)) }
+          : parsearGastoRapidoCockpit(texto);
+
+        if (!parseado.monto || parseado.monto <= 0) {
+          mostrarToastCobalt('Ingresa un monto válido > 0 (ej. "Taxi 18.50" o campo S/).', 'warning');
+          setGuardandoTareaRapida(false);
+          return;
+        }
+
+        const gastoCreado = await crearGasto({
+          user_id: syncManager.getUserId(),
+          descripcion_gasto: parseado.descripcion || texto,
+          monto_original: parseado.monto,
+          monto_pen: parseado.monto,
+          moneda_original: 'PEN',
+          tipo_cambio: 1,
+          fecha_gasto: fechaHoy,
+          hora_inicio: horaActual || '09:00',
+          estado_pago: 'PAGADO',
+          categoria_gasto: 'General',
+          tipo_origen: 'Personal',
+          agendar_calendar: false,
+          agendado_calendar: 'No'
+        });
+        marcarMutacionLocalCockpit();
+        await syncManager.guardarSnapshotEnPuenteLocal().catch(() => {});
+        setMontoQuickAddGasto('');
+        mostrarToastCobalt(
+          `Gasto ${gastoCreado.codigo_legado} (S/ ${parseado.monto.toFixed(2)}) registrado.`,
+          'success'
+        );
+      } else if (tipoQuickAdd === 'IDEA') {
+        const codigoLegado = await generarCodigoCorrelativoSeguro(db.ideas, 'IDE', 3);
+        const nuevaIdea: IdeaRecord = {
+          id: generateSafeUUID(),
+          user_id: syncManager.getUserId(),
+          codigo_legado: codigoLegado,
+          enunciado_idea: texto,
+          tipo_captura: dictandoVoz ? 'VOZ' : 'TEXTO',
+          estado: 'CAPTURA',
+          fecha_captura: fechaHoy,
+          updated_at: nowIso,
+          sync_status: 'pending',
+          etiquetas: ['cockpit']
+        };
+        await db.ideas.add(nuevaIdea);
+        marcarMutacionLocalCockpit();
+        await syncManager.syncPendingRecords().catch(() => {});
+        await syncManager.guardarSnapshotEnPuenteLocal().catch(() => {});
+        mostrarToastCobalt(`Idea ${codigoLegado} capturada en tu bandeja.`, 'success');
       } else {
         const { calendarResult } = await crearTarea({
           nombre_tarea_actividad: texto,
@@ -1350,7 +1936,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
           fecha_programada: fechaHoy,
           horas_estimadas: 1,
           horas_reales: 0,
-          agendado_calendar: 'Sí'
+          agendado_calendar: 'No'
         });
 
         marcarMutacionLocalCockpit();
@@ -1383,6 +1969,8 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
       }
 
       setInputQuickAddTarea('');
+      setMontoQuickAddGasto('');
+      detenerDictadoVoz();
       setQuickAddTareaAbierto(false);
     } catch (err) {
       console.error('[Cockpit QuickAdd] Error al crear registro rápido:', err);
@@ -1492,7 +2080,11 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     };
 
     const rawBlocks = (itemsFiltrados || [])
-      .filter((item): item is DailyScheduleItem => Boolean(item))
+      .filter((item): item is DailyScheduleItem => {
+        if (!item) return false;
+        if (horizonte === 'SEMANA' && item.fecha !== fechaRielSemana) return false;
+        return true;
+      })
       .map((item) => {
         const startMin = parseMinutos(item?.horaInicio);
         const durMin = Math.max(20, Number(item?.duracionMinutos) || 30);
@@ -1559,7 +2151,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     procesarCluster(cluster);
 
     return rawBlocks;
-  }, [itemsFiltrados]);
+  }, [itemsFiltrados, horizonte, fechaRielSemana]);
 
   // Semáforo dinámico de color según ritmo horario con optional chaining defensivo
   const colorRitmo = useMemo(() => {
@@ -1577,23 +2169,31 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
   const cockpitContent = (
     <div
       className={`flex flex-col bg-[#080D1A] border border-slate-800/80 text-slate-100 shadow-xl select-none transition-colors duration-200 overflow-hidden font-sans ${
-        modoForzadoDesacoplado || pipWindow || esWidgetNativo
+        esMiniAppMovilHud
+          ? 'w-full h-full min-h-[100dvh] flex-1 rounded-none sm:rounded-2xl pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]'
+          : modoForzadoDesacoplado || pipWindow || esWidgetNativo
           ? 'w-full h-full flex-1 rounded-2xl'
           : 'w-full md:w-[440px] h-[92dvh] md:h-[680px] max-h-[92dvh] pb-[calc(1rem+env(safe-area-inset-bottom,0px))] md:pb-0 rounded-t-3xl md:rounded-3xl border'
       }`}
     >
       {/* 1. Cabecera Compacta con Selector de Energía y Pestañas */}
       <div
-        style={DRAG_REGION_STYLE}
-        className="px-3 py-2 border-b border-slate-800/80 bg-[#080D1A] flex items-center justify-between shrink-0 cursor-grab active:cursor-grabbing"
+        style={esElectronNativo ? DRAG_REGION_STYLE : undefined}
+        className={`px-3 py-2 border-b border-slate-800/80 bg-[#080D1A] flex items-center justify-between gap-2 shrink-0 ${
+          esElectronNativo ? 'cursor-grab active:cursor-grabbing' : ''
+        }`}
       >
-        {/* Lado Izquierdo: Glifo Técnico y Título Sobrio */}
-        <div className="flex items-center gap-2" style={DRAG_REGION_STYLE}>
+        {/* Lado Izquierdo: Glifo Técnico y Título Sobrio (truncable en 320px) */}
+        <div className="flex items-center gap-2 min-w-0" style={esElectronNativo ? DRAG_REGION_STYLE : undefined}>
           <button
             type="button"
             onClick={handleContraerCockpit}
             style={NO_DRAG_REGION_STYLE}
-            className="relative min-w-[36px] min-h-[36px] w-9 h-9 rounded-lg bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 flex items-center justify-center text-sky-400 transition-colors cursor-pointer shrink-0"
+            className={`relative ${
+              esMiniAppMovilHud
+                ? 'min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] sm:w-9 sm:h-9'
+                : 'min-w-[36px] min-h-[36px] w-9 h-9'
+            } rounded-lg bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 flex items-center justify-center text-sky-400 transition-colors cursor-pointer shrink-0`}
             title="Replegar Cockpit a cápsula"
             aria-label="Replegar Cockpit a cápsula"
           >
@@ -1605,19 +2205,41 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
             />
           </button>
 
-          <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-300 select-none">
+          <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-300 select-none min-w-0 truncate">
             Daily Cockpit
           </span>
         </div>
 
-        {/* Lado Derecho: Sync + Toggle Bento/Agenda + Minimizar + Cerrar */}
-        <div className="flex items-center gap-1" style={NO_DRAG_REGION_STYLE}>
+        {/* Lado Derecho: IA + Sync + Toggle Bento/Agenda + Portal + Controles Ventana */}
+        <div className="flex items-center gap-1 shrink-0" style={NO_DRAG_REGION_STYLE}>
+          {/* Botón Asistente IA 1-Toque (REQ-COCKPIT-02) */}
+          {onAbrirAsistenteIa && (
+            <button
+              id="cockpit-btn-asistente-ia"
+              type="button"
+              onClick={onAbrirAsistenteIa}
+              className={`motion-ios-tactile ${
+                esMiniAppMovilHud
+                  ? 'min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8'
+                  : 'min-w-[32px] min-h-[32px] w-8 h-8'
+              } rounded-lg text-sky-400 hover:text-sky-300 hover:bg-sky-500/15 border border-transparent hover:border-sky-500/35 transition-colors cursor-pointer flex items-center justify-center shrink-0`}
+              title="Abrir Asistente IA"
+              aria-label="Abrir Asistente IA"
+            >
+              <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </button>
+          )}
+
           {/* Indicador compacto de SyncManager + Botón de sincronización manual (REQ-PERF-COCKPIT-F2) */}
           <button
             type="button"
             onClick={() => void handleSincronizarManual()}
             disabled={sincronizandoManual || estadoSync === 'syncing'}
-            className="relative min-w-[32px] min-h-[32px] w-8 h-8 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-[#0D1526]/90 border border-transparent hover:border-slate-800/80 transition-colors cursor-pointer disabled:cursor-wait flex items-center justify-center shrink-0"
+            className={`relative ${
+              esMiniAppMovilHud
+                ? 'min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8'
+                : 'min-w-[32px] min-h-[32px] w-8 h-8'
+            } rounded-lg text-slate-400 hover:text-sky-300 hover:bg-[#0D1526]/90 border border-transparent hover:border-slate-800/80 transition-colors cursor-pointer disabled:cursor-wait flex items-center justify-center shrink-0`}
             title={
               estadoSync === 'syncing' || sincronizandoManual
                 ? 'Sincronizando datos...'
@@ -1653,11 +2275,15 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
           </button>
 
           {/* Switch Dock Tab con sliding pill GPU (REQ-UX-COCKPIT-IOS-F3) */}
-          <div className="flex items-center bg-[#040711]/90 p-0.5 rounded-lg border border-slate-800/80">
+          <div className="flex items-center bg-[#040711]/90 p-0.5 rounded-lg border border-slate-800/80 shrink-0">
             <button
               type="button"
               onClick={() => setTabDock('BENTO')}
-              className={`relative motion-ios-tactile min-w-[32px] min-h-[32px] p-1.5 rounded-md text-xs transition-colors cursor-pointer flex items-center justify-center ${
+              className={`relative motion-ios-tactile ${
+                esMiniAppMovilHud
+                  ? 'min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px]'
+                  : 'min-w-[32px] min-h-[32px]'
+              } p-1.5 rounded-md text-xs transition-colors cursor-pointer flex items-center justify-center ${
                 tabDock === 'BENTO'
                   ? 'text-sky-300'
                   : 'text-slate-400 hover:text-slate-200'
@@ -1678,7 +2304,11 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
             <button
               type="button"
               onClick={() => setTabDock('AGENDA')}
-              className={`relative motion-ios-tactile min-w-[32px] min-h-[32px] p-1.5 rounded-md text-xs transition-colors cursor-pointer flex items-center justify-center ${
+              className={`relative motion-ios-tactile ${
+                esMiniAppMovilHud
+                  ? 'min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px]'
+                  : 'min-w-[32px] min-h-[32px]'
+              } p-1.5 rounded-md text-xs transition-colors cursor-pointer flex items-center justify-center ${
                 tabDock === 'AGENDA'
                   ? 'text-sky-300'
                   : 'text-slate-400 hover:text-slate-200'
@@ -1703,7 +2333,11 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
             <button
               type="button"
               onClick={handleAbrirPortalWeb}
-              className="motion-ios-tactile min-w-[32px] min-h-[32px] w-8 h-8 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-[#0D1526]/90 border border-transparent hover:border-slate-800/80 transition-colors cursor-pointer flex items-center justify-center shrink-0"
+              className={`motion-ios-tactile ${
+                esMiniAppMovilHud
+                  ? 'min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8'
+                  : 'min-w-[32px] min-h-[32px] w-8 h-8'
+              } rounded-lg text-slate-400 hover:text-sky-300 hover:bg-[#0D1526]/90 border border-transparent hover:border-slate-800/80 transition-colors cursor-pointer flex items-center justify-center shrink-0`}
               title="Abrir Portal Web en navegador"
               aria-label="Abrir Portal Web en navegador"
             >
@@ -1716,7 +2350,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
             <button
               type="button"
               onClick={desacoplarAEscritorio}
-              className="motion-ios-tactile min-w-[36px] min-h-[36px] w-9 h-9 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-[#0D1526]/90 border border-transparent hover:border-slate-800/80 transition-colors cursor-pointer flex items-center justify-center"
+              className="motion-ios-tactile min-w-[36px] min-h-[36px] w-9 h-9 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-[#0D1526]/90 border border-transparent hover:border-slate-800/80 transition-colors cursor-pointer flex items-center justify-center shrink-0"
               title="Desacoplar Cockpit a ventana flotante Always-on-Top en PC"
               aria-label="Desacoplar Cockpit"
             >
@@ -1724,25 +2358,27 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
             </button>
           )}
 
-          {/* Botón Contraer a Píldora */}
-          <button
-            type="button"
-            onClick={() => {
-              if (pipWindow) {
-                pipWindow.close();
-              } else {
-                handleContraerCockpit();
-              }
-            }}
-            className="min-w-[36px] min-h-[36px] w-9 h-9 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-[#0D1526]/90 border border-transparent hover:border-slate-800/80 transition-colors cursor-pointer flex items-center justify-center"
-            title="Replegar a cápsula flotante"
-            aria-label="Replegar a cápsula flotante"
-          >
-            <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </button>
+          {/* Botón Contraer a Píldora (oculto en Mini-App Móvil Standalone ?mode=hud) */}
+          {!esMiniAppMovilHud && (
+            <button
+              type="button"
+              onClick={() => {
+                if (pipWindow) {
+                  pipWindow.close();
+                } else {
+                  handleContraerCockpit();
+                }
+              }}
+              className="min-w-[32px] min-h-[32px] w-8 h-8 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-[#0D1526]/90 border border-transparent hover:border-slate-800/80 transition-colors cursor-pointer flex items-center justify-center shrink-0"
+              title="Replegar a cápsula flotante"
+              aria-label="Replegar a cápsula flotante"
+            >
+              <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </button>
+          )}
 
-          {/* Botón Salir / Ocultar a Bandeja */}
-          {(modoForzadoDesacoplado || esWidgetNativo) && (
+          {/* Botón Salir / Ocultar a Bandeja (oculto en Mini-App Móvil Standalone ?mode=hud) */}
+          {(modoForzadoDesacoplado || esWidgetNativo) && !esMiniAppMovilHud && (
             <button
               type="button"
               onClick={() => {
@@ -1752,9 +2388,9 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                   onCerrarDesacoplado();
                 }
               }}
-              className="min-w-[36px] min-h-[36px] w-9 h-9 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-[#0D1526]/90 border border-transparent hover:border-slate-800/80 transition-colors cursor-pointer flex items-center justify-center"
-              title={esWidgetNativo ? "Ocultar a la bandeja del sistema" : "Cerrar"}
-              aria-label={esWidgetNativo ? "Ocultar a la bandeja del sistema" : "Cerrar"}
+              className="min-w-[32px] min-h-[32px] w-8 h-8 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-[#0D1526]/90 border border-transparent hover:border-slate-800/80 transition-colors cursor-pointer flex items-center justify-center shrink-0"
+              title={esElectronNativo ? 'Ocultar a la bandeja del sistema' : 'Cerrar'}
+              aria-label={esElectronNativo ? 'Ocultar a la bandeja del sistema' : 'Cerrar'}
             >
               <X className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
@@ -1762,7 +2398,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
         </div>
       </div>
 
-      {/* Barra Táctica de Progreso Diario (REQ-UI-33 Paso 2) */}
+      {/* Barra Táctica de Progreso Diario + Radar de Sobrecarga (REQ-UI-33 / REQ-COCKPIT-05) */}
       <div className="px-3.5 py-2.5 bg-[#080D1A] border-b border-slate-800/80 shrink-0 space-y-1.5">
         <div className="flex items-center justify-between gap-2 text-[11px]">
           <div className="flex items-center gap-2 min-w-0">
@@ -1777,7 +2413,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
           </div>
           <div className="flex items-center gap-1.5 shrink-0" title="Tiempo invertido en foco hoy">
             <Clock className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} />
-            <span className="text-slate-400">Tiempo invertido</span>
+            <span className="text-slate-400 hidden sm:inline">Tiempo invertido</span>
             <span className="font-mono tabular-nums text-slate-100 font-bold">
               {formatearTiempoInvertido(tiempoInvertidoMin)}
             </span>
@@ -1796,6 +2432,72 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
             style={{ width: `${porcentajeCompletadoDia}%` }}
           />
         </div>
+
+        {/* Píldora discreta de Radar de Carga Diaria */}
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          {cargaDiaria.nivel === 'SOBRECARGA' ? (
+            <button
+              id="cockpit-btn-radar-sobrecarga"
+              type="button"
+              onClick={() => setRadarSobrecargaAbierto((v) => !v)}
+              className="motion-ios-tactile inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-[10px] font-mono tabular-nums font-semibold transition-colors cursor-pointer"
+              title="Sobrecarga detectada: clic para ver sugerencias y mover a mañana"
+            >
+              <AlertTriangle className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+              <span>
+                {cargaDiaria.horasPendientes.toFixed(1)}h pend · {cargaDiaria.horasRestantesUtiles.toFixed(1)}h útiles
+              </span>
+            </button>
+          ) : (
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono tabular-nums ${
+                cargaDiaria.nivel === 'AJUSTADO'
+                  ? 'border-sky-500/30 bg-sky-500/10 text-sky-300'
+                  : 'border-slate-800/80 bg-slate-900/60 text-slate-400'
+              }`}
+            >
+              {cargaDiaria.horasPendientes.toFixed(1)}h pend · {cargaDiaria.horasRestantesUtiles.toFixed(1)}h útiles
+            </span>
+          )}
+          {cargaDiaria.nivel === 'SOBRECARGA' && cargaDiaria.sugerenciasDiferir.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setRadarSobrecargaAbierto((v) => !v)}
+              className="text-[10px] font-mono text-amber-300/90 hover:text-amber-200 cursor-pointer shrink-0"
+            >
+              {radarSobrecargaAbierto ? 'Ocultar' : `Aligerar (${cargaDiaria.sugerenciasDiferir.length})`}
+            </button>
+          )}
+        </div>
+
+        {/* Micro-panel inline de sugerencias para diferir a mañana */}
+        {radarSobrecargaAbierto &&
+          cargaDiaria.nivel === 'SOBRECARGA' &&
+          cargaDiaria.sugerenciasDiferir.length > 0 && (
+            <div className="mt-1 p-2 rounded-lg bg-[#0D1526] border border-amber-500/30 space-y-1.5">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-amber-300/90">
+                Sugerencias para diferir a mañana
+              </div>
+              {cargaDiaria.sugerenciasDiferir.map((sug) => (
+                <div
+                  key={sug.id}
+                  className="flex items-center justify-between gap-2 px-2 py-1 rounded-md bg-[#040711]/70 border border-slate-800/70"
+                >
+                  <span className="text-[11px] text-slate-200 truncate flex-1" title={sug.titulo}>
+                    {sug.titulo}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={reprogramandoBloque}
+                    onClick={() => void handleReprogramarRapido(sug, 'MANANA')}
+                    className="motion-ios-tactile shrink-0 px-2 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-50 text-amber-300 border border-amber-500/35 text-[10px] font-mono font-semibold transition-colors cursor-pointer"
+                  >
+                    Mover a mañana
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
       </div>
 
       {tabDock === 'BENTO' ? (
@@ -1808,11 +2510,15 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
             pomodoroTotal={pomodoroTotal}
             tiempoPomodoroStr={tiempoPomodoroStr}
             pctPomodoro={pctPomodoro}
+            faseActual={faseActual}
+            ciclosCompletados={ciclosCompletados}
+            ciclosAutomaticos={ciclosAutomaticos}
             perfilAlarma={perfilAlarma}
             metricasFocoHoy={metricasFocoHoy}
             tiempoInvertidoMin={tiempoInvertidoMin}
             itemFocoActivo={itemFocoActivo}
             wbsItemFocoActivo={wbsItemFocoActivo}
+            pendientesFoco={pendientesFoco}
             pendientesFocoCount={pendientesFoco.length}
             customMinutosAbierto={customMinutosAbierto}
             setCustomMinutosAbierto={setCustomMinutosAbierto}
@@ -1827,12 +2533,15 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
             onSetPresetPomodoro={handleSetPresetPomodoro}
             onAplicarMinutosCustom={handleAplicarMinutosCustom}
             onCambiarPerfilAlarma={handleCambiarPerfilAlarma}
+            onToggleCiclosAutomaticos={handleToggleCiclosAutomaticos}
+            onSaltarFase={saltarFase}
             onReproducirAlarmaFin={reproducirAlarmaFin}
             onCerrarAudioActivo={cerrarAudioActivo}
             onCompletarFoco={handleCompletarItemFoco}
             onCambiarTareaFoco={handleCambiarTareaFoco}
             onDesvincularTareaFoco={handleDesvincularTareaFoco}
             onVincularTareaFoco={handleVincularTareaFoco}
+            onSeleccionarItemFoco={setTareaFocoId}
           />
 
           {/* Bento Card 2: Tira de las 3 Tareas Clave con Jerarquía WBS */}
@@ -1850,20 +2559,41 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                     <ChevronLeft className="w-3.5 h-3.5" strokeWidth={2} />
                     <span>Volver a tareas</span>
                   </button>
-                  {!tareaDetalleActualizada.completado && (
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setTareaFocoId(tareaDetalleActualizada.id)}
-                      title="Establecer como tarea activa en Modo Foco"
-                      className={`min-h-[36px] px-2.5 rounded-lg text-[11px] font-mono font-semibold border transition-colors cursor-pointer ${
-                        itemFocoActivo?.id === tareaDetalleActualizada.id
-                          ? 'bg-sky-500/15 text-sky-300 border-sky-500/60 ring-1 ring-sky-500/20'
-                          : 'bg-slate-900/90 text-slate-300 border-slate-800/80 hover:border-sky-500/40'
-                      }`}
+                      onClick={() => handleAbrirEnPortalConDeepLink(tareaDetalleActualizada)}
+                      title="Abrir en Portal Web"
+                      aria-label="Abrir en Portal Web"
+                      className="min-h-[36px] px-2 rounded-lg text-[11px] font-mono font-semibold bg-slate-900/90 text-slate-300 border border-slate-800/80 hover:border-sky-500/40 hover:text-sky-300 transition-colors cursor-pointer inline-flex items-center gap-1"
                     >
-                      {itemFocoActivo?.id === tareaDetalleActualizada.id ? 'En Foco' : 'Enfocar'}
+                      <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
+                      <span className="hidden sm:inline">Abrir en Portal</span>
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => handleAbrirEditarTarea(tareaDetalleActualizada)}
+                      title="Editar tarea completa"
+                      className="min-h-[36px] px-2.5 rounded-lg text-[11px] font-mono font-semibold bg-slate-900/90 text-slate-200 border border-slate-800/80 hover:border-sky-500/40 hover:text-sky-300 transition-colors cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <Pencil className="w-3 h-3" strokeWidth={1.75} />
+                      <span>Editar</span>
+                    </button>
+                    {!tareaDetalleActualizada.completado && (
+                      <button
+                        type="button"
+                        onClick={() => setTareaFocoId(tareaDetalleActualizada.id)}
+                        title="Establecer como tarea activa en Modo Foco"
+                        className={`min-h-[36px] px-2.5 rounded-lg text-[11px] font-mono font-semibold border transition-colors cursor-pointer ${
+                          itemFocoActivo?.id === tareaDetalleActualizada.id
+                            ? 'bg-sky-500/15 text-sky-300 border-sky-500/60 ring-1 ring-sky-500/20'
+                            : 'bg-slate-900/90 text-slate-300 border-slate-800/80 hover:border-sky-500/40'
+                        }`}
+                      >
+                        {itemFocoActivo?.id === tareaDetalleActualizada.id ? 'En Foco' : 'Enfocar'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[#040711]/70 border border-slate-800/80">
@@ -1961,7 +2691,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                       type="button"
                       onClick={() => setQuickAddTareaAbierto((v) => !v)}
                       className="motion-ios-tactile min-w-[36px] min-h-[36px] w-9 h-9 rounded-lg bg-slate-900/90 border border-slate-800/80 hover:border-sky-500/40 text-slate-300 hover:text-sky-300 transition-colors cursor-pointer flex items-center justify-center"
-                      title="Captura rápida (Tarea, Actividad o Nota)"
+                      title="Captura rápida (Tarea, Actividad, Nota, Gasto o Idea)"
                       aria-label="Captura rápida"
                     >
                       <Plus className="w-3.5 h-3.5" strokeWidth={2} />
@@ -1972,16 +2702,18 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                   </div>
                 </div>
 
-                {/* Campo Inline de Captura Rápida Multi-Entidad (Tarea / Actividad / Nota) */}
+                {/* Campo Inline de Captura Universal 5 Entidades + Voz (REQ-COCKPIT-03) */}
                 {quickAddTareaAbierto && (
                   <div className="mb-2.5 p-2 rounded-xl bg-slate-950/95 border border-sky-500/40 shadow-xl space-y-2">
-                    {/* Selector compacto de tipo de entidad */}
-                    <div className="flex items-center gap-1 text-[10px] font-mono">
+                    {/* Selector compacto de 5 entidades con scroll horizontal limpio en 320px */}
+                    <div className="flex items-center gap-1 overflow-x-auto scrollbar-none pb-0.5 text-[10px] font-mono">
                       {(
                         [
                           { id: 'TAREA', label: 'Tarea', Icono: FolderKanban },
                           { id: 'ACTIVIDAD', label: 'Actividad', Icono: Activity },
-                          { id: 'NOTA', label: 'Nota', Icono: FileText }
+                          { id: 'NOTA', label: 'Nota', Icono: FileText },
+                          { id: 'GASTO', label: 'Gasto', Icono: Wallet },
+                          { id: 'IDEA', label: 'Idea', Icono: Lightbulb }
                         ] as const
                       ).map(({ id, label, Icono }) => {
                         const activo = tipoQuickAdd === id;
@@ -1990,7 +2722,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                             key={id}
                             type="button"
                             onClick={() => setTipoQuickAdd(id)}
-                            className={`motion-ios-tactile flex-1 py-1 px-2 rounded-lg border flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                            className={`motion-ios-tactile shrink-0 min-h-[36px] sm:min-h-[30px] px-2.5 py-1 rounded-lg border flex items-center justify-center gap-1 transition-colors cursor-pointer ${
                               activo
                                 ? 'bg-sky-500/15 text-sky-300 border-sky-500/40 font-semibold'
                                 : 'bg-slate-900/70 text-slate-400 border-slate-800/80 hover:text-slate-200'
@@ -2012,6 +2744,8 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                           if (e.key === 'Enter') void handleCrearTareaRapida();
                           if (e.key === 'Escape') {
                             setInputQuickAddTarea('');
+                            setMontoQuickAddGasto('');
+                            detenerDictadoVoz();
                             setQuickAddTareaAbierto(false);
                           }
                         }}
@@ -2021,15 +2755,57 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                             ? 'Nueva actividad para hoy...'
                             : tipoQuickAdd === 'NOTA'
                             ? 'Nueva nota rápida...'
+                            : tipoQuickAdd === 'GASTO'
+                            ? 'Descripción o "Taxi 18.50"...'
+                            : tipoQuickAdd === 'IDEA'
+                            ? 'Captura tu idea rápida...'
                             : 'Nueva tarea clave...'
                         }
-                        className="flex-1 bg-slate-900/60 border border-slate-800/60 rounded-lg text-xs text-slate-100 placeholder-slate-500 outline-none px-2.5 py-1.5 focus:border-sky-500/50"
+                        className="flex-1 min-w-0 bg-slate-900/60 border border-slate-800/60 rounded-lg text-xs text-slate-100 placeholder-slate-500 outline-none px-2.5 py-1.5 focus:border-sky-500/50"
                       />
+                      <button
+                        id="cockpit-btn-voz"
+                        type="button"
+                        onClick={handleToggleDictadoVoz}
+                        disabled={!soportaDictadoVoz}
+                        className={`motion-ios-tactile ${
+                          esMiniAppMovilHud
+                            ? 'min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8'
+                            : 'min-w-[32px] min-h-[32px] w-8 h-8'
+                        } rounded-lg border flex items-center justify-center transition-colors shrink-0 ${
+                          !soportaDictadoVoz
+                            ? 'bg-slate-900/50 border-slate-800/60 text-slate-600 cursor-not-allowed'
+                            : dictandoVoz
+                            ? 'bg-rose-500/15 border-rose-500/40 text-rose-300 cursor-pointer'
+                            : 'bg-slate-800/40 border-slate-700/60 text-slate-300 hover:text-sky-300 hover:border-sky-500/40 cursor-pointer'
+                        }`}
+                        title={
+                          !soportaDictadoVoz
+                            ? 'Dictado no disponible en este navegador'
+                            : dictandoVoz
+                            ? 'Detener dictado por voz'
+                            : 'Dictar por voz (es-PE)'
+                        }
+                        aria-label={dictandoVoz ? 'Detener dictado por voz' : 'Dictar por voz'}
+                      >
+                        {dictandoVoz ? (
+                          <MicOff className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        ) : (
+                          <Mic className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        )}
+                      </button>
                       {tipoQuickAdd === 'TAREA' && (
                         <button
                           type="button"
-                          onClick={() => setModalTareaFlowAbierto(true)}
-                          className="motion-ios-tactile min-h-[32px] px-2 rounded-lg border border-slate-700/60 bg-slate-800/40 hover:bg-slate-800 text-sky-400 hover:text-sky-300 text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                          onClick={() => {
+                            setTareaEditarId(null);
+                            setModalTareaFlowAbierto(true);
+                          }}
+                          className={`motion-ios-tactile ${
+                            esMiniAppMovilHud
+                              ? 'min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px]'
+                              : 'min-h-[32px]'
+                          } px-2 rounded-lg border border-slate-700/60 bg-slate-800/40 hover:bg-slate-800 text-sky-400 hover:text-sky-300 text-xs flex items-center justify-center gap-1 transition-colors cursor-pointer shrink-0`}
                           title="Abrir formulario completo TareaFlow"
                         >
                           <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -2037,11 +2813,11 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                       )}
                     </div>
 
-                    {/* Micro-selectores WBS (solo para Tarea) + Acciones */}
-                    <div className="flex items-center gap-1.5 text-[11px] font-mono">
-                      {tipoQuickAdd === 'TAREA' ? (
-                        <>
-                          <div className="flex-1 flex items-center gap-1 bg-slate-900/80 border border-slate-800/80 rounded-lg px-2 py-1 min-w-0">
+                    {/* Micro-selectores WBS / Monto Gasto / Pie contextual */}
+                    {tipoQuickAdd === 'TAREA' ? (
+                      <div className="space-y-1.5 text-[11px] font-mono">
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <div className="flex items-center gap-1 bg-slate-900/80 border border-slate-800/80 rounded-lg px-2 py-1.5 min-w-0">
                             <FolderKanban className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} />
                             <select
                               value={proyectoQuickAdd}
@@ -2061,7 +2837,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                             </select>
                           </div>
 
-                          <div className="flex-1 flex items-center gap-1 bg-slate-900/80 border border-slate-800/80 rounded-lg px-2 py-1 min-w-0">
+                          <div className="flex items-center gap-1 bg-slate-900/80 border border-slate-800/80 rounded-lg px-2 py-1.5 min-w-0">
                             <Milestone className="w-3.5 h-3.5 text-amber-400 shrink-0" strokeWidth={1.75} />
                             <select
                               value={hitoQuickAdd}
@@ -2072,50 +2848,148 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                               <option value="" className="bg-slate-900 text-slate-400">Sin Hito WBS</option>
                               {hitosFiltradosQuickAdd.map((h) => (
                                 <option key={h.id} value={h.codigo_legado || h.id} className="bg-slate-900 text-slate-200">
-                                  {h.codigo_legado || h.id}: {h.nombre_hito || 'Hito'}
+                                  {h.codigo_legado || h.id}: {h.nombre_elemento || 'Hito'}
                                 </option>
                               ))}
                             </select>
                           </div>
-                        </>
-                      ) : (
+                        </div>
+
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleCrearTareaRapida()}
+                            disabled={!inputQuickAddTarea.trim() || guardandoTareaRapida}
+                            title="Guardar registro rápido"
+                            className={`motion-ios-tactile ${
+                              esMiniAppMovilHud ? 'min-h-[44px] sm:min-h-[32px]' : 'min-h-[32px]'
+                            } px-3 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-bold text-[11px] font-mono transition-colors cursor-pointer shrink-0`}
+                          >
+                            Enter
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInputQuickAddTarea('');
+                              setMontoQuickAddGasto('');
+                              detenerDictadoVoz();
+                              setQuickAddTareaAbierto(false);
+                            }}
+                            className={`motion-ios-tactile ${
+                              esMiniAppMovilHud
+                                ? 'min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8'
+                                : 'min-w-[32px] min-h-[32px] w-8 h-8'
+                            } flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 transition-colors cursor-pointer shrink-0`}
+                            title="Cancelar (Esc)"
+                            aria-label="Cancelar"
+                          >
+                            <X className="w-3.5 h-3.5" strokeWidth={2} />
+                          </button>
+                        </div>
+                      </div>
+                    ) : tipoQuickAdd === 'GASTO' ? (
+                      <div className="flex items-center gap-1.5 text-[11px] font-mono">
+                        <div className="flex-1 min-w-0 flex items-center gap-1.5 bg-slate-900/80 border border-slate-800/80 rounded-lg px-2 py-1 focus-within:border-sky-500/50">
+                          <span className="text-slate-400 font-semibold shrink-0">S/</span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={montoQuickAddGasto}
+                            onChange={(e) => setMontoQuickAddGasto(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void handleCrearTareaRapida();
+                              if (e.key === 'Escape') {
+                                setInputQuickAddTarea('');
+                                setMontoQuickAddGasto('');
+                                detenerDictadoVoz();
+                                setQuickAddTareaAbierto(false);
+                              }
+                            }}
+                            placeholder="S/ 0.00"
+                            aria-label="Monto del gasto en soles"
+                            className="w-full min-w-0 bg-transparent text-slate-100 placeholder-slate-500 outline-none font-mono tabular-nums"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleCrearTareaRapida()}
+                          disabled={!inputQuickAddTarea.trim() || guardandoTareaRapida}
+                          title="Registrar gasto rápido"
+                          className={`motion-ios-tactile ${
+                            esMiniAppMovilHud ? 'min-h-[44px] sm:min-h-[32px]' : 'min-h-[32px]'
+                          } px-3 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-bold text-[11px] font-mono transition-colors cursor-pointer shrink-0`}
+                        >
+                          Enter
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInputQuickAddTarea('');
+                            setMontoQuickAddGasto('');
+                            detenerDictadoVoz();
+                            setQuickAddTareaAbierto(false);
+                          }}
+                          className={`motion-ios-tactile ${
+                            esMiniAppMovilHud
+                              ? 'min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8'
+                              : 'min-w-[32px] min-h-[32px] w-8 h-8'
+                          } flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 transition-colors cursor-pointer shrink-0`}
+                          title="Cancelar (Esc)"
+                          aria-label="Cancelar"
+                        >
+                          <X className="w-3.5 h-3.5" strokeWidth={2} />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 text-[11px] font-mono">
                         <span className="flex-1 text-[10px] text-slate-400 truncate px-1">
                           {tipoQuickAdd === 'ACTIVIDAD'
                             ? 'Sin pilar · Hoy (30m)'
+                            : tipoQuickAdd === 'IDEA'
+                            ? 'Se guarda en Bandeja de Ideas (CAPTURA)'
                             : 'Se guarda directo en Bóveda de Notas'}
                         </span>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => void handleCrearTareaRapida()}
-                        disabled={!inputQuickAddTarea.trim() || guardandoTareaRapida}
-                        title="Guardar registro rápido"
-                        className="motion-ios-tactile px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-bold text-[11px] font-mono transition-colors cursor-pointer shrink-0"
-                      >
-                        Enter
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setInputQuickAddTarea('');
-                          setQuickAddTareaAbierto(false);
-                        }}
-                        className="motion-ios-tactile w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-200 transition-colors cursor-pointer shrink-0"
-                        title="Cancelar (Esc)"
-                        aria-label="Cancelar"
-                      >
-                        <X className="w-3.5 h-3.5" strokeWidth={2} />
-                      </button>
-                    </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleCrearTareaRapida()}
+                          disabled={!inputQuickAddTarea.trim() || guardandoTareaRapida}
+                          title="Guardar registro rápido"
+                          className={`motion-ios-tactile ${
+                            esMiniAppMovilHud ? 'min-h-[44px] sm:min-h-[32px]' : 'min-h-[32px]'
+                          } px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-bold text-[11px] font-mono transition-colors cursor-pointer shrink-0`}
+                        >
+                          Enter
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInputQuickAddTarea('');
+                            setMontoQuickAddGasto('');
+                            detenerDictadoVoz();
+                            setQuickAddTareaAbierto(false);
+                          }}
+                          className={`motion-ios-tactile ${
+                            esMiniAppMovilHud
+                              ? 'min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8'
+                              : 'min-w-[32px] min-h-[32px] w-8 h-8'
+                          } flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 transition-colors cursor-pointer shrink-0`}
+                          title="Cancelar (Esc)"
+                          aria-label="Cancelar"
+                        >
+                          <X className="w-3.5 h-3.5" strokeWidth={2} />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
                 <CockpitBentoTareasList
                   tresTareasClave={tresTareasClave}
+                  focoDiarioCompletado={focoDiarioCompletado}
                   itemFocoActivoId={itemFocoActivo?.id ?? null}
                   onSeleccionarDetalle={setTareaDetalleSeleccionada}
                   onToggle={handleToggle}
+                  onVerAgendaTareas={handleVerMasTareas}
                 />
               </>
             )}
@@ -2130,6 +3004,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
             porcentajeRitmo={metricas?.porcentajeRitmo ?? 100}
             onToggle={handleToggle}
             onVerMasHabitos={handleVerMasHabitos}
+            onEditarHabito={(hab) => void handleAbrirEditarActividad(hab)}
           />
         </div>
       ) : (
@@ -2482,6 +3357,170 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
           /* ========================================================
              VISTA B: LIENZO TEMPORAL CONTINUO TIPO CALENDAR 24H (1536px)
              ======================================================== */
+          <div className="space-y-2">
+            {horizonte === 'SEMANA' && (
+              <div
+                id="cockpit-riel-semana-strip"
+                className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-none"
+              >
+                {diasRielSemana.map((dia) => {
+                  const activo = fechaRielSemana === dia.fecha;
+                  return (
+                    <button
+                      key={dia.fecha}
+                      type="button"
+                      onClick={() => {
+                        setFechaRielSemana(dia.fecha);
+                        setBloqueInspeccionadoId(null);
+                      }}
+                      className={`shrink-0 px-2.5 py-1.5 rounded-lg border font-mono tabular-nums text-[10.5px] flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        activo
+                          ? 'bg-sky-500/15 text-sky-300 border-sky-500/50 font-semibold'
+                          : 'bg-[#0D1526]/80 text-slate-400 border-slate-800/80 hover:text-slate-200 hover:border-slate-700'
+                      }`}
+                    >
+                      <span>{dia.etiqueta}</span>
+                      {dia.cantidad > 0 && (
+                        <span
+                          className={`px-1 py-0.2 rounded text-[9.5px] ${
+                            activo ? 'bg-sky-500/25 text-sky-200' : 'bg-slate-800/90 text-slate-300'
+                          }`}
+                        >
+                          {dia.cantidad}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {bloqueInspeccionado && (
+              <div
+                id="cockpit-riel-bloque-inspector"
+                className="p-3 rounded-xl bg-[#0D1526] border border-sky-500/40 shadow-lg space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[10.5px] font-mono tabular-nums text-sky-300 truncate">
+                      {obtenerIdentificadoresWbs(bloqueInspeccionado).textoLinea} · {bloqueInspeccionado.horaInicio}–{bloqueInspeccionado.horaFin}
+                    </div>
+                    <div className="text-xs font-semibold text-slate-100 truncate mt-0.5">
+                      {bloqueInspeccionado.titulo}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBloqueInspeccionadoId(null)}
+                    className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 flex items-center justify-center cursor-pointer shrink-0"
+                    aria-label="Cerrar inspección de bloque"
+                  >
+                    <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {!esEventoTarjetaSintetico(bloqueInspeccionado) && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        void handleToggle(bloqueInspeccionado, e);
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                      <span>{bloqueInspeccionado.completado ? 'Reabrir' : 'Completar'}</span>
+                    </button>
+                  )}
+
+                  {(bloqueInspeccionado.tipo === 'TAREA' || bloqueInspeccionado.tipo === 'HABITO') &&
+                    !bloqueInspeccionado.completado && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTareaFocoId(bloqueInspeccionado.id);
+                          setTabDock('BENTO');
+                          setBloqueInspeccionadoId(null);
+                        }}
+                        className="h-8 px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Play className="w-3 h-3" strokeWidth={2} />
+                        <span>Enfocar Pomodoro</span>
+                      </button>
+                    )}
+
+                  {bloqueInspeccionado.tipo === 'TAREA' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTareaDetalleSeleccionada(bloqueInspeccionado);
+                        setTabDock('BENTO');
+                        setBloqueInspeccionadoId(null);
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-slate-700/80 text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <span>Ver detalle</span>
+                    </button>
+                  )}
+
+                  {(bloqueInspeccionado.tipo === 'TAREA' || bloqueInspeccionado.tipo === 'HABITO') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (bloqueInspeccionado.tipo === 'TAREA') {
+                          handleAbrirEditarTarea(bloqueInspeccionado);
+                        } else {
+                          void handleAbrirEditarActividad(bloqueInspeccionado);
+                        }
+                        setBloqueInspeccionadoId(null);
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-slate-700/80 hover:border-sky-500/40 text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3 text-sky-400" strokeWidth={1.75} />
+                      <span>Editar</span>
+                    </button>
+                  )}
+
+                  {esItemReprogramableExpress(bloqueInspeccionado) && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={reprogramandoBloque}
+                        onClick={() => void handleReprogramarRapido(bloqueInspeccionado, 'MAS_1H')}
+                        className="h-8 px-2.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 disabled:opacity-50 text-sky-300 border border-slate-700/80 hover:border-sky-500/40 text-[11px] font-mono tabular-nums font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                        title="Desplazar bloque +1 hora"
+                      >
+                        <Clock className="w-3 h-3" strokeWidth={1.75} />
+                        <span>+1h</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={reprogramandoBloque}
+                        onClick={() => void handleReprogramarRapido(bloqueInspeccionado, 'MANANA')}
+                        className="h-8 px-2.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 disabled:opacity-50 text-amber-300 border border-slate-700/80 hover:border-amber-500/40 text-[11px] font-mono font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                        title="Mover bloque para mañana conservando la hora"
+                      >
+                        <Calendar className="w-3 h-3" strokeWidth={1.75} />
+                        <span>Mañana</span>
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleAbrirEnPortalConDeepLink(bloqueInspeccionado);
+                      setBloqueInspeccionadoId(null);
+                    }}
+                    className="h-8 px-2.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-slate-700/80 hover:border-sky-500/40 text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    title="Abrir este elemento directamente en el Portal Web"
+                  >
+                    <ExternalLink className="w-3 h-3 text-sky-400" strokeWidth={1.75} />
+                    <span>Abrir en Portal</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
           <div
             id="cockpit-calendar-24h-canvas"
             className="relative min-h-[1536px] h-[1536px] border border-slate-800/60 rounded-2xl bg-[#040711]/95 overflow-hidden my-1 select-none"
@@ -2571,7 +3610,9 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                 return (
                   <div
                     key={`cal-${item.tipo}-${item.id}-${item.fecha}-${item.horaInicio}`}
-                    onClick={(e) => handleToggle(item, e)}
+                    onClick={() =>
+                      setBloqueInspeccionadoId((prev) => (prev === item.id ? null : item.id))
+                    }
                     style={{
                       top: `${topPx}px`,
                       height: `${heightPx}px`,
@@ -2580,7 +3621,9 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                     }}
                     title={`${wbs.textoLinea} · ${item?.titulo || ''} (${item?.horaInicio || ''}-${item?.horaFin || ''})`}
                     className={`group absolute rounded-xl border px-2.5 py-1.5 text-xs cursor-pointer bg-[#0D1526]/90 transition-colors overflow-hidden flex items-start justify-between gap-2 z-10 hover:z-20 ${
-                      estaCompletado
+                      bloqueInspeccionadoId === item.id
+                        ? 'border-sky-400 ring-1 ring-sky-400/40'
+                        : estaCompletado
                         ? 'border-slate-800/40 opacity-50'
                         : esFocus
                         ? 'border-sky-500/60 ring-1 ring-sky-500/20'
@@ -2644,31 +3687,40 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleToggle(item, e);
-                      }}
-                      title={estaCompletado ? `Reabrir ${item?.titulo || ''}` : `Completar ${item?.titulo || ''}`}
-                      aria-label={estaCompletado ? `Desmarcar ${item?.titulo || ''}` : `Completar ${item?.titulo || ''}`}
-                      className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 hover:bg-slate-800/60 transition-colors cursor-pointer"
-                    >
+                    {esEventoTarjetaSintetico(item) ? (
                       <span
-                        className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
-                          estaCompletado
-                            ? 'bg-emerald-500 border-emerald-400 text-slate-950'
-                            : 'bg-slate-900/90 border-slate-700/80 text-transparent group-hover:border-sky-400'
-                        }`}
+                        title="Evento informativo de Tarjeta de Crédito"
+                        className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 text-amber-400/90 bg-amber-500/10 border border-amber-500/25"
                       >
-                        <Check
-                          className={`w-3 h-3 transition-opacity ${
-                            estaCompletado ? 'opacity-100' : 'opacity-0'
-                          }`}
-                          strokeWidth={2.5}
-                        />
+                        <CreditCard className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </span>
-                    </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleToggle(item, e);
+                        }}
+                        title={estaCompletado ? `Reabrir ${item?.titulo || ''}` : `Completar ${item?.titulo || ''}`}
+                        aria-label={estaCompletado ? `Desmarcar ${item?.titulo || ''}` : `Completar ${item?.titulo || ''}`}
+                        className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 hover:bg-slate-800/60 transition-colors cursor-pointer"
+                      >
+                        <span
+                          className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                            estaCompletado
+                              ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                              : 'bg-slate-900/90 border-slate-700/80 text-transparent group-hover:border-sky-400'
+                          }`}
+                        >
+                          <Check
+                            className={`w-3 h-3 transition-opacity ${
+                              estaCompletado ? 'opacity-100' : 'opacity-0'
+                            }`}
+                            strokeWidth={2.5}
+                          />
+                        </span>
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -2692,6 +3744,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
               <div className="flex-1 h-[1px] bg-rose-500/60" />
             </div>
           </div>
+          </div>
         )}
       </div>
         </>
@@ -2714,21 +3767,40 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     </div>
   );
 
-  // Bloque compartido de modales portalizados para ambas ramas (Electron HUD y Web) (REQ-FIX-COCKPIT-CHECK-F1)
+  // Bloque compartido de modales portalizados para ambas ramas (Electron HUD y Web) (REQ-FIX-COCKPIT-CHECK-F1 / REQ-COCKPIT-02)
   const cockpitModals = (
     <>
       {modalTareaFlowAbierto && (
         <ModalTareaFlow
           isOpen={modalTareaFlowAbierto}
-          onClose={() => setModalTareaFlowAbierto(false)}
-          tareaId={null}
-          initialTitulo={inputQuickAddTarea}
-          initialProyectoCodigo={proyectoQuickAdd}
+          onClose={() => {
+            setModalTareaFlowAbierto(false);
+            setTareaEditarId(null);
+          }}
+          tareaId={tareaEditarId}
+          initialTitulo={tareaEditarId ? undefined : inputQuickAddTarea}
+          initialProyectoCodigo={tareaEditarId ? undefined : proyectoQuickAdd}
           onGuardado={() => {
             marcarMutacionLocalCockpit();
+            const eraCreacion = !tareaEditarId;
             setModalTareaFlowAbierto(false);
-            setInputQuickAddTarea('');
-            setQuickAddTareaAbierto(false);
+            setTareaEditarId(null);
+            if (eraCreacion) {
+              setInputQuickAddTarea('');
+              setQuickAddTareaAbierto(false);
+            }
+          }}
+        />
+      )}
+
+      {actividadEditarModal && (
+        <ModalActividadFlow
+          isOpen={Boolean(actividadEditarModal)}
+          actividadEditar={actividadEditarModal}
+          onClose={() => setActividadEditarModal(null)}
+          onGuardadoExitoso={() => {
+            marcarMutacionLocalCockpit();
+            setActividadEditarModal(null);
           }}
         />
       )}
@@ -2749,12 +3821,14 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     if (!cockpitAbierto && !pipWindow) {
       return (
         <div className="w-full h-full bg-transparent flex items-center justify-center p-0 select-none overflow-hidden font-sans">
-          <div className="w-full h-10 rounded-full bg-[#080D1A]">
+          <div className="relative w-full h-10 rounded-full bg-[#080D1A] overflow-hidden">
             <div
               style={esWidgetNativo ? DRAG_REGION_STYLE : undefined}
               className={`w-full h-full rounded-full border ${
                 tiempoExpirado
                   ? 'border-amber-500 bg-amber-500/20 ring-2 ring-amber-500/50 shadow-[0_0_20px_rgba(245,158,11,0.35)]'
+                  : pomodoroCorriendo && faseActual !== 'TRABAJO'
+                  ? 'border-emerald-500/60 ring-1 ring-emerald-500/20'
                   : pomodoroCorriendo
                   ? 'border-sky-500/60 ring-1 ring-sky-500/20'
                   : 'border-slate-800/80 hover:border-sky-500/40'
@@ -2798,10 +3872,23 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                   </span>
                 ) : pomodoroCorriendo || pomodoroSegundos !== pomodoroTotal ? (
                   <div className="flex items-center gap-1">
-                    <span className={`w-1.5 h-1.5 rounded-full ${pomodoroCorriendo ? 'bg-sky-400' : 'bg-amber-400'}`} />
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        pomodoroCorriendo
+                          ? faseActual !== 'TRABAJO'
+                            ? 'bg-emerald-400'
+                            : 'bg-sky-400'
+                          : 'bg-amber-400'
+                      }`}
+                    />
                     <span className="font-mono tabular-nums text-slate-100 text-xs font-bold tracking-tight">
                       {tiempoPomodoroStr}
                     </span>
+                    {faseActual !== 'TRABAJO' && (
+                      <span className="text-[9px] font-mono font-bold text-emerald-300 uppercase">
+                        Desc
+                      </span>
+                    )}
                   </div>
                 ) : (
                   <span className="text-xs font-bold font-mono tabular-nums text-slate-100">
@@ -2811,6 +3898,14 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                 <div className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-bold border ${colorRitmo}`}>
                   {metricas?.porcentajeRitmo ?? 100}%
                 </div>
+                {alerta15m && !tiempoExpirado && (
+                  <span
+                    className="px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-bold bg-amber-500/15 text-amber-300 border border-amber-500/35 shrink-0"
+                    title={`Próximo en ${alerta15m.minutosFaltantes} min: ${alerta15m.item.titulo} (${alerta15m.item.horaInicio})`}
+                  >
+                    En {alerta15m.minutosFaltantes}m
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-1 min-w-0 truncate text-[11px] text-slate-300 font-sans border-l border-slate-800/80 pl-2">
@@ -2857,6 +3952,23 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
               </button>
             </div>
             </div>
+            {(pomodoroCorriendo || pomodoroSegundos !== pomodoroTotal || tiempoExpirado) && (
+              <div
+                aria-hidden="true"
+                className="absolute bottom-0 left-3 right-3 h-[2px] bg-slate-900/90 pointer-events-none overflow-hidden rounded-full"
+              >
+                <div
+                  className={`h-full transition-[width] duration-300 ease-out ${
+                    tiempoExpirado
+                      ? 'bg-amber-400'
+                      : faseActual !== 'TRABAJO'
+                      ? 'bg-emerald-400'
+                      : 'bg-sky-400'
+                  }`}
+                  style={{ width: `${tiempoExpirado ? 100 : pctPomodoro}%` }}
+                />
+              </div>
+            )}
           </div>
         </div>
       );
