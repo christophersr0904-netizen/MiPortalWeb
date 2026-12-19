@@ -38,11 +38,18 @@ import {
   FileText,
   Pencil,
   Trash2,
-  ChevronDown
+  ChevronDown,
+  Moon,
+  AlertTriangle
 } from 'lucide-react';
 import type { CalendarEntityType, CalendarEventItem } from '../../hooks/useCalendarEngine';
 import type { PayloadActualizarEventoExternoGCal } from '../../services/calendarSyncService';
-import type { TipoEntidadVinculable } from '../../types';
+import type { SiestaRecord, TipoEntidadVinculable } from '../../types';
+import {
+  detectarSolapamientoConSueno,
+  type FranjaSuenoCalendario
+} from '../../utils/calendarSuenoHelpers';
+import { abrirModalControlSueno } from '../../utils/suenoUiHelpers';
 import { BadgeNotasVinculadas } from '../Notas/BadgeNotasVinculadas';
 import { SeccionNotasVinculadasModal } from '../Notas/SeccionNotasVinculadasModal';
 import type { HuecoLibreDia } from '../../utils/calendarHuecosHelpers';
@@ -75,6 +82,8 @@ function renderIconoEntidadPopover(entidad: CalendarEntityType, colorClass: stri
       return <TrendingUp className={cls} strokeWidth={1.75} aria-hidden="true" />;
     case 'externo_gcal':
       return <Calendar className={cls} strokeWidth={1.75} aria-hidden="true" />;
+    case 'sueno':
+      return <Moon className={cls} strokeWidth={1.75} aria-hidden="true" />;
   }
 }
 
@@ -104,6 +113,8 @@ interface CalendarEventPopoverProps {
   onCrearNotaReunionGCal?: (evento: CalendarEventItem) => Promise<void>;
   onConvertirGCalEnTarea?: (evento: CalendarEventItem) => Promise<void>;
   huecosLibresDia?: readonly HuecoLibreDia[];
+  franjasSuenoPorFecha?: Record<string, FranjaSuenoCalendario[]>;
+  siestasPorFecha?: Record<string, SiestaRecord[]>;
   procesandoCompletado?: boolean;
 }
 
@@ -121,6 +132,8 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
   onCrearNotaReunionGCal,
   onConvertirGCalEnTarea,
   huecosLibresDia = [],
+  franjasSuenoPorFecha,
+  siestasPorFecha,
   procesandoCompletado = false
 }) => {
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -272,6 +285,20 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
   };
 
   const vinculoNota = resolverVinculoNota(evento);
+
+  const solapamientoSueno =
+    evento &&
+    !evento.allDay &&
+    (evento.entidad === 'tarea' || evento.entidad === 'actividad' || evento.entidad === 'habito') &&
+    evento.horaInicio &&
+    evento.horaFin
+      ? detectarSolapamientoConSueno(
+          evento.horaInicio,
+          evento.horaFin,
+          franjasSuenoPorFecha?.[evento.fecha] ?? [],
+          siestasPorFecha?.[evento.fecha] ?? []
+        )
+      : null;
 
   return (
     <AnimatePresence>
@@ -470,6 +497,27 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
                   <span className="truncate">Convertir en tarea</span>
                 </button>
               )}
+            </div>
+          )}
+
+          {/* Aviso de solapamiento con descanso o siesta (REQ-SUENO-03) */}
+          {solapamientoSueno && (
+            <div className="flex items-start justify-between gap-2 rounded-lg bg-amber-500/10 border border-amber-500/30 px-2.5 py-2 text-[11px] text-amber-200">
+              <div className="flex items-start gap-1.5 min-w-0">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>{solapamientoSueno.mensaje}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('light');
+                  onClose();
+                  abrirModalControlSueno({ fechaClave: evento.fecha, tabInicial: 'HOY' });
+                }}
+                className="shrink-0 text-[10px] font-medium text-amber-300 hover:text-amber-100 underline underline-offset-2 cursor-pointer"
+              >
+                Ajustar descanso
+              </button>
             </div>
           )}
 

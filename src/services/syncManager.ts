@@ -36,7 +36,9 @@ import {
   sanitizarIdeaInbound,
   sanitizarCuentaFinancieraPayload,
   sanitizarTransferenciaFinancieraPayload,
-  sanitizarReglaRecurrenciaFinancieraPayload
+  sanitizarReglaRecurrenciaFinancieraPayload,
+  sanitizarRegistroSuenoPayload,
+  sanitizarRegistroSuenoInbound
 } from './syncPayloadSanitizer';
 import type {
   TombstoneRecord,
@@ -56,7 +58,8 @@ import type {
   DecisionTradeOffRecord,
   RiesgoProyectoRecord,
   ProyectoRelacionRecord,
-  TareaProyectoVinculoRecord
+  TareaProyectoVinculoRecord,
+  RegistroSuenoRecord
 } from '../types';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -587,6 +590,7 @@ class SyncManager {
       'cuentas_financieras',
       'transferencias_financieras',
       'reglas_recurrencia_financiera',
+      'registros_sueno',
       'configuracion_usuario'
     ];
     for (const t of tablas) {
@@ -778,6 +782,7 @@ class SyncManager {
         'cuentas_financieras',
         'transferencias_financieras',
         'reglas_recurrencia_financiera',
+        'registros_sueno',
         'ideas',
         'configuracion_usuario'
       ];
@@ -880,6 +885,8 @@ class SyncManager {
             registroSanitizado = sanitizarTareaInbound(rawNew);
           } else if (targetTable === 'ideas') {
             registroSanitizado = sanitizarIdeaInbound(rawNew);
+          } else if (targetTable === 'registros_sueno') {
+            registroSanitizado = sanitizarRegistroSuenoInbound(rawNew);
           } else if (targetTable === 'configuracion_usuario') {
             registroSanitizado = {
               id: String(rawNew.id),
@@ -2247,6 +2254,66 @@ class SyncManager {
   }
 
   /**
+   * 11d. Sincroniza registros de sueño y siestas (REQ-SUENO-01)
+   */
+  public async sincronizarRegistrosSueno(): Promise<SyncResult> {
+    const result: SyncResult = { success: 0, failed: 0 };
+    const tabla = 'registros_sueno';
+    if (!db.registros_sueno || this.debeOmitirTablaRemota(tabla)) {
+      return result;
+    }
+
+    const pending = await this.obtenerRegistrosPendientes<RegistroSuenoRecord>(db.registros_sueno);
+    if (pending.length === 0) return result;
+
+    if (!this.supabase || import.meta.env.VITE_SUPABASE_URL?.includes('mock')) {
+      await Promise.all(pending.map((r) => db.registros_sueno.update(r.id, { sync_status: 'synced' })));
+      result.success = pending.length;
+      return result;
+    }
+
+    const userIdActivo = await this.resolverUsuarioActivo();
+
+    for (const reg of pending) {
+      if (this.registrosFkCuarentena.has(reg.id)) {
+        continue;
+      }
+
+      const payload = sanitizarRegistroSuenoPayload(reg, userIdActivo);
+      if (!payload.id) {
+        this.registrarFalloRegistro(reg.id, tabla, { message: 'UUID inválido en registros_sueno' });
+        result.failed++;
+        continue;
+      }
+
+      this.registrarPushedId(reg.id);
+      const { error } = await this.supabase
+        .from(tabla)
+        .upsert(payload, { onConflict: 'id' });
+
+      if (error) {
+        if (this.esErrorTablaInexistente(error)) {
+          this.registrarTablaInexistente(tabla);
+          break;
+        }
+        console.warn(`[SyncManager] Error sincronizando registro de sueño ${reg.fecha_clave}:`, error.message);
+        await db.registros_sueno.update(reg.id, { sync_status: 'error' });
+        this.registrarFalloRegistro(reg.id, tabla, error);
+        result.failed++;
+      } else {
+        this.registrarExitoRegistro(reg.id);
+        await db.registros_sueno.update(reg.id, {
+          user_id: payload.user_id,
+          sync_status: 'synced'
+        });
+        result.success++;
+      }
+    }
+
+    return result;
+  }
+
+  /**
    * 11b. Sincroniza decisiones Trade-Off vinculadas a proyectos (REQ-PORTAFOLIO-06)
    */
   public async sincronizarDecisionesTradeOff(proyectoMap: Map<string, string>): Promise<SyncResult> {
@@ -3190,6 +3257,9 @@ class SyncManager {
         db.reglas_recurrencia_financiera && !this.debeOmitirTablaRemota('reglas_recurrencia_financiera')
           ? this.contarPendientes(db.reglas_recurrencia_financiera)
           : Promise.resolve(0),
+        db.registros_sueno && !this.debeOmitirTablaRemota('registros_sueno')
+          ? this.contarPendientes(db.registros_sueno)
+          : Promise.resolve(0),
         db.configuracion_usuario && !this.debeOmitirTablaRemota('configuracion_usuario')
           ? this.contarPendientes(db.configuracion_usuario)
           : Promise.resolve(0)
@@ -3266,6 +3336,7 @@ class SyncManager {
       const resTrf = await this.sincronizarTransferenciasFinancieras();
       const resNot = await this.sincronizarNotas();
       const resIde = await this.sincronizarIdeas();
+      const resSueno = await this.sincronizarRegistrosSueno();
       const resCfg = await this.sincronizarConfiguracion();
 
       // PASO 4: Subir Lápidas (sync_deletions / Tombstones) - REQ-ARCH-75-EXEC
@@ -3294,6 +3365,7 @@ class SyncManager {
         resRiesgos.failed +
         resRelProy.failed +
         resTarProyVin.failed +
+        resSueno.failed +
         resCfg.failed;
 
       if (totalFallidos > 0) {
@@ -3478,6 +3550,9 @@ class SyncManager {
         : []),
       ...(db.tareas_proyectos_vinculos
         ? [{ tabla: 'tareas_proyectos_vinculos', refDexie: db.tareas_proyectos_vinculos }]
+        : []),
+      ...(db.registros_sueno
+        ? [{ tabla: 'registros_sueno', refDexie: db.registros_sueno }]
         : []),
       ...(db.configuracion_usuario
         ? [{ tabla: 'configuracion_usuario', refDexie: db.configuracion_usuario }]
@@ -3766,6 +3841,8 @@ class SyncManager {
             registroFinal = sanitizarNotaInbound(item, localPrevio);
           } else if (tabla === 'ideas') {
             registroFinal = sanitizarIdeaInbound(item, localPrevio);
+          } else if (tabla === 'registros_sueno') {
+            registroFinal = sanitizarRegistroSuenoInbound(item, localPrevio);
           } else if (existentePorCodigo && existentePorCodigo.id && existentePorCodigo.id !== item.id) {
             registroFinal = {
               ...fusionarRegistrosDuplicados(existentePorCodigo, registroFinal as Record<string, unknown>),
@@ -3886,7 +3963,22 @@ class SyncManager {
     if (typeof fetch === 'undefined') return false;
 
     try {
-      const [tareas, actividades, gastos, ingresos, cuotas, proyectos, hitos, metas, hitosPlan, vinculosMeta, ideas, notas] = await Promise.all([
+      const [
+        tareas,
+        actividades,
+        gastos,
+        ingresos,
+        cuotas,
+        proyectos,
+        hitos,
+        metas,
+        hitosPlan,
+        vinculosMeta,
+        ideas,
+        notas,
+        registrosSueno,
+        configuracionUsuario
+      ] = await Promise.all([
         db.tareas.toArray(),
         db.actividades_personales.toArray(),
         db.gastos.toArray(),
@@ -3898,7 +3990,9 @@ class SyncManager {
         db.planes_accion_hitos.toArray(),
         db.habitos_metas_vinculos.toArray(),
         db.ideas.toArray(),
-        db.notas.toArray()
+        db.notas.toArray(),
+        db.registros_sueno ? db.registros_sueno.toArray() : Promise.resolve([]),
+        db.configuracion_usuario ? db.configuracion_usuario.toArray() : Promise.resolve([])
       ]);
 
       const payload = {
@@ -3916,7 +4010,9 @@ class SyncManager {
           hitosPlan,
           vinculosMeta,
           ideas: ideas.filter((idRec) => !esIdSemillaSintetico(idRec?.id)),
-          notas: notas.filter((n) => !esIdSemillaSintetico(n?.id))
+          notas: notas.filter((n) => !esIdSemillaSintetico(n?.id)),
+          registros_sueno: registrosSueno,
+          configuracion_usuario: configuracionUsuario
         }
       };
 
@@ -3961,7 +4057,22 @@ class SyncManager {
       const json = await res.json();
       if (!json || !json.data) return false;
 
-      const { tareas, actividades, gastos, ingresos, cuotas, proyectos, hitos, metas, hitosPlan, vinculosMeta, ideas, notas } = json.data;
+      const {
+        tareas,
+        actividades,
+        gastos,
+        ingresos,
+        cuotas,
+        proyectos,
+        hitos,
+        metas,
+        hitosPlan,
+        vinculosMeta,
+        ideas,
+        notas,
+        registros_sueno: registrosSueno,
+        configuracion_usuario: configuracionUsuario
+      } = json.data;
 
       // REQ-FIX-FINANZAS-SYNC-PARIDAD-01: Cargar tombstones locales por tabla para impedir resurrecciones desde el puente local
       const tombstonesPorTabla = new Map<string, Set<string>>();
@@ -4000,20 +4111,24 @@ class SyncManager {
         }
       };
 
-      await db.transaction('rw', [
-        db.tareas,
-        db.actividades_personales,
-        db.gastos,
-        db.ingresos,
-        db.cuotas,
-        db.proyectos,
-        db.hitos_wbs,
-        db.metas_planes,
-        db.planes_accion_hitos,
-        db.habitos_metas_vinculos,
-        db.ideas,
-        db.notas
-      ], async () => {
+      const tablasTransaccion: Table<unknown, string>[] = [
+        db.tareas as unknown as Table<unknown, string>,
+        db.actividades_personales as unknown as Table<unknown, string>,
+        db.gastos as unknown as Table<unknown, string>,
+        db.ingresos as unknown as Table<unknown, string>,
+        db.cuotas as unknown as Table<unknown, string>,
+        db.proyectos as unknown as Table<unknown, string>,
+        db.hitos_wbs as unknown as Table<unknown, string>,
+        db.metas_planes as unknown as Table<unknown, string>,
+        db.planes_accion_hitos as unknown as Table<unknown, string>,
+        db.habitos_metas_vinculos as unknown as Table<unknown, string>,
+        db.ideas as unknown as Table<unknown, string>,
+        db.notas as unknown as Table<unknown, string>,
+        ...(db.registros_sueno ? [db.registros_sueno as unknown as Table<unknown, string>] : []),
+        ...(db.configuracion_usuario ? [db.configuracion_usuario as unknown as Table<unknown, string>] : [])
+      ];
+
+      await db.transaction('rw', tablasTransaccion, async () => {
         if (Array.isArray(tareas) && tareas.length > 0) {
           const pendingIds = await obtenerKeysPendientes(db.tareas);
           const toPut = tareas.filter(
@@ -4097,6 +4212,20 @@ class SyncManager {
             (n) => n.id && !esIdSemillaSintetico(n.id) && !esBloqueadoPorTombstone('notas', n.id) && !pendingIds.has(String(n.id))
           );
           if (toPut.length > 0) await db.notas.bulkPut(toPut);
+        }
+        if (db.registros_sueno && Array.isArray(registrosSueno) && registrosSueno.length > 0) {
+          const pendingIds = await obtenerKeysPendientes(db.registros_sueno);
+          const toPut = registrosSueno.filter(
+            (rs) => rs.id && !esBloqueadoPorTombstone('registros_sueno', rs.id) && !pendingIds.has(String(rs.id))
+          );
+          if (toPut.length > 0) await db.registros_sueno.bulkPut(toPut);
+        }
+        if (db.configuracion_usuario && Array.isArray(configuracionUsuario) && configuracionUsuario.length > 0) {
+          const pendingIds = await obtenerKeysPendientes(db.configuracion_usuario);
+          const toPut = configuracionUsuario.filter(
+            (cfg) => cfg.id && !esBloqueadoPorTombstone('configuracion_usuario', cfg.id) && !pendingIds.has(String(cfg.id))
+          );
+          if (toPut.length > 0) await db.configuracion_usuario.bulkPut(toPut);
         }
       });
 

@@ -90,8 +90,22 @@ import type {
   GastoRecord,
   IngresoRecord,
   HabitoLogRecord,
-  AlcanceRecurrencia
+  AlcanceRecurrencia,
+  RegistroSuenoRecord,
+  SiestaRecord,
+  PlanSuenoConfig
 } from '../types';
+import {
+  normalizarPlanSuenoConfig,
+  SUENO_CONFIG_KEY
+} from '../utils/suenoConfigHelpers';
+import { resolverRegistroEfectivoPorFecha } from '../utils/suenoHelpers';
+import { desplazarFechaIso } from '../utils/suenoUiHelpers';
+import {
+  construirEventosSiestaCalendario,
+  construirFranjasSuenoCalendario,
+  type FranjaSuenoCalendario
+} from '../utils/calendarSuenoHelpers';
 
 export type CalendarEntityType =
   | 'tarea'
@@ -100,7 +114,8 @@ export type CalendarEntityType =
   | 'hito'
   | 'gasto'
   | 'ingreso'
-  | 'externo_gcal';
+  | 'externo_gcal'
+  | 'sueno';
 
 export type CalendarViewMode = 'semana' | 'dia' | 'mes';
 
@@ -115,7 +130,8 @@ export type CalendarRawRef =
   | { kind: 'gasto'; record: GastoRecord }
   | { kind: 'ingreso'; record: IngresoRecord }
   | { kind: 'tarjeta_tc'; record: EventoTarjetaCalendario }
-  | { kind: 'externo_gcal'; record: GoogleCalendarExternalEvent };
+  | { kind: 'externo_gcal'; record: GoogleCalendarExternalEvent }
+  | { kind: 'sueno_siesta'; record: RegistroSuenoRecord; siesta: SiestaRecord };
 
 export type GcalExternoEstado = 'idle' | 'loading' | 'connected' | 'disconnected';
 
@@ -353,7 +369,8 @@ export const DEFAULT_ENTITY_FILTERS: CalendarEntityFilters = {
   hito: true,
   gasto: true,
   ingreso: true,
-  externo_gcal: true
+  externo_gcal: true,
+  sueno: true
 };
 
 /**
@@ -1879,6 +1896,58 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     []
   );
 
+  // REQ-SUENO-03: Registros de sueño en rango visible ±1 día y plan de sueño
+  const inicioSuenoRango = useMemo(() => desplazarFechaIso(inicioIso, -1), [inicioIso]);
+  const finSuenoRango = useMemo(() => desplazarFechaIso(finIso, 1), [finIso]);
+
+  const registrosSuenoRango = useLiveQuery(
+    async () => {
+      if (!db.registros_sueno) return [];
+      return db.registros_sueno
+        .where('fecha_clave')
+        .between(inicioSuenoRango, finSuenoRango, true, true)
+        .toArray()
+        .catch(() => []);
+    },
+    [inicioSuenoRango, finSuenoRango],
+    []
+  );
+
+  const configSuenoRaw = useLiveQuery(
+    async () => {
+      if (!db.configuracion_usuario || typeof db.configuracion_usuario.get !== 'function') {
+        return undefined;
+      }
+      return db.configuracion_usuario.get(SUENO_CONFIG_KEY).catch(() => undefined);
+    },
+    [],
+    undefined
+  );
+
+  const planSuenoConfig = useMemo<PlanSuenoConfig>(
+    () => normalizarPlanSuenoConfig(configSuenoRaw?.valor),
+    [configSuenoRaw]
+  );
+
+  const mapaRegistrosSuenoRango = useMemo(
+    () => resolverRegistroEfectivoPorFecha(registrosSuenoRango),
+    [registrosSuenoRango]
+  );
+
+  const franjasSuenoPorFecha = useMemo<Record<string, FranjaSuenoCalendario[]>>(
+    () => construirFranjasSuenoCalendario(fechas, mapaRegistrosSuenoRango, planSuenoConfig),
+    [fechas, mapaRegistrosSuenoRango, planSuenoConfig]
+  );
+
+  const siestasPorFecha = useMemo<Record<string, SiestaRecord[]>>(() => {
+    const mapa: Record<string, SiestaRecord[]> = {};
+    for (const f of fechas) {
+      const reg = mapaRegistrosSuenoRango.get(f);
+      mapa[f] = Array.isArray(reg?.siestas_json) ? reg.siestas_json : [];
+    }
+    return mapa;
+  }, [fechas, mapaRegistrosSuenoRango]);
+
   // Tareas activas para clasificar el panel "Por Agendar" en Vencidas vs Sin hora (REQ-UX-CAL-05)
   const tareasActivasBacklogRaw = useLiveQuery(
     () =>
@@ -2467,6 +2536,13 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       });
     }
 
+    // 10. Siestas registradas (REQ-SUENO-03: solo siestas entran como bloques; las franjas AMANECER/NOCHE van en capa de fondo)
+    const eventosSiestas = construirEventosSiestaCalendario(
+      Array.from(mapaRegistrosSuenoRango.values()),
+      new Set(fechas)
+    );
+    items.push(...eventosSiestas);
+
     return items;
   }, [
     fechas,
@@ -2480,7 +2556,8 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     ingresosRango,
     mapaLogsCumplimiento,
     fechasEjecucionDesfasadas,
-    eventosExternosGcal
+    eventosExternosGcal,
+    mapaRegistrosSuenoRango
   ]);
 
   // Ocultamiento optimista en 0ms para entidades en búfer UndoDelete (REQ-FIX-SYNC-3WAY-01)
@@ -2613,6 +2690,9 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       item: CalendarEventItem,
       opciones?: ToggleCompletarEventoOpciones
     ): Promise<ToggleCompletarEventoResult> => {
+      if (item.entidad === 'sueno') {
+        return { ok: false };
+      }
       return toggleCompletarEventoLocal(item, opciones, pushUndoEntry);
     },
     [pushUndoEntry]
@@ -2627,6 +2707,9 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       nuevaDuracionMinutos?: number,
       alcance?: AlcanceRecurrencia
     ): Promise<ReprogramarEventoResult> => {
+      if (evento.entidad === 'sueno') {
+        return { ok: false };
+      }
       if (evento.rawRef.kind === 'externo_gcal') {
         const rec = evento.rawRef.record;
         const durFinal = nuevaDuracionMinutos ?? evento.duracionMinutos ?? 60;
@@ -2770,6 +2853,11 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     eventosVisibles,
     eventosPorFecha,
     marcadoresEjecucionPorFecha,
+    registrosSuenoRango,
+    mapaRegistrosSuenoRango,
+    planSuenoConfig,
+    franjasSuenoPorFecha,
+    siestasPorFecha,
     tareasPorAgendar,
     tareasVencidasReprogramar,
     tareasSinHora,

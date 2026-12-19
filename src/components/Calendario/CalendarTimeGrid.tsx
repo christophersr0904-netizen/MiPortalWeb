@@ -10,7 +10,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Check, CheckCircle2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Check, CheckCircle2, Moon, Sunrise } from 'lucide-react';
 import {
   horaAMinutos,
   snapMinutos15,
@@ -33,6 +33,14 @@ import {
   type CalendarDragPayload
 } from './CalendarBacklogPanel';
 import { obtenerEtiquetaZonaHorariaLocal } from '../../utils/calendarConfigHelpers';
+import type { FranjaSuenoCalendario } from '../../utils/calendarSuenoHelpers';
+import { abrirModalControlSueno } from '../../utils/suenoUiHelpers';
+import { triggerHaptic } from '../../utils/haptics';
+
+const SUENO_FRANJA_STRIPE_STYLE: React.CSSProperties = {
+  backgroundImage:
+    'repeating-linear-gradient(135deg, rgba(99,102,241,0.08) 0px, rgba(99,102,241,0.08) 6px, transparent 6px, transparent 14px)'
+};
 
 const HORA_INICIO_GRID = 5; // 05:00
 const HORA_FIN_GRID = 23; // 23:00
@@ -85,6 +93,8 @@ interface CalendarTimeGridProps {
     { allDay: CalendarEventItem[]; timed: PositionedCalendarEvent[] }
   >;
   marcadoresEjecucionPorFecha?: Map<string, MarcadorEjecucionReal[]>;
+  franjasSuenoPorFecha?: Record<string, FranjaSuenoCalendario[]>;
+  mostrarCapaSueno?: boolean;
   cargaDiariaPorFecha: Record<string, CargaDiariaInfo>;
   activeDragPayload: CalendarDragPayload | null;
   onDragStartEvent: (payload: CalendarDragPayload) => void;
@@ -128,6 +138,8 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
   hoyIso,
   eventosPorFecha,
   marcadoresEjecucionPorFecha,
+  franjasSuenoPorFecha,
+  mostrarCapaSueno = true,
   cargaDiariaPorFecha,
   activeDragPayload,
   onDragStartEvent,
@@ -652,6 +664,49 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                     <div className="w-full h-1/2 border-b border-white/[0.02]" />
                   </div>
                 ))}
+
+                {/* Franjas de Descanso y Sueño (REQ-SUENO-03: capa de fondo z-[1] sin comprimir layout de eventos) */}
+                {mostrarCapaSueno &&
+                  (franjasSuenoPorFecha?.[fechaIso] ?? []).map((franja) => {
+                    const topPx = Math.max(0, franja.inicioMin - HORA_INICIO_GRID * 60);
+                    const heightPx = Math.max(18, franja.finMin - franja.inicioMin);
+                    return (
+                      <div
+                        key={`sueno-franja-${fechaIso}-${franja.tramo}`}
+                        style={{
+                          ...SUENO_FRANJA_STRIPE_STYLE,
+                          top: `${topPx}px`,
+                          height: `${heightPx}px`
+                        }}
+                        className={`absolute inset-x-0 z-[1] pointer-events-none border-y border-indigo-500/20 ${
+                          franja.esPlan ? 'border-dashed' : 'border-solid'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          data-calendar-event="true"
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            triggerHaptic('light');
+                            abrirModalControlSueno({
+                              fechaClave: franja.fechaClaveDestino,
+                              tabInicial: 'HOY'
+                            });
+                          }}
+                          title={`Editar descanso (${franja.etiqueta})`}
+                          className="pointer-events-auto relative z-[2] m-1 px-1.5 py-0.5 rounded-md bg-[#0D1526]/90 border border-indigo-500/30 hover:border-indigo-400/60 text-indigo-200/90 text-[10px] font-mono tabular-nums inline-flex items-center gap-1 transition cursor-pointer"
+                        >
+                          {franja.tramo === 'AMANECER' ? (
+                            <Sunrise className="w-3 h-3 text-indigo-300 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          ) : (
+                            <Moon className="w-3 h-3 text-indigo-300 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          )}
+                          <span className="truncate">{franja.etiqueta}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
 
                 {/* Hover Slot Fantasma ultra-sutil de 30 min (REQ-UX-CAL-09) */}
                 {hoverEnEstaColumna && (

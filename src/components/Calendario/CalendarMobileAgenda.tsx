@@ -8,9 +8,13 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Clock, Check, CheckCircle2, CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Clock, Check, CheckCircle2, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Moon } from 'lucide-react';
 import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
 import { triggerHaptic } from '../../utils/haptics';
+import { obtenerPlanParaFecha } from '../../utils/suenoConfigHelpers';
+import { evaluarEstadoSueno, formatearDuracionHorasMin } from '../../utils/suenoHelpers';
+import { abrirModalControlSueno, SUENO_ESTADO_STYLES } from '../../utils/suenoUiHelpers';
+import type { PlanSuenoConfig, RegistroSuenoRecord } from '../../types';
 import {
   formatearFechaCortaDm,
   type MarcadorEjecucionReal
@@ -39,6 +43,9 @@ export interface CalendarMobileWeekStripProps {
     { allDay: CalendarEventItem[]; timed: PositionedCalendarEvent[] }
   >;
   marcadoresEjecucion?: MarcadorEjecucionReal[];
+  registroSuenoDia?: RegistroSuenoRecord | null;
+  planSuenoConfig?: PlanSuenoConfig;
+  mostrarCapaSueno?: boolean;
   onSelectDay: (fechaIso: string) => void;
 }
 
@@ -51,6 +58,9 @@ interface CalendarMobileAgendaProps {
     { allDay: CalendarEventItem[]; timed: PositionedCalendarEvent[] }
   >;
   marcadoresEjecucion?: MarcadorEjecucionReal[];
+  registroSuenoDia?: RegistroSuenoRecord | null;
+  planSuenoConfig?: PlanSuenoConfig;
+  mostrarCapaSueno?: boolean;
   onSelectDay: (fechaIso: string) => void;
   onSelectEvent: (evento: CalendarEventItem, anchor: PopoverAnchorPosition) => void;
   onToggleCompletar?: (evento: CalendarEventItem) => void;
@@ -302,6 +312,9 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
   hoyIso,
   eventosPorFecha,
   marcadoresEjecucion = [],
+  registroSuenoDia = null,
+  planSuenoConfig,
+  mostrarCapaSueno = true,
   onSelectDay,
   onSelectEvent,
   onToggleCompletar,
@@ -311,6 +324,24 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
   const allDayEvents = bucket?.allDay ?? [];
   const timedEvents = bucket?.timed ?? [];
   const sinEventos = allDayEvents.length === 0 && timedEvents.length === 0;
+
+  const resumenSuenoDia = useMemo(() => {
+    const planDia = obtenerPlanParaFecha(fechaSeleccionada, planSuenoConfig);
+    const durMin = registroSuenoDia?.duracion_real_min ?? 0;
+    const evaluacion = evaluarEstadoSueno(durMin > 0 ? durMin : null, planDia.duracionMetaMin);
+    const siestas = Array.isArray(registroSuenoDia?.siestas_json) ? registroSuenoDia.siestas_json : [];
+    const totalSiestasMin = siestas.reduce((acc, s) => acc + (Number(s.duracion_min) || 0), 0);
+    return {
+      duracionMin: durMin,
+      planHorario: `${planDia.horaDormir}-${planDia.horaDespertar}`,
+      horarioReal:
+        registroSuenoDia?.hora_dormir && registroSuenoDia?.hora_despertar
+          ? `${registroSuenoDia.hora_dormir}-${registroSuenoDia.hora_despertar}`
+          : null,
+      estilo: SUENO_ESTADO_STYLES[evaluacion.estado],
+      totalSiestasMin
+    };
+  }, [fechaSeleccionada, planSuenoConfig, registroSuenoDia]);
 
   const renderCheckTactil = (ev: CalendarEventItem) => {
     if (!onToggleCompletar || !esCompletableEnAgenda(ev)) return null;
@@ -356,6 +387,43 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
 
       {/* Lista Cronológica del Día Seleccionado */}
       <div className="flex-1 overflow-y-auto custom-scrollbar space-y-2.5 pb-20">
+        {mostrarCapaSueno && (
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('light');
+              abrirModalControlSueno({ fechaClave: fechaSeleccionada, tabInicial: 'HOY' });
+            }}
+            className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#0D1526] border border-indigo-500/25 hover:border-indigo-400/45 flex items-center justify-between gap-2 text-left transition cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Moon className="w-4 h-4 text-indigo-300 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <div className="min-w-0">
+                <span className="text-xs font-medium text-slate-200 block truncate">
+                  Descanso del dia
+                </span>
+                <span className="text-[11px] font-mono tabular-nums text-slate-400 block">
+                  {resumenSuenoDia.horarioReal
+                    ? `${resumenSuenoDia.horarioReal} (${formatearDuracionHorasMin(resumenSuenoDia.duracionMin)})`
+                    : `Plan ${resumenSuenoDia.planHorario}`}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {resumenSuenoDia.totalSiestasMin > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[10px] font-mono tabular-nums">
+                  +{resumenSuenoDia.totalSiestasMin}m
+                </span>
+              )}
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${resumenSuenoDia.estilo.badgeClass}`}
+              >
+                {resumenSuenoDia.estilo.label}
+              </span>
+            </div>
+          </button>
+        )}
+
         <div className="flex items-center justify-between px-1">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
             {formatearFechaCortaEs(fechaSeleccionada)}

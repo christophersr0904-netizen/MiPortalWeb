@@ -118,6 +118,18 @@ export const CALENDAR_ENTITY_STYLES: Record<CalendarEntityType, CalendarEntityVi
     dotClass: 'bg-slate-500',
     badgeClass: 'bg-slate-800/70 text-slate-300 border-slate-600/40',
     defaultLeftBorderClass: 'border-l-slate-500/80'
+  },
+  sueno: {
+    label: 'Descanso y Sueno',
+    shortLabel: 'Descanso',
+    bgClass: 'bg-[#0f172a]/85 bg-gradient-to-r from-indigo-500/[0.12] via-indigo-500/[0.04] to-transparent',
+    hoverBgClass: 'hover:bg-slate-800/90 hover:border-indigo-400/45',
+    borderClass: 'border-indigo-500/35',
+    textClass: 'text-indigo-200',
+    iconColorClass: 'text-indigo-300',
+    dotClass: 'bg-indigo-400',
+    badgeClass: 'bg-indigo-500/[0.14] text-indigo-200 border-indigo-500/35',
+    defaultLeftBorderClass: 'border-l-indigo-400/85'
   }
 };
 

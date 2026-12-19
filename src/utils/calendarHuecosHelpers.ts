@@ -22,6 +22,7 @@ export interface OpcionesHuecosLibres {
   horaInicioJornada?: number; // minutos desde 00:00 (default 420 = 07:00)
   horaFinJornada?: number; // minutos desde 00:00 (default 1320 = 22:00)
   duracionMinimaMin?: number; // minutos mínimos para reportar un hueco (default 30)
+  intervalosBloqueados?: ReadonlyArray<{ inicio: number; fin: number }>; // REQ-SUENO-03: siestas/bloqueos
 }
 
 function parseHoraMinutos(hora?: string): number | null {
@@ -80,6 +81,18 @@ export function calcularHuecosLibresDia(
     const finClamped = Math.min(finJornada, finEv);
     if (finClamped > inicioClamped) {
       ocupados.push({ inicio: inicioClamped, fin: finClamped });
+    }
+  }
+
+  // REQ-SUENO-03: Fusionar intervalos bloqueados externos (ej. siestas del día)
+  if (Array.isArray(opciones?.intervalosBloqueados)) {
+    for (const bloqueo of opciones.intervalosBloqueados) {
+      if (!bloqueo || !Number.isFinite(bloqueo.inicio) || !Number.isFinite(bloqueo.fin)) continue;
+      const inicioClamped = Math.max(inicioJornada, bloqueo.inicio);
+      const finClamped = Math.min(finJornada, bloqueo.fin);
+      if (finClamped > inicioClamped) {
+        ocupados.push({ inicio: inicioClamped, fin: finClamped });
+      }
     }
   }
 

@@ -23,7 +23,8 @@ import type {
   TareaProyectoVinculoRecord,
   CuentaFinancieraRecord,
   TransferenciaFinancieraRecord,
-  ReglaRecurrenciaFinancieraRecord
+  ReglaRecurrenciaFinancieraRecord,
+  RegistroSuenoRecord
 } from '../types';
 import { extraerCodigoCanonico, fusionarRegistrosDuplicados } from '../utils/entityNormalizer';
 import seedPmo from './seedPmo.json';
@@ -85,6 +86,7 @@ export class PMODatabase extends Dexie {
   cuentas_financieras!: Table<CuentaFinancieraRecord, string>;
   transferencias_financieras!: Table<TransferenciaFinancieraRecord, string>;
   reglas_recurrencia_financiera!: Table<ReglaRecurrenciaFinancieraRecord, string>;
+  registros_sueno!: Table<RegistroSuenoRecord, string>;
 
   constructor() {
     super('PMOPersonalModularDB');
@@ -146,6 +148,9 @@ export class PMODatabase extends Dexie {
     });
     this.version(13).stores({
       reglas_recurrencia_financiera: 'id, user_id, codigo_legado, tipo_flujo, activa, frecuencia, proxima_fecha_generacion, sync_status'
+    });
+    this.version(14).stores({
+      registros_sueno: 'id, user_id, fecha_clave, sync_status, updated_at'
     });
 
     this.on('versionchange', () => {

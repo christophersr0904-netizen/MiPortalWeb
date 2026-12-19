@@ -51,7 +51,9 @@ import {
   MicOff,
   Lightbulb,
   SkipForward,
-  AlertTriangle
+  AlertTriangle,
+  Moon,
+  Sunrise
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import SpotlightCard from '../SpotlightCard';
@@ -76,7 +78,24 @@ import {
   type PerfilAlarma
 } from '../../hooks/useCockpitPomodoro';
 import type { ModoResolucionMora } from '../../services/habitosService';
-import type { ActividadPersonal, NotaRecord, IdeaRecord } from '../../types';
+import type { ActividadPersonal, NotaRecord, IdeaRecord, PlanSuenoConfig } from '../../types';
+import {
+  normalizarPlanSuenoConfig,
+  SUENO_CONFIG_KEY
+} from '../../utils/suenoConfigHelpers';
+import {
+  horaAMinutos,
+  resolverRegistroEfectivoPorFecha
+} from '../../utils/suenoHelpers';
+import { construirFranjasSuenoCalendario } from '../../utils/calendarSuenoHelpers';
+import {
+  abrirModalControlSueno,
+  desplazarFechaIso
+} from '../../utils/suenoUiHelpers';
+import {
+  evaluarEstadoWindDown,
+  obtenerFinJornadaConWindDownDecimal
+} from '../../utils/cockpitSuenoHelpers';
 import {
   obtenerIdentificadoresWbs,
   resolverSiguienteTareaFoco,
@@ -1507,9 +1526,84 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     return (items || []).filter((i) => i && i.fecha === fechaActual);
   }, [items, horizonte, fechaActual]);
 
+  // REQ-SUENO-04: Lectura reactiva del plan de sueño y registros del rango [hoy .. hoy+8]
+  const finSuenoCockpitIso = useMemo(() => desplazarFechaIso(fechaActual, 8), [fechaActual]);
+
+  const configSuenoCockpitRaw = useLiveQuery(
+    async () =>
+      db.configuracion_usuario
+        ? await db.configuracion_usuario.get(SUENO_CONFIG_KEY).catch(() => undefined)
+        : undefined,
+    []
+  );
+
+  const registrosSuenoCockpit = useLiveQuery(
+    async () =>
+      db.registros_sueno
+        ? await db.registros_sueno
+            .where('fecha_clave')
+            .between(fechaActual, finSuenoCockpitIso, true, true)
+            .toArray()
+            .catch(() => [])
+        : [],
+    [fechaActual, finSuenoCockpitIso],
+    []
+  );
+
+  const planSuenoConfig = useMemo<PlanSuenoConfig>(
+    () => normalizarPlanSuenoConfig(configSuenoCockpitRaw?.valor),
+    [configSuenoCockpitRaw?.valor]
+  );
+
+  const mapaRegistrosSueno = useMemo(
+    () => resolverRegistroEfectivoPorFecha(registrosSuenoCockpit || []),
+    [registrosSuenoCockpit]
+  );
+
+  const fechaMananaIso = useMemo(() => desplazarFechaIso(fechaActual, 1), [fechaActual]);
+  const registroSuenoHoy = mapaRegistrosSueno.get(fechaActual) ?? null;
+  const registroSuenoManana = mapaRegistrosSueno.get(fechaMananaIso) ?? null;
+
+  const finJornadaDecimal = useMemo(
+    () => obtenerFinJornadaConWindDownDecimal(fechaActual, planSuenoConfig, registroSuenoManana),
+    [fechaActual, planSuenoConfig, registroSuenoManana]
+  );
+
+  const estadoWindDown = useMemo(
+    () =>
+      evaluarEstadoWindDown(
+        minutosActuales,
+        fechaActual,
+        planSuenoConfig,
+        registroSuenoHoy,
+        registroSuenoManana
+      ),
+    [minutosActuales, fechaActual, planSuenoConfig, registroSuenoHoy, registroSuenoManana]
+  );
+
+  const fechaRielActiva = useMemo(() => {
+    if (horizonte === 'MANANA') return fechaMananaIso;
+    if (horizonte === 'SEMANA') return fechaRielSemana;
+    return fechaActual;
+  }, [horizonte, fechaActual, fechaMananaIso, fechaRielSemana]);
+
+  const franjasSuenoRiel = useMemo(() => {
+    const mapa = construirFranjasSuenoCalendario(
+      [fechaRielActiva],
+      mapaRegistrosSueno,
+      planSuenoConfig
+    );
+    return mapa[fechaRielActiva] ?? [];
+  }, [fechaRielActiva, mapaRegistrosSueno, planSuenoConfig]);
+
+  const siestasRiel = useMemo(() => {
+    const reg = mapaRegistrosSueno.get(fechaRielActiva);
+    return Array.isArray(reg?.siestas_json) ? reg.siestas_json : [];
+  }, [fechaRielActiva, mapaRegistrosSueno]);
+
   const cargaDiaria = useMemo(
-    () => evaluarCargaDiariaCockpit(itemsHoyOperativos, minutosActuales),
-    [itemsHoyOperativos, minutosActuales]
+    () => evaluarCargaDiariaCockpit(itemsHoyOperativos, minutosActuales, finJornadaDecimal),
+    [itemsHoyOperativos, minutosActuales, finJornadaDecimal]
   );
 
   const alerta15m = useMemo(
@@ -2433,32 +2527,61 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
           />
         </div>
 
-        {/* Píldora discreta de Radar de Carga Diaria */}
-        <div className="flex items-center justify-between gap-2 pt-0.5">
-          {cargaDiaria.nivel === 'SOBRECARGA' ? (
-            <button
-              id="cockpit-btn-radar-sobrecarga"
-              type="button"
-              onClick={() => setRadarSobrecargaAbierto((v) => !v)}
-              className="motion-ios-tactile inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-[10px] font-mono tabular-nums font-semibold transition-colors cursor-pointer"
-              title="Sobrecarga detectada: clic para ver sugerencias y mover a mañana"
-            >
-              <AlertTriangle className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-              <span>
+        {/* Píldora discreta de Radar de Carga Diaria + Píldora Nocturna de Sueño (REQ-SUENO-04) */}
+        <div className="flex items-center justify-between gap-1.5 flex-wrap pt-0.5">
+          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+            {cargaDiaria.nivel === 'SOBRECARGA' ? (
+              <button
+                id="cockpit-btn-radar-sobrecarga"
+                type="button"
+                onClick={() => setRadarSobrecargaAbierto((v) => !v)}
+                className="motion-ios-tactile inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-[10px] font-mono tabular-nums font-semibold transition-colors cursor-pointer"
+                title={`Sobrecarga detectada (fin util ${estadoWindDown.horaDesconexion}): clic para ver sugerencias y mover a manana`}
+              >
+                <AlertTriangle className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                <span>
+                  {cargaDiaria.horasPendientes.toFixed(1)}h pend · {cargaDiaria.horasRestantesUtiles.toFixed(1)}h útiles
+                </span>
+              </button>
+            ) : (
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono tabular-nums ${
+                  cargaDiaria.nivel === 'AJUSTADO'
+                    ? 'border-sky-500/30 bg-sky-500/10 text-sky-300'
+                    : 'border-slate-800/80 bg-slate-900/60 text-slate-400'
+                }`}
+                title={`Horas utiles hasta desconexion (${estadoWindDown.horaDesconexion})`}
+              >
                 {cargaDiaria.horasPendientes.toFixed(1)}h pend · {cargaDiaria.horasRestantesUtiles.toFixed(1)}h útiles
               </span>
-            </button>
-          ) : (
-            <span
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono tabular-nums ${
-                cargaDiaria.nivel === 'AJUSTADO'
-                  ? 'border-sky-500/30 bg-sky-500/10 text-sky-300'
-                  : 'border-slate-800/80 bg-slate-900/60 text-slate-400'
+            )}
+
+            <button
+              id="btn-cockpit-control-sueno"
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                abrirModalControlSueno({
+                  fechaClave: estadoWindDown.fechaClaveDestino,
+                  tabInicial: 'HOY'
+                });
+              }}
+              title={estadoWindDown.tooltip}
+              aria-label={`Descanso y sueno: ${estadoWindDown.etiquetaCompacta}`}
+              className={`inline-flex items-center gap-1 px-2 rounded-md border text-[10px] font-mono tabular-nums transition-colors cursor-pointer shrink-0 ${
+                modoForzadoDesacoplado ? 'min-h-[30px]' : 'min-h-[40px] sm:min-h-[30px]'
+              } ${
+                estadoWindDown.fase === 'WIND_DOWN'
+                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+                  : estadoWindDown.fase === 'HORA_DORMIR' || estadoWindDown.fase === 'EN_DESCANSO'
+                  ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
+                  : 'border-slate-800/60 bg-slate-900/60 text-slate-300 hover:border-indigo-500/40 hover:text-indigo-200'
               }`}
             >
-              {cargaDiaria.horasPendientes.toFixed(1)}h pend · {cargaDiaria.horasRestantesUtiles.toFixed(1)}h útiles
-            </span>
-          )}
+              <Moon className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="whitespace-nowrap">{estadoWindDown.etiquetaCompacta}</span>
+            </button>
+          </div>
           {cargaDiaria.nivel === 'SOBRECARGA' && cargaDiaria.sugerenciasDiferir.length > 0 && (
             <button
               type="button"
@@ -3584,6 +3707,89 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
 
             {/* 2. Capa de Eventos Proporcionales Tipo Calendar */}
             <div className="absolute top-0 bottom-0 left-16 right-0">
+              {/* 2a. Franjas de Descanso AMANECER / NOCHE (REQ-SUENO-04: z-[1] sin alterar bloquesCalendarPosicion) */}
+              {franjasSuenoRiel.map((franja) => {
+                const topPx = (franja.inicioMin / 60) * ALTURA_HORA_PX;
+                const heightPx = Math.max(22, ((franja.finMin - franja.inicioMin) / 60) * ALTURA_HORA_PX);
+                return (
+                  <div
+                    key={`cockpit-sueno-${fechaRielActiva}-${franja.tramo}`}
+                    style={{
+                      backgroundImage:
+                        'repeating-linear-gradient(135deg, rgba(99,102,241,0.08) 0px, rgba(99,102,241,0.08) 6px, transparent 6px, transparent 14px)',
+                      top: `${topPx}px`,
+                      height: `${heightPx}px`
+                    }}
+                    className={`absolute inset-x-0 z-[1] pointer-events-none border-y border-indigo-500/20 ${
+                      franja.esPlan ? 'border-dashed' : 'border-solid'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        triggerHaptic('light');
+                        abrirModalControlSueno({
+                          fechaClave: franja.fechaClaveDestino,
+                          tabInicial: 'HOY'
+                        });
+                      }}
+                      className="pointer-events-auto relative z-[2] m-1 px-1.5 py-0.5 rounded-md bg-[#0D1526]/90 border border-indigo-500/30 hover:border-indigo-400/60 text-indigo-200/90 text-[10px] font-mono tabular-nums inline-flex items-center gap-1 transition cursor-pointer"
+                      title={`Editar descanso (${franja.etiqueta})`}
+                    >
+                      {franja.tramo === 'AMANECER' ? (
+                        <Sunrise className="w-3 h-3 text-indigo-300 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                      ) : (
+                        <Moon className="w-3 h-3 text-indigo-300 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                      )}
+                      <span>{franja.etiqueta}</span>
+                    </button>
+                  </div>
+                );
+              })}
+
+              {/* 2b. Bloques de Siestas del día en Riel 24H (no productivos, abren ModalControlSueno) */}
+              {siestasRiel.map((siesta) => {
+                const startMin = horaAMinutos(siesta.hora_inicio);
+                const durMin = Math.max(15, Number(siesta.duracion_min) || 20);
+                const topPx = (startMin / 60) * ALTURA_HORA_PX;
+                const heightPx = Math.max(24, (durMin / 60) * ALTURA_HORA_PX - 2);
+                const tituloSiesta =
+                  siesta.tipo === 'POWER_NAP'
+                    ? `Power Nap · ${durMin}m`
+                    : siesta.tipo === 'CICLO'
+                    ? `Siesta ciclo · ${durMin}m`
+                    : `Siesta · ${durMin}m`;
+                return (
+                  <button
+                    key={`cockpit-siesta-${siesta.id}`}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      triggerHaptic('light');
+                      abrirModalControlSueno({
+                        fechaClave: fechaRielActiva,
+                        tabInicial: 'HOY'
+                      });
+                    }}
+                    style={{
+                      top: `${topPx}px`,
+                      height: `${heightPx}px`
+                    }}
+                    className="absolute left-1 right-1 z-[8] rounded-xl border border-indigo-500/35 bg-[#0f172a]/90 hover:border-indigo-400/60 px-2.5 py-1 text-left flex items-center justify-between gap-2 transition cursor-pointer overflow-hidden"
+                    title={`${tituloSiesta} (${siesta.hora_inicio}-${siesta.hora_fin})`}
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-200 truncate">
+                      <Moon className="w-3 h-3 text-indigo-300 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="truncate">{tituloSiesta}</span>
+                    </span>
+                    <span className="text-[10px] font-mono tabular-nums text-indigo-300/80 shrink-0">
+                      {siesta.hora_inicio}-{siesta.hora_fin}
+                    </span>
+                  </button>
+                );
+              })}
+
               {(bloquesCalendarPosicion || []).map(({ item, topPx, heightPx, colIndex, totalCols }) => {
                 if (!item) return null;
                 const estaCompletado = Boolean(item.completado);
@@ -3906,6 +4112,26 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                     En {alerta15m.minutosFaltantes}m
                   </span>
                 )}
+                {!alerta15m &&
+                  !tiempoExpirado &&
+                  !pomodoroCorriendo &&
+                  (estadoWindDown.fase === 'WIND_DOWN' || estadoWindDown.fase === 'HORA_DORMIR') && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-medium border inline-flex items-center gap-1 shrink-0 truncate max-w-[92px] ${
+                        estadoWindDown.fase === 'WIND_DOWN'
+                          ? 'bg-amber-500/15 text-amber-200 border-amber-500/35'
+                          : 'bg-indigo-500/20 text-indigo-200 border-indigo-500/40'
+                      }`}
+                      title={estadoWindDown.tooltip}
+                    >
+                      <Moon className="w-2.5 h-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="truncate">
+                        {estadoWindDown.fase === 'WIND_DOWN' && estadoWindDown.minutosHastaDormir !== null
+                          ? `${estadoWindDown.minutosHastaDormir}m`
+                          : 'Dormir'}
+                      </span>
+                    </span>
+                  )}
               </div>
 
               <div className="flex items-center gap-1 min-w-0 truncate text-[11px] text-slate-300 font-sans border-l border-slate-800/80 pl-2">

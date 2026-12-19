@@ -1,11 +1,29 @@
-import React, { useState, useTransition, useEffect } from 'react';
+import React, { useState, useTransition, useEffect, useMemo } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { motion, AnimatePresence } from 'motion/react';
 import { SPRING_SNAPPY } from '../../constants/motionPresets';
 import { TableroHabitos } from '../Habitos/TableroHabitos';
 import { DashboardHabitos } from '../Habitos/Dashboard/DashboardHabitos';
 import { ViewMetasPlanes } from '../Habitos/Metas/ViewMetasPlanes';
 import { ModalActividadFlow } from '../Modals/ModalActividadFlow';
-import { Activity, LayoutGrid, Plus, Target } from 'lucide-react';
+import { Activity, LayoutGrid, Moon, Plus, Target } from 'lucide-react';
+import { db } from '../../db/db';
+import {
+  normalizarPlanSuenoConfig,
+  obtenerPlanParaFecha,
+  SUENO_CONFIG_KEY
+} from '../../utils/suenoConfigHelpers';
+import {
+  evaluarEstadoSueno,
+  formatearDuracionHorasMin,
+  resolverRegistroEfectivoPorFecha
+} from '../../utils/suenoHelpers';
+import {
+  abrirModalControlSueno,
+  SUENO_ESTADO_STYLES
+} from '../../utils/suenoUiHelpers';
+import { formatFechaIsoLocal } from '../../utils/timeFormatters';
+import { triggerHaptic } from '../../utils/haptics';
 
 type SubtabHabitos = 'tablero' | 'metas' | 'dashboard';
 
@@ -22,6 +40,39 @@ export const ViewHabitos: React.FC<ViewHabitosProps> = ({
   const [, startTabTransition] = useTransition();
   const [modalActividadAbierto, setModalActividadAbierto] = useState(false);
   const [solicitudCrearMetaTick, setSolicitudCrearMetaTick] = useState(0);
+
+  const hoyIso = useMemo(() => formatFechaIsoLocal(new Date()), []);
+
+  const registrosSuenoHoy = useLiveQuery(
+    async () =>
+      db.registros_sueno
+        ? await db.registros_sueno.where('fecha_clave').equals(hoyIso).toArray()
+        : [],
+    [hoyIso],
+    []
+  );
+
+  const configSuenoRecord = useLiveQuery(
+    async () =>
+      db.configuracion_usuario
+        ? await db.configuracion_usuario.get(SUENO_CONFIG_KEY)
+        : undefined,
+    []
+  );
+
+  const resumenSuenoHoy = useMemo(() => {
+    const planConfig = normalizarPlanSuenoConfig(configSuenoRecord?.valor);
+    const planDia = obtenerPlanParaFecha(hoyIso, planConfig);
+    const mapa = resolverRegistroEfectivoPorFecha(registrosSuenoHoy || []);
+    const reg = mapa.get(hoyIso) || null;
+    const durMin = reg && reg.duracion_real_min > 0 ? reg.duracion_real_min : 0;
+    const evaluacion = evaluarEstadoSueno(durMin > 0 ? durMin : null, planDia.duracionMetaMin);
+    return {
+      duracionMin: durMin,
+      estado: evaluacion.estado,
+      estilo: SUENO_ESTADO_STYLES[evaluacion.estado]
+    };
+  }, [configSuenoRecord?.valor, hoyIso, registrosSuenoHoy]);
 
   useEffect(() => {
     if (subtabInicial) {
@@ -101,6 +152,40 @@ export const ViewHabitos: React.FC<ViewHabitosProps> = ({
                 );
               })}
             </div>
+
+            {/* Acceso Compacto a Control de Descanso y Sueño (REQ-SUENO-02) */}
+            <button
+              type="button"
+              id="btn-abrir-control-sueno"
+              onClick={() => {
+                triggerHaptic('light');
+                abrirModalControlSueno({ fechaClave: hoyIso, tabInicial: 'HOY' });
+              }}
+              className="relative h-7 w-7 sm:w-auto sm:px-2 shrink-0 rounded-lg border border-slate-800/50 bg-[#0D1526]/80 hover:border-indigo-500/40 text-slate-300 hover:text-indigo-200 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/70"
+              title={
+                resumenSuenoHoy.duracionMin > 0
+                  ? `Descanso de anoche: ${formatearDuracionHorasMin(resumenSuenoHoy.duracionMin)} (${resumenSuenoHoy.estilo.label})`
+                  : 'Registrar descanso y sueno'
+              }
+              aria-label={
+                resumenSuenoHoy.duracionMin > 0
+                  ? `Abrir control de sueno (${formatearDuracionHorasMin(resumenSuenoHoy.duracionMin)})`
+                  : 'Abrir control de sueno'
+              }
+            >
+              <span className="relative inline-flex items-center justify-center">
+                <Moon className="w-3.5 h-3.5 text-indigo-300 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span
+                  className={`absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full ${resumenSuenoHoy.estilo.dotClass}`}
+                  aria-hidden="true"
+                />
+              </span>
+              <span className="hidden sm:inline font-mono tabular-nums text-[11px] whitespace-nowrap">
+                {resumenSuenoHoy.duracionMin > 0
+                  ? formatearDuracionHorasMin(resumenSuenoHoy.duracionMin)
+                  : 'Sueno'}
+              </span>
+            </button>
 
             <span
               role="separator"

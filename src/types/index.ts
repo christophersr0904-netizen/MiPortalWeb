@@ -837,6 +837,65 @@ export interface ReglaRecurrenciaFinancieraRecord {
   updated_at: string;
 }
 
+// ============================================================================
+// MÓDULO DE DESCANSO, SUEÑO Y SIESTAS (REQ-SUENO-01)
+// ============================================================================
+
+export type TipoSiesta = 'POWER_NAP' | 'CICLO' | 'MANUAL';
+
+export interface SiestaRecord {
+  id: string;
+  hora_inicio: string; // HH:mm
+  hora_fin: string; // HH:mm
+  duracion_min: number;
+  tipo?: TipoSiesta;
+  nota?: string;
+}
+
+export type EstadoCalidadSueno =
+  | 'OPTIMO'
+  | 'NORMAL'
+  | 'BAJO'
+  | 'MUY_POCO'
+  | 'SIN_REGISTRO';
+
+export type EtiquetaContextoSueno =
+  | 'CAFEINA_TARDE'
+  | 'PANTALLAS'
+  | 'EJERCICIO'
+  | 'ESTRES'
+  | 'CENA_PESADA'
+  | 'LECTURA'
+  | 'MEDITACION';
+
+export interface RegistroSuenoRecord {
+  id: string;
+  user_id: string;
+  fecha_clave: string; // YYYY-MM-DD (fecha de despertar)
+  hora_dormir: string; // HH:mm
+  hora_despertar: string; // HH:mm
+  duracion_real_min: number;
+  despertares_min?: number;
+  calidad_1_5?: number;
+  energia_despertar_1_5?: number;
+  etiquetas_contexto?: EtiquetaContextoSueno[];
+  siestas_json?: SiestaRecord[];
+  nota?: string;
+  sync_status?: SyncStatus;
+  updated_at: string;
+  created_at?: string;
+}
+
+export interface PlanSuenoConfig {
+  lv_hora_dormir: string; // HH:mm (Lunes a Viernes)
+  lv_hora_despertar: string; // HH:mm
+  sd_hora_dormir: string; // HH:mm (Sábado y Domingo)
+  sd_hora_despertar: string; // HH:mm
+  wind_down_min: number;
+  incluir_siestas_en_balance: boolean;
+  umbral_siesta_tardia_min: number;
+}
+
 export interface DesktopWidgetBridge {
   expand: () => void;
   collapse: () => void;

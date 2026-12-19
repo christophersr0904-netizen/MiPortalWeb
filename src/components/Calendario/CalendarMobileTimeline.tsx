@@ -11,7 +11,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, CheckCircle2, ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import { Check, CheckCircle2, ChevronDown, ChevronRight, Moon, Plus, Sunrise } from 'lucide-react';
 import {
   horaAMinutos,
   type CalendarEventItem,
@@ -22,6 +22,13 @@ import {
   formatearDuracionHueco
 } from '../../utils/calendarHuecosHelpers';
 import type { MarcadorEjecucionReal } from '../../utils/calendarMarcadoresHelpers';
+import {
+  obtenerLimitesJornadaDesdeSueno,
+  siestasAIntervalosBloqueados,
+  type FranjaSuenoCalendario
+} from '../../utils/calendarSuenoHelpers';
+import { abrirModalControlSueno } from '../../utils/suenoUiHelpers';
+import type { PlanSuenoConfig, RegistroSuenoRecord, SiestaRecord } from '../../types';
 import { triggerHaptic } from '../../utils/haptics';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import { esCompletableEnAgenda } from './CalendarMobileAgenda';
@@ -47,6 +54,12 @@ export interface CalendarMobileTimelineProps {
     { allDay: CalendarEventItem[]; timed: PositionedCalendarEvent[] }
   >;
   marcadoresEjecucion?: MarcadorEjecucionReal[];
+  franjasSuenoDia?: FranjaSuenoCalendario[];
+  siestasDia?: SiestaRecord[];
+  registroSuenoDia?: RegistroSuenoRecord | null;
+  registroSuenoSiguiente?: RegistroSuenoRecord | null;
+  planSuenoConfig?: PlanSuenoConfig;
+  mostrarCapaSueno?: boolean;
   onSelectEvent: (evento: CalendarEventItem, anchor: PopoverAnchorPosition) => void;
   onToggleCompletar?: (evento: CalendarEventItem) => void;
   onSeleccionarHuecoLibre: (
@@ -61,6 +74,12 @@ export const CalendarMobileTimeline: React.FC<CalendarMobileTimelineProps> = ({
   hoyIso,
   eventosPorFecha,
   marcadoresEjecucion = [],
+  franjasSuenoDia = [],
+  siestasDia = [],
+  registroSuenoDia = null,
+  registroSuenoSiguiente = null,
+  planSuenoConfig,
+  mostrarCapaSueno = true,
   onSelectEvent,
   onToggleCompletar,
   onSeleccionarHuecoLibre
@@ -85,14 +104,26 @@ export const CalendarMobileTimeline: React.FC<CalendarMobileTimelineProps> = ({
   const timedEvents = bucket?.timed ?? [];
   const esHoy = fechaSeleccionada === hoyIso;
 
+  const limitesJornada = useMemo(
+    () =>
+      obtenerLimitesJornadaDesdeSueno(
+        fechaSeleccionada,
+        registroSuenoDia,
+        registroSuenoSiguiente,
+        planSuenoConfig
+      ),
+    [fechaSeleccionada, registroSuenoDia, registroSuenoSiguiente, planSuenoConfig]
+  );
+
   const huecosLibres = useMemo(
     () =>
       calcularHuecosLibresDia(timedEvents, {
-        horaInicioJornada: 7 * 60,
-        horaFinJornada: 22 * 60,
-        duracionMinimaMin: 30
+        horaInicioJornada: limitesJornada.horaInicioJornada,
+        horaFinJornada: limitesJornada.horaFinJornada,
+        duracionMinimaMin: 30,
+        intervalosBloqueados: siestasAIntervalosBloqueados(siestasDia)
       }),
-    [timedEvents]
+    [timedEvents, limitesJornada, siestasDia]
   );
 
   // Auto-scroll inicial suave hacia la hora actual (si es hoy) o primera actividad del día
@@ -260,6 +291,47 @@ export const CalendarMobileTimeline: React.FC<CalendarMobileTimelineProps> = ({
                 className="absolute inset-x-0 border-t border-white/[0.05] pointer-events-none"
               />
             ))}
+
+            {/* Franjas de Descanso y Sueño (REQ-SUENO-03) */}
+            {mostrarCapaSueno &&
+              franjasSuenoDia.map((franja) => {
+                const topPx = Math.max(0, (franja.inicioMin - HORA_INICIO_TIMELINE * 60) * PX_POR_MINUTO);
+                const heightPx = Math.max(24, (franja.finMin - franja.inicioMin) * PX_POR_MINUTO);
+                return (
+                  <div
+                    key={`tl-sueno-${franja.tramo}`}
+                    style={{
+                      backgroundImage:
+                        'repeating-linear-gradient(135deg, rgba(99,102,241,0.08) 0px, rgba(99,102,241,0.08) 6px, transparent 6px, transparent 14px)',
+                      top: `${topPx}px`,
+                      height: `${heightPx}px`
+                    }}
+                    className={`absolute inset-x-0 z-[1] pointer-events-none border-y border-indigo-500/20 ${
+                      franja.esPlan ? 'border-dashed' : 'border-solid'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        triggerHaptic('light');
+                        abrirModalControlSueno({
+                          fechaClave: franja.fechaClaveDestino,
+                          tabInicial: 'HOY'
+                        });
+                      }}
+                      className="pointer-events-auto relative z-[2] m-1 min-h-[36px] px-2 rounded-lg bg-[#0D1526]/90 border border-indigo-500/30 hover:border-indigo-400/60 text-indigo-200 text-[11px] font-mono tabular-nums inline-flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      {franja.tramo === 'AMANECER' ? (
+                        <Sunrise className="w-3.5 h-3.5 text-indigo-300 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                      ) : (
+                        <Moon className="w-3.5 h-3.5 text-indigo-300 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                      )}
+                      <span>{franja.etiqueta}</span>
+                    </button>
+                  </div>
+                );
+              })}
 
             {/* Bloques explícitos de Hueco Libre */}
             {huecosLibres.map((hueco) => {

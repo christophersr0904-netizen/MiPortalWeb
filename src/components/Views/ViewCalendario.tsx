@@ -28,6 +28,7 @@ import {
   Flag,
   Wallet,
   Calendar,
+  Moon,
   PanelRight,
   Check,
   TrendingDown,
@@ -100,6 +101,14 @@ import {
   type CalendarDragPayload
 } from '../Calendario/CalendarBacklogPanel';
 import { CalendarDatePickerPopover } from '../Calendario/CalendarDatePickerPopover';
+import {
+  obtenerLimitesJornadaDesdeSueno,
+  siestasAIntervalosBloqueados
+} from '../../utils/calendarSuenoHelpers';
+import {
+  abrirModalControlSueno,
+  desplazarFechaIso
+} from '../../utils/suenoUiHelpers';
 
 export interface ViewCalendarioProps {
   fechaInicial?: string | null;
@@ -114,7 +123,7 @@ export interface ViewCalendarioProps {
   onNavegarVista?: (vista: VistaGlobal) => void;
 }
 
-type LayerKey = 'tarea' | 'actividad' | 'habito' | 'hito' | 'finanzas' | 'externo_gcal';
+type LayerKey = 'tarea' | 'actividad' | 'habito' | 'hito' | 'finanzas' | 'externo_gcal' | 'sueno';
 
 interface LayerDefinition {
   key: LayerKey;
@@ -129,7 +138,8 @@ const CAPAS_CALENDARIO: LayerDefinition[] = [
   { key: 'habito', label: 'Hábitos', entities: ['habito'], iconColorClass: 'text-teal-400' },
   { key: 'hito', label: 'Hitos WBS', entities: ['hito'], iconColorClass: 'text-violet-300' },
   { key: 'finanzas', label: 'Finanzas', entities: ['gasto', 'ingreso'], iconColorClass: 'text-amber-300/90' },
-  { key: 'externo_gcal', label: 'Google Calendar', entities: ['externo_gcal'], iconColorClass: 'text-slate-400' }
+  { key: 'externo_gcal', label: 'Google Calendar', entities: ['externo_gcal'], iconColorClass: 'text-slate-400' },
+  { key: 'sueno', label: 'Descanso y Sueno', entities: ['sueno'], iconColorClass: 'text-indigo-300' }
 ];
 
 const ENTIDADES_ENFOQUE: ReadonlySet<CalendarEntityType> = new Set([
@@ -153,6 +163,8 @@ function renderIconoCapa(key: LayerKey, colorClass: string) {
       return <Wallet className={cls} strokeWidth={1.75} />;
     case 'externo_gcal':
       return <Calendar className={cls} strokeWidth={1.75} />;
+    case 'sueno':
+      return <Moon className={cls} strokeWidth={1.75} />;
   }
 }
 
@@ -184,6 +196,10 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     todosEventos,
     eventosPorFecha,
     marcadoresEjecucionPorFecha,
+    mapaRegistrosSuenoRango,
+    planSuenoConfig,
+    franjasSuenoPorFecha,
+    siestasPorFecha,
     tareasPorAgendar,
     tareasVencidasReprogramar,
     tareasSinHora,
@@ -465,7 +481,8 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
       habito: 0,
       hito: 0,
       finanzas: 0,
-      externo_gcal: 0
+      externo_gcal: 0,
+      sueno: 0
     };
     for (const ev of todosEventos) {
       if (ev.entidad === 'gasto' || ev.entidad === 'ingreso') {
@@ -536,6 +553,11 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     (ev: CalendarEventItem, anchor: PopoverAnchorPosition) => {
       setSlotNuevo(null);
       setCapasAbierto(false);
+      if (ev.entidad === 'sueno') {
+        triggerHaptic('light');
+        abrirModalControlSueno({ fechaClave: ev.fecha, tabInicial: 'HOY' });
+        return;
+      }
       setEventoActivo(ev);
       setPopoverAnchor(anchor);
     },
@@ -1331,15 +1353,21 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     return [...bucket.allDay, ...bucket.timed];
   }, [eventosPorFecha, fechaAnclaIso]);
 
-  const huecosLibresDiaActivo = useMemo(
-    () =>
-      calcularHuecosLibresDia(eventosDiaActivo, {
-        horaInicioJornada: 7 * 60,
-        horaFinJornada: 22 * 60,
-        duracionMinimaMin: 30
-      }),
-    [eventosDiaActivo]
-  );
+  const huecosLibresDiaActivo = useMemo(() => {
+    const fechaSiguiente = desplazarFechaIso(fechaAnclaIso, 1);
+    const limites = obtenerLimitesJornadaDesdeSueno(
+      fechaAnclaIso,
+      mapaRegistrosSuenoRango.get(fechaAnclaIso) ?? null,
+      mapaRegistrosSuenoRango.get(fechaSiguiente) ?? null,
+      planSuenoConfig
+    );
+    return calcularHuecosLibresDia(eventosDiaActivo, {
+      horaInicioJornada: limites.horaInicioJornada,
+      horaFinJornada: limites.horaFinJornada,
+      duracionMinimaMin: 30,
+      intervalosBloqueados: siestasAIntervalosBloqueados(siestasPorFecha[fechaAnclaIso])
+    });
+  }, [eventosDiaActivo, fechaAnclaIso, mapaRegistrosSuenoRango, planSuenoConfig, siestasPorFecha]);
 
   const gcalConectado = gcalEstadoOAuth.conectado || gcalExternoEstado === 'connected';
 
@@ -1485,8 +1513,23 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
             </>
           )}
 
-          {/* Utilidades Ghost: Capas + Por Agendar + Google Calendar */}
+          {/* Utilidades Ghost: Descanso + Capas + Por Agendar + Google Calendar */}
           <div role="group" aria-label="Utilidades del calendario" className="flex items-center gap-1">
+            {/* Acceso Directo a Control de Descanso y Sueño (REQ-SUENO-03) */}
+            <button
+              type="button"
+              id="btn-calendario-control-sueno"
+              onClick={() => {
+                triggerHaptic('light');
+                abrirModalControlSueno({ fechaClave: fechaAnclaIso, tabInicial: 'HOY' });
+              }}
+              className="h-7 w-7 rounded-lg text-slate-400 hover:text-indigo-200 bg-transparent hover:bg-indigo-500/15 border border-transparent hover:border-indigo-500/30 inline-flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/70"
+              title="Descanso y Sueno"
+              aria-label="Descanso y Sueno"
+            >
+              <Moon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+
             {/* Botón Capas (Popover flotante Notion/Linear) */}
             <div ref={capasRef} className="relative">
               <button
@@ -1943,6 +1986,9 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
                   hoyIso={hoyIso}
                   eventosPorFecha={eventosPorFecha}
                   marcadoresEjecucion={marcadoresEjecucionPorFecha.get(fechaAnclaIso) ?? []}
+                  registroSuenoDia={mapaRegistrosSuenoRango.get(fechaAnclaIso) ?? null}
+                  planSuenoConfig={planSuenoConfig}
+                  mostrarCapaSueno={filtrosEntidad.sueno}
                   onSelectDay={seleccionarFecha}
                   onSelectEvent={handleSeleccionarEvento}
                   onToggleCompletar={handleToggleCompletar}
@@ -1954,6 +2000,14 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
                   hoyIso={hoyIso}
                   eventosPorFecha={eventosPorFecha}
                   marcadoresEjecucion={marcadoresEjecucionPorFecha.get(fechaAnclaIso) ?? []}
+                  franjasSuenoDia={franjasSuenoPorFecha[fechaAnclaIso] ?? []}
+                  siestasDia={siestasPorFecha[fechaAnclaIso] ?? []}
+                  registroSuenoDia={mapaRegistrosSuenoRango.get(fechaAnclaIso) ?? null}
+                  registroSuenoSiguiente={
+                    mapaRegistrosSuenoRango.get(desplazarFechaIso(fechaAnclaIso, 1)) ?? null
+                  }
+                  planSuenoConfig={planSuenoConfig}
+                  mostrarCapaSueno={filtrosEntidad.sueno}
                   onSelectEvent={handleSeleccionarEvento}
                   onToggleCompletar={handleToggleCompletar}
                   onSeleccionarHuecoLibre={handleSeleccionarHuecoLibre}
@@ -1975,6 +2029,8 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
               hoyIso={hoyIso}
               eventosPorFecha={eventosPorFecha}
               marcadoresEjecucionPorFecha={marcadoresEjecucionPorFecha}
+              franjasSuenoPorFecha={franjasSuenoPorFecha}
+              mostrarCapaSueno={filtrosEntidad.sueno}
               cargaDiariaPorFecha={cargaDiariaPorFecha}
               activeDragPayload={activeDragPayload}
               onDragStartEvent={setActiveDragPayload}
@@ -2011,6 +2067,8 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
         onCrearNotaReunionGCal={handleCrearNotaReunionGCal}
         onConvertirGCalEnTarea={handleConvertirGCalEnTarea}
         huecosLibresDia={huecosLibresDiaActivo}
+        franjasSuenoPorFecha={franjasSuenoPorFecha}
+        siestasPorFecha={siestasPorFecha}
         procesandoCompletado={procesandoCompletado}
       />
 

@@ -27,7 +27,11 @@ import type {
   IdeaRecord,
   CuentaFinancieraRecord,
   TransferenciaFinancieraRecord,
-  ReglaRecurrenciaFinancieraRecord
+  ReglaRecurrenciaFinancieraRecord,
+  RegistroSuenoRecord,
+  SiestaRecord,
+  EtiquetaContextoSueno,
+  TipoSiesta
 } from '../types';
 
 export type RemoteRow = Record<string, unknown>;
@@ -1511,5 +1515,157 @@ export function sanitizarReglaRecurrenciaFinancieraPayload(
     sync_status: 'synced',
     created_at: sanitizeTimestamp(raw.created_at) || nowIso,
     updated_at: sanitizeTimestamp(raw.updated_at) || nowIso
+  };
+}
+
+// ============================================================================
+// 13. SANITIZADORES DE REGISTROS DE SUEÑO Y SIESTAS (REQ-SUENO-01)
+// ============================================================================
+
+const ETIQUETAS_CONTEXTO_SUENO_VALIDAS: ReadonlySet<EtiquetaContextoSueno> = new Set([
+  'CAFEINA_TARDE',
+  'PANTALLAS',
+  'EJERCICIO',
+  'ESTRES',
+  'CENA_PESADA',
+  'LECTURA',
+  'MEDITACION'
+]);
+
+const TIPOS_SIESTA_VALIDOS: ReadonlySet<TipoSiesta> = new Set([
+  'POWER_NAP',
+  'CICLO',
+  'MANUAL'
+]);
+
+function normalizarSiestasJson(rawSiestas: unknown): SiestaRecord[] {
+  if (!Array.isArray(rawSiestas)) return [];
+  const resultado: SiestaRecord[] = [];
+  for (const item of rawSiestas) {
+    if (!item || typeof item !== 'object') continue;
+    const s = item as Record<string, unknown>;
+    const horaInicio = typeof s.hora_inicio === 'string' ? s.hora_inicio.trim() : '';
+    const horaFin = typeof s.hora_fin === 'string' ? s.hora_fin.trim() : '';
+    if (!horaInicio || !horaFin) continue;
+    const duracionRaw = Number(s.duracion_min);
+    const duracionMin = Number.isFinite(duracionRaw) ? Math.max(0, Math.round(duracionRaw)) : 0;
+    const tipoRaw = typeof s.tipo === 'string' ? (s.tipo.trim().toUpperCase() as TipoSiesta) : undefined;
+    const tipo = tipoRaw && TIPOS_SIESTA_VALIDOS.has(tipoRaw) ? tipoRaw : 'MANUAL';
+    resultado.push({
+      id: typeof s.id === 'string' && s.id.trim() ? s.id.trim() : `sie-${resultado.length + 1}`,
+      hora_inicio: horaInicio,
+      hora_fin: horaFin,
+      duracion_min: duracionMin,
+      tipo,
+      nota: typeof s.nota === 'string' && s.nota.trim() ? truncar(s.nota, 200) : undefined
+    });
+  }
+  return resultado;
+}
+
+function normalizarEtiquetasContextoSueno(rawEtiquetas: unknown): EtiquetaContextoSueno[] {
+  if (!Array.isArray(rawEtiquetas)) return [];
+  const setUnico = new Set<EtiquetaContextoSueno>();
+  for (const item of rawEtiquetas) {
+    if (typeof item !== 'string') continue;
+    const norm = item.trim().toUpperCase() as EtiquetaContextoSueno;
+    if (ETIQUETAS_CONTEXTO_SUENO_VALIDAS.has(norm)) {
+      setUnico.add(norm);
+    }
+  }
+  return Array.from(setUnico);
+}
+
+/**
+ * Sanitiza un RegistroSuenoRecord para upsert en public.registros_sueno.
+ * Prioriza userIdActivo vía resolverUserIdFinanzas/resolverUserIdSeguro y excluye sync_status.
+ */
+export function sanitizarRegistroSuenoPayload(
+  raw: RegistroSuenoRecord,
+  userIdActivo: string = DEFAULT_USER_ID
+) {
+  const nowIso = new Date().toISOString();
+  const hoyIso = nowIso.split('T')[0];
+
+  const acotarEscala15 = (val: unknown): number | null => {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Math.round(Number(val));
+    if (!Number.isFinite(n) || n < 1 || n > 5) return null;
+    return n;
+  };
+
+  return {
+    id: isUuid(raw.id) ? raw.id : undefined,
+    user_id: resolverUserIdFinanzas(raw.user_id, userIdActivo),
+    fecha_clave: sanitizeDate(raw.fecha_clave) || hoyIso,
+    hora_dormir: truncar(raw.hora_dormir || '', 10),
+    hora_despertar: truncar(raw.hora_despertar || '', 10),
+    duracion_real_min: Number.isFinite(Number(raw.duracion_real_min))
+      ? Math.max(0, Math.round(Number(raw.duracion_real_min)))
+      : 0,
+    despertares_min: Number.isFinite(Number(raw.despertares_min))
+      ? Math.max(0, Math.round(Number(raw.despertares_min)))
+      : 0,
+    calidad_1_5: acotarEscala15(raw.calidad_1_5),
+    energia_despertar_1_5: acotarEscala15(raw.energia_despertar_1_5),
+    etiquetas_contexto: normalizarEtiquetasContextoSueno(raw.etiquetas_contexto),
+    siestas_json: normalizarSiestasJson(raw.siestas_json),
+    nota: raw.nota ? truncar(raw.nota, 500) : null,
+    created_at: sanitizeTimestamp(raw.created_at) || nowIso,
+    updated_at: sanitizeTimestamp(raw.updated_at) || nowIso
+  };
+}
+
+/**
+ * Normaliza una fila entrante de Supabase (public.registros_sueno) a RegistroSuenoRecord para Dexie.
+ */
+export function sanitizarRegistroSuenoInbound(
+  remoto: RemoteRow,
+  localPrevio?: RemoteRow | null
+): RegistroSuenoRecord {
+  const nowIso = new Date().toISOString();
+  const fechaClave =
+    sanitizeDate(remoto.fecha_clave) ||
+    sanitizeDate(localPrevio?.fecha_clave) ||
+    nowIso.split('T')[0];
+
+  const leerEscala = (val: unknown, fallback: unknown): number | undefined => {
+    const n = Number(val);
+    if (val !== null && val !== undefined && val !== '' && Number.isFinite(n) && n >= 1 && n <= 5) {
+      return Math.round(n);
+    }
+    const fb = Number(fallback);
+    if (fallback !== null && fallback !== undefined && fallback !== '' && Number.isFinite(fb) && fb >= 1 && fb <= 5) {
+      return Math.round(fb);
+    }
+    return undefined;
+  };
+
+  return {
+    id: String(remoto.id || localPrevio?.id || ''),
+    user_id: String(remoto.user_id || localPrevio?.user_id || DEFAULT_USER_ID),
+    fecha_clave: fechaClave,
+    hora_dormir: String(remoto.hora_dormir ?? localPrevio?.hora_dormir ?? ''),
+    hora_despertar: String(remoto.hora_despertar ?? localPrevio?.hora_despertar ?? ''),
+    duracion_real_min: Number.isFinite(Number(remoto.duracion_real_min))
+      ? Math.max(0, Math.round(Number(remoto.duracion_real_min)))
+      : Math.max(0, Math.round(Number(localPrevio?.duracion_real_min) || 0)),
+    despertares_min: Number.isFinite(Number(remoto.despertares_min))
+      ? Math.max(0, Math.round(Number(remoto.despertares_min)))
+      : Math.max(0, Math.round(Number(localPrevio?.despertares_min) || 0)),
+    calidad_1_5: leerEscala(remoto.calidad_1_5, localPrevio?.calidad_1_5),
+    energia_despertar_1_5: leerEscala(remoto.energia_despertar_1_5, localPrevio?.energia_despertar_1_5),
+    etiquetas_contexto: normalizarEtiquetasContextoSueno(
+      remoto.etiquetas_contexto ?? localPrevio?.etiquetas_contexto
+    ),
+    siestas_json: normalizarSiestasJson(
+      remoto.siestas_json ?? localPrevio?.siestas_json
+    ),
+    nota: typeof remoto.nota === 'string'
+      ? remoto.nota
+      : (typeof localPrevio?.nota === 'string' ? localPrevio.nota : ''),
+    sync_status: 'synced',
+    created_at: sanitizeTimestamp(remoto.created_at) || sanitizeTimestamp(localPrevio?.created_at) || nowIso,
+    updated_at: sanitizeTimestamp(remoto.updated_at) || sanitizeTimestamp(localPrevio?.updated_at) || nowIso
   };
 }

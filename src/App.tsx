@@ -27,6 +27,11 @@ import {
   formatearSegundosMMSS
 } from './context/PomodoroGlobalContext';
 import { UndoToastContainer } from './components/UI/UndoToastContainer';
+import {
+  EVENTO_ABRIR_SUENO,
+  type AbrirSuenoEventDetail,
+  type SuenoTabId
+} from './utils/suenoUiHelpers';
 import { mostrarToastCobalt } from './utils/toastCobalt';
 import { triggerHaptic } from './utils/haptics';
 
@@ -226,6 +231,7 @@ const ModalExportarPdf = lazy(() =>
 const ModalAtajosTeclado = lazy(() =>
   import('./components/Modals/ModalAtajosTeclado').then((m) => ({ default: m.ModalAtajosTeclado }))
 );
+const ModalControlSueno = lazy(() => import('./components/Sueno/ModalControlSueno'));
 
 const getVistaDesdeHash = (): VistaGlobal => {
   if (typeof window === 'undefined') return 'kanban';
@@ -424,6 +430,13 @@ const BarraFocoTareasEnProgreso: React.FC<{
 BarraFocoTareasEnProgreso.displayName = 'BarraFocoTareasEnProgreso';
 
 export const App: React.FC = () => {
+  // REQ-SUENO-02: Instancia única de ModalControlSueno disponible en Portal Web y Desktop HUD
+  const [modalSuenoState, setModalSuenoState] = useState<{
+    open: boolean;
+    fechaClave?: string;
+    tabInicial?: SuenoTabId;
+  }>({ open: false });
+
   // FIX-COCKPIT-NATIVE-SIGNAL-RESTORE-119: Reconocimiento dual de entorno nativo Electron
   // Se detecta tanto por la marca inmutable inyectada en desktop/preload.js (window.IS_DESKTOP_WIDGET)
   // como por parámetros explícitos de URL (?widget=desktop o ?mode=hud).
@@ -757,11 +770,22 @@ export const App: React.FC = () => {
       }
     };
 
+    const handleAbrirSueno = (ev: Event) => {
+      const detail = (ev as CustomEvent<AbrirSuenoEventDetail>).detail || {};
+      setModalSuenoState({
+        open: true,
+        fechaClave: detail.fechaClave,
+        tabInicial: detail.tabInicial || 'HOY'
+      });
+    };
+
     // Los listeners de ciclo de vida (focus / visibilitychange) se gestionan centralizadamente en syncManager.ts con cooldown de 60s
     window.addEventListener('pmo:abrir-entidad', handleAbrirEntidad);
+    window.addEventListener(EVENTO_ABRIR_SUENO, handleAbrirSueno);
 
     return () => {
       window.removeEventListener('pmo:abrir-entidad', handleAbrirEntidad);
+      window.removeEventListener(EVENTO_ABRIR_SUENO, handleAbrirSueno);
     };
   }, []);
 
@@ -849,6 +873,16 @@ export const App: React.FC = () => {
                   <AsistenteIaModal
                     isOpen={asistenteAbierto}
                     onClose={() => setAsistenteAbierto(false)}
+                  />
+                </Suspense>
+              )}
+              {modalSuenoState.open && (
+                <Suspense fallback={null}>
+                  <ModalControlSueno
+                    isOpen={modalSuenoState.open}
+                    fechaInicial={modalSuenoState.fechaClave}
+                    tabInicial={modalSuenoState.tabInicial}
+                    onClose={() => setModalSuenoState((prev) => ({ ...prev, open: false }))}
                   />
                 </Suspense>
               )}
@@ -1283,6 +1317,18 @@ export const App: React.FC = () => {
             isOpen={modalPdfAbierto}
             onClose={() => setModalPdfAbierto(false)}
             proyectoIdSeleccionado={proyectoSeleccionadoId}
+          />
+        </Suspense>
+      )}
+
+      {/* 7b. Modal Canónico de Control de Descanso y Sueño (REQ-SUENO-02) */}
+      {modalSuenoState.open && (
+        <Suspense fallback={null}>
+          <ModalControlSueno
+            isOpen={modalSuenoState.open}
+            fechaInicial={modalSuenoState.fechaClave}
+            tabInicial={modalSuenoState.tabInicial}
+            onClose={() => setModalSuenoState((prev) => ({ ...prev, open: false }))}
           />
         </Suspense>
       )}
