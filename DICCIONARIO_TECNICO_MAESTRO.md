@@ -52,6 +52,12 @@ Esta sección define las directrices y contratos defensivos inviolables del sist
 
 ## CHANGELOG DE ARQUITECTURA
 
+### [REQ-FIX-CONFIG-USER-ID-400] Migración Idempotente de `configuracion_usuario` (`user_id` + RLS) y Circuit Breaker en `SyncManager`
+- **Fecha:** Diciembre 2026 | **Archivos intervenidos:** `supabase/migrations/20261219000001_configuracion_usuario_user_id_rls.sql`, `src/services/syncManager.ts`, `src/services/__tests__/syncManager.test.ts`
+- **Descripción:**
+  - Versionada y aplicada en Supabase producción la tabla `public.configuracion_usuario` con columna `user_id UUID DEFAULT '00000000-0000-0000-0000-000000000001'`, backfill de filas previas, RLS Local-First (`auth.uid() = user_id OR auth.uid() IS NULL`) y `NOTIFY pgrst, 'reload schema'`, erradicando el error `HTTP 400 (PGRST204)` en producción.
+  - Endurecido `sincronizarConfiguracion()` en `SyncManager` con `registrarFalloRegistro()` y `registrarExitoRegistro()` para activar el Circuit Breaker (`MAX_RETRY_COUNT = 3`) ante errores repetidos y evitar bucles infinitos de red.
+
 ### FASE 8.30 — Edición Inline de Ideas en Lista/Repositorio con Sincronización Multi-Dispositivo (REQ-FEAT-IDEAS-EDIT-01)
 - **Fecha:** Noviembre 2026 | **Archivos modificados:** `src/types/index.ts`, `src/services/syncPayloadSanitizer.ts`, `src/components/Ideas/WidgetIdeasBubble.tsx`, `DICCIONARIO_TECNICO_MAESTRO.md`
 - **Descripción:**

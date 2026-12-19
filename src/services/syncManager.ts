@@ -512,6 +512,10 @@ class SyncManager {
     const code = String(err.code || '').toUpperCase();
     const msg = String(err.message || '').toLowerCase();
     const details = String(err.details || '').toLowerCase();
+    // PGRST204 ("Could not find the '...' column ... in the schema cache") es columna inexistente, NO tabla inexistente
+    if (code === 'PGRST204' || msg.includes('column')) {
+      return false;
+    }
     return (
       status === 404 ||
       code === 'PGRST205' ||
@@ -2818,12 +2822,14 @@ class SyncManager {
           }
         } else {
           for (const item of pendientes) {
+            this.registrarFalloRegistro(item.id, 'configuracion_usuario', error);
             await db.configuracion_usuario.update(item.id, { sync_status: 'error' }).catch(() => { });
           }
         }
         result.failed += pendientes.length;
       } else {
         for (const item of pendientes) {
+          this.registrarExitoRegistro(item.id);
           const matchedPayload = payloads.find((x) => x.id === String(item.id));
           await db.configuracion_usuario.update(item.id, {
             sync_status: 'synced',
@@ -2843,6 +2849,7 @@ class SyncManager {
           this.registrosFkCuarentena.add(item.id);
           await db.configuracion_usuario.update(item.id, { sync_status: 'quarantined' }).catch(() => { });
         } else {
+          this.registrarFalloRegistro(item.id, 'configuracion_usuario', err);
           await db.configuracion_usuario.update(item.id, { sync_status: 'error' }).catch(() => { });
         }
       }

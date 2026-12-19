@@ -2636,4 +2636,71 @@ describe('REQ-SYNC-02: SyncManager (Replicación y Despacho Topológico)', () =>
       expect(subscribeSpy).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('REQ-FIX-CONFIG-USER-ID-400: sincronizarConfiguracion() y Circuit Breaker', () => {
+    it('activa Circuit Breaker tras 3 fallos 400 consecutivos y limpia el contador al sincronizar con éxito', async () => {
+      syncManager.resetRecordRetryCount('CALENDARIO_PREFERENCIAS');
+      syncManager.limpiarCuarentenaFk();
+
+      const cfgMock = {
+        id: 'CALENDARIO_PREFERENCIAS',
+        codigo_legado: 'CALENDARIO_PREFERENCIAS',
+        valor: { capacidadDiariaHoras: 8, monedaPredeterminada: 'PEN' },
+        updated_at: '2026-12-19T12:00:00.000Z',
+        sync_status: 'pending' as const
+      };
+
+      const whereSpy = vi.spyOn(db.configuracion_usuario, 'where').mockReturnValue({
+        anyOf: () => ({ toArray: async () => [cfgMock] }),
+        equals: () => ({ toArray: async () => [cfgMock] })
+      } as unknown as ReturnType<typeof db.configuracion_usuario.where>);
+      const updateSpy = vi.spyOn(db.configuracion_usuario, 'update').mockResolvedValue(1);
+
+      const upsertFailSpy = vi.fn().mockResolvedValue({
+        error: {
+          code: '400',
+          status: 400,
+          message: 'Bad Request: payload temporalmente rechazado por el servidor'
+        }
+      });
+      (syncManager as unknown as { supabase: unknown }).supabase = {
+        from: vi.fn().mockReturnValue({ upsert: upsertFailSpy })
+      };
+
+      // 3 fallos consecutivos deben incrementar el contador y frenar el 4to intento
+      const r1 = await syncManager.sincronizarConfiguracion();
+      const r2 = await syncManager.sincronizarConfiguracion();
+      const r3 = await syncManager.sincronizarConfiguracion();
+      expect(r1.failed).toBe(1);
+      expect(r2.failed).toBe(1);
+      expect(r3.failed).toBe(1);
+      expect(syncManager.getRecordRetryCount('CALENDARIO_PREFERENCIAS')).toBe(3);
+
+      // 4to intento: Circuit Breaker omite el registro sin disparar red
+      const r4 = await syncManager.sincronizarConfiguracion();
+      expect(r4).toEqual({ success: 0, failed: 0 });
+      expect(upsertFailSpy).toHaveBeenCalledTimes(3);
+
+      // Al resetear y sincronizar con éxito tras aplicar la migración SQL, limpia el contador
+      syncManager.resetRecordRetryCount('CALENDARIO_PREFERENCIAS');
+      syncManager.registrarFalloRegistro('CALENDARIO_PREFERENCIAS', 'configuracion_usuario');
+      expect(syncManager.getRecordRetryCount('CALENDARIO_PREFERENCIAS')).toBe(1);
+
+      const upsertOkSpy = vi.fn().mockResolvedValue({ error: null });
+      (syncManager as unknown as { supabase: unknown }).supabase = {
+        from: vi.fn().mockReturnValue({ upsert: upsertOkSpy })
+      };
+
+      const rOk = await syncManager.sincronizarConfiguracion();
+      expect(rOk).toEqual({ success: 1, failed: 0 });
+      expect(syncManager.getRecordRetryCount('CALENDARIO_PREFERENCIAS')).toBe(0);
+      expect(updateSpy).toHaveBeenCalledWith(
+        'CALENDARIO_PREFERENCIAS',
+        expect.objectContaining({ sync_status: 'synced' })
+      );
+
+      whereSpy.mockRestore();
+      updateSpy.mockRestore();
+    });
+  });
 });
