@@ -57,7 +57,7 @@ export async function crearTarea(
     nivel_energia_requerido: datos.nivel_energia_requerido || 'Media_Operativa',
     horas_estimadas: Math.max(0, Number(datos.horas_estimadas) || 1),
     horas_reales: Math.max(0, Number(datos.horas_reales) || 0),
-    fecha_programada: datos.fecha_programada || nowIso.split('T')[0],
+    fecha_programada: datos.fecha_programada || formatFechaIsoLocal(new Date()),
     fecha_completado: fechaCompletadoInicial,
     hora_inicio: datos.hora_inicio?.trim() || undefined,
     agendado_calendar: datos.agendado_calendar === 'No' ? 'No' : 'Sí',
@@ -114,6 +114,7 @@ export async function crearTarea(
 const CAMPOS_SOLO_ESTADO_CIERRE = new Set<string>([
   'estado_tarea',
   'fecha_completado',
+  'hora_completado',
   'sync_status',
   'updated_at',
   'version'
@@ -146,14 +147,27 @@ export async function actualizarTarea(
     updated_at: nowIso
   };
 
-  // REQ-METRICS-EXECUTION-02: Gestión automática de fecha_completado al cambiar estado
+  // REQ-METRICS-EXECUTION-02 / REQ-CALENDARIO-09: Gestión automática de fecha_completado y hora_completado local
   if (cambios.estado_tarea !== undefined) {
     const st = String(cambios.estado_tarea).toLowerCase();
     const esComp = st.includes('04_') || st.includes('completad') || st === 'hecho' || st === 'terminado';
-    if (esComp && !cambios.fecha_completado && !tareaActual?.fecha_completado) {
-      updates.fecha_completado = formatFechaIsoLocal(new Date());
-    } else if (!esComp && cambios.fecha_completado === undefined) {
-      updates.fecha_completado = '';
+    if (esComp) {
+      const ahoraLocal = new Date();
+      if (!cambios.fecha_completado && !tareaActual?.fecha_completado) {
+        updates.fecha_completado = formatFechaIsoLocal(ahoraLocal);
+      }
+      if (cambios.hora_completado === undefined && !tareaActual?.hora_completado) {
+        updates.hora_completado = `${String(ahoraLocal.getHours()).padStart(2, '0')}:${String(
+          ahoraLocal.getMinutes()
+        ).padStart(2, '0')}`;
+      }
+    } else {
+      if (cambios.fecha_completado === undefined) {
+        updates.fecha_completado = '';
+      }
+      if (cambios.hora_completado === undefined) {
+        updates.hora_completado = undefined;
+      }
     }
   }
 

@@ -38,6 +38,12 @@ import {
   type EventoTarjetaCalendario
 } from '../utils/tarjetasCalendarioHelpers';
 import {
+  construirMarcadoresEjecucionReal,
+  type MarcadorEjecucionReal
+} from '../utils/calendarMarcadoresHelpers';
+
+export type { MarcadorEjecucionReal };
+import {
   actualizarEventoExternoGoogleCalendar,
   consultarEstadoGoogleCalendarBackend,
   crearEventoExternoGoogleCalendar,
@@ -191,6 +197,7 @@ export interface TareaUndoSnapshot {
   horas_estimadas?: number;
   estado_tarea: TareaRecord['estado_tarea'];
   fecha_completado?: string;
+  hora_completado?: string;
 }
 
 export interface ActividadUndoSnapshot {
@@ -515,39 +522,82 @@ export function normalizarRangoSeleccionCalendario(
 }
 
 /**
+ * Construye los mapas de indexación de `habito_cumplimiento_logs` (REQ-CALENDARIO-08):
+ * - `mapaLogsCumplimiento`: indexado estrictamente por `fecha_programada_original` (fallback `fecha_registro`).
+ * - `fechasEjecucionDesfasadas`: registra `${habito_id}::${fecha_registro}` cuando la ejecución ocurrió
+ *   en una fecha distinta a `fecha_programada_original`, impidiendo proyectar o marcar el día de ejecución.
+ */
+export function construirMapasLogsCumplimiento(logs: readonly HabitoLogRecord[]): {
+  mapaLogsCumplimiento: Set<string>;
+  fechasEjecucionDesfasadas: Set<string>;
+} {
+  const mapaLogsCumplimiento = new Set<string>();
+  const fechasEjecucionDesfasadas = new Set<string>();
+
+  for (const log of logs || []) {
+    if (!log || !log.completado || !log.habito_id) continue;
+    const fOrig = normalizarFechaIso(log.fecha_programada_original);
+    const fReg = normalizarFechaIso(log.fecha_registro);
+    const fechaClave = fOrig || fReg;
+    if (fechaClave) {
+      mapaLogsCumplimiento.add(`${log.habito_id}::${fechaClave}`);
+    }
+    if (fOrig && fReg && fOrig !== fReg) {
+      fechasEjecucionDesfasadas.add(`${log.habito_id}::${fReg}`);
+    }
+  }
+
+  return { mapaLogsCumplimiento, fechasEjecucionDesfasadas };
+}
+
+/**
  * Evalúa si una actividad o hábito debe proyectarse en `fechaIso` dentro del Calendario Interno.
- * REQ-FIX-CALENDARIO-GCAL-02: Para hábitos/actividades recurrentes ya completados hoy (cuya
- * `fecha_programada` avanzó al siguiente ciclo), preserva la visibilidad histórica en las fechas
- * registradas en `mapaLogsCumplimiento`, `historial_fechas` o `ultima_fecha_completado`.
+ * REQ-CALENDARIO-08: Proyección estricta por fecha programada (cero desplazamientos/duplicados
+ * hacia la fecha de ejecución real y cero desapariciones al completar antes o después de tiempo).
  */
 export function evaluarProyeccionActividadEnCalendario(
   act: ActividadPersonal,
   fechaIso: string,
   mapaLogsCumplimiento: ReadonlySet<string>,
   historialSet: ReadonlySet<string>,
-  ultimaCompIso: string
+  _ultimaCompIso: string,
+  fechasEjecucionDesfasadas?: ReadonlySet<string>
 ): { visible: boolean; completadoEnFecha: boolean } {
   const esHabito =
     act.tipo_compromiso === 'HABITUAL' ||
     (Boolean(act.frecuencia_ciclo) && act.frecuencia_ciclo !== 'NINGUNA');
 
-  const tieneRegistroCompletadoEnFecha =
-    mapaLogsCumplimiento.has(`${act.id}::${fechaIso}`) ||
-    historialSet.has(fechaIso) ||
-    ultimaCompIso === fechaIso;
+  const claveFecha = `${act.id}::${fechaIso}`;
+  const tieneLogProgramadoEnFecha = mapaLogsCumplimiento.has(claveFecha);
+  const esEjecucionDesfasada =
+    Boolean(fechasEjecucionDesfasadas?.has(claveFecha)) && !tieneLogProgramadoEnFecha;
+  const tieneHistorialProgramadoEnFecha = !esEjecucionDesfasada && historialSet.has(fechaIso);
+  const tieneRegistroProgramadoEnFecha =
+    tieneLogProgramadoEnFecha || tieneHistorialProgramadoEnFecha;
 
   const ocurrePorRegla = evaluarOcurrenciaEnFecha(act, fechaIso);
 
   if (esHabito) {
+    if (ocurrePorRegla) {
+      return {
+        visible: true,
+        completadoEnFecha: tieneRegistroProgramadoEnFecha
+      };
+    }
+
+    const fProgNorm = normalizarFechaIso(act.fecha_programada);
+    const esAnteriorAlCicloActual = !fProgNorm || fechaIso < fProgNorm;
+    const visibleHistorico = esAnteriorAlCicloActual && tieneRegistroProgramadoEnFecha;
+
     return {
-      visible: ocurrePorRegla || tieneRegistroCompletadoEnFecha,
-      completadoEnFecha: tieneRegistroCompletadoEnFecha
+      visible: visibleHistorico,
+      completadoEnFecha: visibleHistorico
     };
   }
 
   return {
     visible: ocurrePorRegla,
-    completadoEnFecha: act.estado === '04_Completado' || tieneRegistroCompletadoEnFecha
+    completadoEnFecha: act.estado === '04_Completado' || tieneRegistroProgramadoEnFecha
   };
 }
 
@@ -990,6 +1040,7 @@ export async function aplicarUndoEntryLocal(entry: CalendarUndoEntry): Promise<b
         horas_estimadas: entry.snapshot.horas_estimadas,
         estado_tarea: entry.snapshot.estado_tarea,
         fecha_completado: entry.snapshot.fecha_completado,
+        hora_completado: entry.snapshot.hora_completado,
         updated_at: nowIso,
         sync_status: 'pending'
       });
@@ -1079,7 +1130,11 @@ export async function aplicarUndoEntryLocal(entry: CalendarUndoEntry): Promise<b
           const logsAEliminar = await db.habito_cumplimiento_logs
             .where('habito_id')
             .equals(entry.id)
-            .filter((l) => l.fecha_registro === entry.snapshot.fechaOcurrencia)
+            .filter((l) => {
+              const fOrig = normalizarFechaIso(l.fecha_programada_original);
+              const fReg = normalizarFechaIso(l.fecha_registro);
+              return fOrig ? fOrig === entry.snapshot.fechaOcurrencia : fReg === entry.snapshot.fechaOcurrencia;
+            })
             .toArray()
             .catch(() => [] as HabitoLogRecord[]);
           for (const log of logsAEliminar) {
@@ -1138,6 +1193,11 @@ export async function toggleCompletarEventoLocal(
         }
       }
 
+      const ahoraLocal = new Date();
+      const horaLocalActual = `${String(ahoraLocal.getHours()).padStart(2, '0')}:${String(
+        ahoraLocal.getMinutes()
+      ).padStart(2, '0')}`;
+
       onPushUndo?.({
         entidad: 'tarea',
         id: item.sourceId,
@@ -1147,13 +1207,15 @@ export async function toggleCompletarEventoLocal(
           hora_inicio: prevRec.hora_inicio,
           horas_estimadas: prevRec.horas_estimadas,
           estado_tarea: prevRec.estado_tarea,
-          fecha_completado: prevRec.fecha_completado
+          fecha_completado: prevRec.fecha_completado,
+          hora_completado: prevRec.hora_completado
         }
       });
 
       await actualizarTarea(item.sourceId, {
         estado_tarea: nuevoEstado,
-        fecha_completado: nuevoEstado === '04_Completado' ? hoyIso : ''
+        fecha_completado: nuevoEstado === '04_Completado' ? hoyIso : '',
+        hora_completado: nuevoEstado === '04_Completado' ? horaLocalActual : undefined
       });
     } else if (item.rawRef.kind === 'habito' || item.rawRef.kind === 'actividad') {
       const prevAct =
@@ -1162,7 +1224,11 @@ export async function toggleCompletarEventoLocal(
       const logPrevio = await db.habito_cumplimiento_logs
         .where('habito_id')
         .equals(item.sourceId)
-        .filter((l) => l.fecha_registro === fechaOcurrencia)
+        .filter((l) => {
+          const fOrig = normalizarFechaIso(l.fecha_programada_original);
+          const fReg = normalizarFechaIso(l.fecha_registro);
+          return fOrig ? fOrig === fechaOcurrencia : fReg === fechaOcurrencia;
+        })
         .first()
         .catch(() => undefined);
 
@@ -1184,7 +1250,12 @@ export async function toggleCompletarEventoLocal(
         }
       });
 
-      await completarActividadPersonalLocal(item.rawRef.record, !item.completado);
+      await completarActividadPersonalLocal(
+        item.rawRef.record,
+        !item.completado,
+        'AVANZAR_UN_PASO',
+        fechaOcurrencia
+      );
     } else if (item.rawRef.kind === 'hito') {
       const prevHito = (await db.hitos_wbs.get(item.sourceId)) ?? item.rawRef.record;
       onPushUndo?.({
@@ -1663,6 +1734,20 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     []
   );
 
+  // Tareas completadas en el rango visible (incluso si fueron programadas en otra semana) para marcadores de ejecución real (REQ-CALENDARIO-09)
+  const tareasCompletadasEnRango = useLiveQuery(
+    () =>
+      db.tareas
+        .filter((t) => {
+          if (t.estado_tarea !== '04_Completado' || !t.hora_completado) return false;
+          const fComp = normalizarFechaIso(t.fecha_completado);
+          return Boolean(fComp && fComp >= inicioIso && fComp <= finIso);
+        })
+        .toArray(),
+    [inicioIso, finIso],
+    []
+  );
+
   // Las actividades recurrentes pueden tener fecha_programada anterior al rango visible.
   // Se filtra sin .where('estado') ni esElementoArchivado (> 10d) para preservar trazabilidad histórica.
   const actividadesActivas = useLiveQuery(
@@ -1702,10 +1787,15 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
   const logsHabitosRango = useLiveQuery(
     () =>
       db.habito_cumplimiento_logs
-        .where('fecha_registro')
-        .between(inicioIso, rangoFinUpper, true, true)
+        .filter((l) => {
+          const fOrig = normalizarFechaIso(l.fecha_programada_original);
+          const fReg = normalizarFechaIso(l.fecha_registro);
+          const origEnRango = Boolean(fOrig && fOrig >= inicioIso && fOrig <= finIso);
+          const regEnRango = Boolean(fReg && fReg >= inicioIso && fReg <= finIso);
+          return origEnRango || regEnRango;
+        })
         .toArray(),
-    [inicioIso, rangoFinUpper],
+    [inicioIso, finIso],
     []
   );
 
@@ -2084,16 +2174,11 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     };
   }, [inicioIso, finIso, refreshTickGcal]);
 
-  // Mapa rápido de logs de cumplimiento por habito_id + fecha_registro
-  const mapaLogsCumplimiento = useMemo(() => {
-    const set = new Set<string>();
-    for (const log of logsHabitosRango) {
-      if (log.completado && log.habito_id && log.fecha_registro) {
-        set.add(`${log.habito_id}::${normalizarFechaIso(log.fecha_registro)}`);
-      }
-    }
-    return set;
-  }, [logsHabitosRango]);
+  // Mapa rápido de logs de cumplimiento indexado por fecha programada original (REQ-CALENDARIO-08)
+  const { mapaLogsCumplimiento, fechasEjecucionDesfasadas } = useMemo(
+    () => construirMapasLogsCumplimiento(logsHabitosRango),
+    [logsHabitosRango]
+  );
 
   // ============================================================================
   // NORMALIZACIÓN Y UNIFICACIÓN DE EVENTOS EN CalendarEventItem[]
@@ -2155,7 +2240,8 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
           fechaIso,
           mapaLogsCumplimiento,
           historialSet,
-          ultimaComp
+          ultimaComp,
+          fechasEjecucionDesfasadas
         );
         if (!visible) continue;
 
@@ -2393,6 +2479,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     gastosRango,
     ingresosRango,
     mapaLogsCumplimiento,
+    fechasEjecucionDesfasadas,
     eventosExternosGcal
   ]);
 
@@ -2416,6 +2503,46 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     () => calcularCargaDiariaPorFecha(fechas, eventosVisibles, preferenciasCalendario.capacidadDiariaHoras),
     [fechas, eventosVisibles, preferenciasCalendario.capacidadDiariaHoras]
   );
+
+  // Capa desacoplada de marcadores de ejecución real fuera de horario (REQ-CALENDARIO-09)
+  // NO entra en eventosPorFecha, calcularCargaDiariaPorFecha, calcularLayoutSolapados ni calcularHuecosLibresDia.
+  const marcadoresEjecucionPorFecha = useMemo<Map<string, MarcadorEjecucionReal[]>>(() => {
+    const actividadesPorId = new Map<string, ActividadPersonal>();
+    for (const act of actividadesActivas) {
+      if (act?.id) actividadesPorId.set(act.id, act);
+    }
+    const tareasCombinadas = new Map<string, TareaRecord>();
+    for (const t of tareasRango) {
+      if (t?.id) tareasCombinadas.set(t.id, t);
+    }
+    for (const t of tareasCompletadasEnRango) {
+      if (t?.id) tareasCombinadas.set(t.id, t);
+    }
+
+    const baseMapa = construirMarcadoresEjecucionReal({
+      logsHabitos: logsHabitosRango,
+      actividadesPorId,
+      tareas: Array.from(tareasCombinadas.values()),
+      fechasVisibles: new Set(fechas)
+    });
+
+    // Respetar filtros activos de capa (tarea / habito / actividad) sin mezclar con bloques programados
+    const filtrado = new Map<string, MarcadorEjecucionReal[]>();
+    for (const [fechaIso, lista] of baseMapa.entries()) {
+      const visibles = lista.filter((m) => filtrosEntidad[m.entidad]);
+      if (visibles.length > 0) {
+        filtrado.set(fechaIso, visibles);
+      }
+    }
+    return filtrado;
+  }, [
+    logsHabitosRango,
+    actividadesActivas,
+    tareasRango,
+    tareasCompletadasEnRango,
+    fechas,
+    filtrosEntidad
+  ]);
 
   // Agrupación por fecha para acceso O(1) en grillas (Semana, Día, Mes y Agenda Móvil)
   const eventosPorFecha = useMemo(() => {
@@ -2642,6 +2769,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     todosEventos,
     eventosVisibles,
     eventosPorFecha,
+    marcadoresEjecucionPorFecha,
     tareasPorAgendar,
     tareasVencidasReprogramar,
     tareasSinHora,

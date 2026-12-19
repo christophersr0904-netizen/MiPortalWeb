@@ -10,8 +10,9 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Check } from 'lucide-react';
+import { ChevronDown, ChevronRight, Check, CheckCircle2 } from 'lucide-react';
 import {
+  horaAMinutos,
   snapMinutos15,
   minutosAHoraStr,
   normalizarRangoSeleccionCalendario,
@@ -19,6 +20,7 @@ import {
   type PositionedCalendarEvent,
   type CargaDiariaInfo
 } from '../../hooks/useCalendarEngine';
+import type { MarcadorEjecucionReal } from '../../utils/calendarMarcadoresHelpers';
 import {
   CALENDAR_ENTITY_STYLES,
   DIAS_SEMANA_CORTOS,
@@ -82,6 +84,7 @@ interface CalendarTimeGridProps {
     string,
     { allDay: CalendarEventItem[]; timed: PositionedCalendarEvent[] }
   >;
+  marcadoresEjecucionPorFecha?: Map<string, MarcadorEjecucionReal[]>;
   cargaDiariaPorFecha: Record<string, CargaDiariaInfo>;
   activeDragPayload: CalendarDragPayload | null;
   onDragStartEvent: (payload: CalendarDragPayload) => void;
@@ -124,6 +127,7 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
   fechas,
   hoyIso,
   eventosPorFecha,
+  marcadoresEjecucionPorFecha,
   cargaDiariaPorFecha,
   activeDragPayload,
   onDragStartEvent,
@@ -725,6 +729,38 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                     <div className="flex-1 h-[1.5px] bg-sky-500/85 shadow-[0_0_6px_rgba(56,189,248,0.55)]" />
                   </div>
                 )}
+
+                {/* Marcadores ligeros de Ejecución Real fuera de horario (capa no computable — REQ-CALENDARIO-09) */}
+                {(marcadoresEjecucionPorFecha?.get(fechaIso) ?? []).map((marcador) => {
+                  const minEjec = horaAMinutos(marcador.horaEjecucion);
+                  const topMarcador = Math.max(
+                    0,
+                    Math.min((HORA_FIN_GRID + 1 - HORA_INICIO_GRID) * 60 - 18, minEjec - HORA_INICIO_GRID * 60)
+                  );
+                  const tooltip = `Ejecutado: ${marcador.titulo} (${marcador.horaEjecucion}) · Programado: ${marcador.fechaProgramada}${marcador.horaProgramada ? ' ' + marcador.horaProgramada : ''}`;
+                  return (
+                    <div
+                      key={marcador.id}
+                      style={{ top: `${topMarcador}px` }}
+                      className="absolute inset-x-0 z-[15] pointer-events-none flex items-center -translate-y-1/2"
+                    >
+                      <div className="flex-1 border-t border-dashed border-emerald-400/35" />
+                      <span
+                        data-calendar-event="true"
+                        title={tooltip}
+                        aria-label={tooltip}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        className="pointer-events-auto mr-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#040711]/95 border border-emerald-500/40 text-emerald-300/90 shadow-xs select-none cursor-default"
+                      >
+                        <CheckCircle2 className="w-2.5 h-2.5 shrink-0 text-emerald-400" strokeWidth={1.75} aria-hidden="true" />
+                        <span className="font-mono tabular-nums text-[9px] leading-none">
+                          {marcador.horaEjecucion}
+                        </span>
+                      </span>
+                    </div>
+                  );
+                })}
 
                 {/* Eventos Posicionados con Resolución de Solapamiento + Hover-Check + DnD + Resize */}
                 {eventosDia.map((ev) => {

@@ -183,6 +183,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
     seleccionarFecha,
     todosEventos,
     eventosPorFecha,
+    marcadoresEjecucionPorFecha,
     tareasPorAgendar,
     tareasVencidasReprogramar,
     tareasSinHora,
@@ -1941,6 +1942,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
                   fechaSeleccionada={fechaAnclaIso}
                   hoyIso={hoyIso}
                   eventosPorFecha={eventosPorFecha}
+                  marcadoresEjecucion={marcadoresEjecucionPorFecha.get(fechaAnclaIso) ?? []}
                   onSelectDay={seleccionarFecha}
                   onSelectEvent={handleSeleccionarEvento}
                   onToggleCompletar={handleToggleCompletar}
@@ -1951,6 +1953,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
                   fechaSeleccionada={fechaAnclaIso}
                   hoyIso={hoyIso}
                   eventosPorFecha={eventosPorFecha}
+                  marcadoresEjecucion={marcadoresEjecucionPorFecha.get(fechaAnclaIso) ?? []}
                   onSelectEvent={handleSeleccionarEvento}
                   onToggleCompletar={handleToggleCompletar}
                   onSeleccionarHuecoLibre={handleSeleccionarHuecoLibre}
@@ -1971,6 +1974,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
               fechas={rango.fechas}
               hoyIso={hoyIso}
               eventosPorFecha={eventosPorFecha}
+              marcadoresEjecucionPorFecha={marcadoresEjecucionPorFecha}
               cargaDiariaPorFecha={cargaDiariaPorFecha}
               activeDragPayload={activeDragPayload}
               onDragStartEvent={setActiveDragPayload}

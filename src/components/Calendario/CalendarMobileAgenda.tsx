@@ -8,9 +8,13 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Clock, Check, CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Clock, Check, CheckCircle2, CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
 import { triggerHaptic } from '../../utils/haptics';
+import {
+  formatearFechaCortaDm,
+  type MarcadorEjecucionReal
+} from '../../utils/calendarMarcadoresHelpers';
 import {
   obtenerRangoVisible,
   type CalendarEventItem,
@@ -34,6 +38,7 @@ export interface CalendarMobileWeekStripProps {
     string,
     { allDay: CalendarEventItem[]; timed: PositionedCalendarEvent[] }
   >;
+  marcadoresEjecucion?: MarcadorEjecucionReal[];
   onSelectDay: (fechaIso: string) => void;
 }
 
@@ -45,6 +50,7 @@ interface CalendarMobileAgendaProps {
     string,
     { allDay: CalendarEventItem[]; timed: PositionedCalendarEvent[] }
   >;
+  marcadoresEjecucion?: MarcadorEjecucionReal[];
   onSelectDay: (fechaIso: string) => void;
   onSelectEvent: (evento: CalendarEventItem, anchor: PopoverAnchorPosition) => void;
   onToggleCompletar?: (evento: CalendarEventItem) => void;
@@ -295,6 +301,7 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
   fechaSeleccionada,
   hoyIso,
   eventosPorFecha,
+  marcadoresEjecucion = [],
   onSelectDay,
   onSelectEvent,
   onToggleCompletar,
@@ -503,6 +510,37 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
               </div>
             )}
           </>
+        )}
+
+        {/* Micro-sección discreta de Ejecutados fuera de horario (REQ-CALENDARIO-09) */}
+        {marcadoresEjecucion.length > 0 && (
+          <div className="pt-1.5 space-y-1">
+            <div className="text-[10px] font-mono uppercase tracking-wider text-emerald-400/75 px-1">
+              Ejecutados fuera de horario ({marcadoresEjecucion.length})
+            </div>
+            <div className="rounded-xl bg-[#0D1526]/65 border border-emerald-500/20 divide-y divide-white/[0.04]">
+              {marcadoresEjecucion.map((m) => (
+                <div
+                  key={m.id}
+                  className="px-2.5 py-1.5 flex items-center gap-2 text-[11px] min-w-0"
+                  title={`Ejecutado: ${m.titulo} (${m.horaEjecucion}) · Programado: ${m.fechaProgramada}${m.horaProgramada ? ' ' + m.horaProgramada : ''}`}
+                >
+                  <CheckCircle2
+                    className="w-3.5 h-3.5 text-emerald-400/80 shrink-0"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span className="font-mono tabular-nums text-[10.5px] text-emerald-300/90 shrink-0">
+                    {m.horaEjecucion}
+                  </span>
+                  <span className="text-slate-300 truncate flex-1">{m.titulo}</span>
+                  <span className="font-mono tabular-nums text-[10px] text-slate-500 shrink-0">
+                    Prog. {formatearFechaCortaDm(m.fechaProgramada)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
         )}
       </div>
     </div>

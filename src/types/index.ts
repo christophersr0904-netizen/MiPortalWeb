@@ -474,6 +474,7 @@ export interface TareaRecord {
   horas_reales?: number;
   fecha_programada?: string;
   fecha_completado?: string; // YYYY-MM-DD
+  hora_completado?: string; // HH:mm local (metadato Dexie para marcador de ejecución real)
   hora_inicio?: string; // HH:mm
   agendado_calendar?: 'Sí' | 'No';
   id_evento_calendar?: string;

@@ -11,7 +11,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import { Check, CheckCircle2, ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import {
   horaAMinutos,
   type CalendarEventItem,
@@ -21,7 +21,9 @@ import {
   calcularHuecosLibresDia,
   formatearDuracionHueco
 } from '../../utils/calendarHuecosHelpers';
+import type { MarcadorEjecucionReal } from '../../utils/calendarMarcadoresHelpers';
 import { triggerHaptic } from '../../utils/haptics';
+import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import { esCompletableEnAgenda } from './CalendarMobileAgenda';
 import {
   CALENDAR_ENTITY_STYLES,
@@ -44,6 +46,7 @@ export interface CalendarMobileTimelineProps {
     string,
     { allDay: CalendarEventItem[]; timed: PositionedCalendarEvent[] }
   >;
+  marcadoresEjecucion?: MarcadorEjecucionReal[];
   onSelectEvent: (evento: CalendarEventItem, anchor: PopoverAnchorPosition) => void;
   onToggleCompletar?: (evento: CalendarEventItem) => void;
   onSeleccionarHuecoLibre: (
@@ -57,6 +60,7 @@ export const CalendarMobileTimeline: React.FC<CalendarMobileTimelineProps> = ({
   fechaSeleccionada,
   hoyIso,
   eventosPorFecha,
+  marcadoresEjecucion = [],
   onSelectEvent,
   onToggleCompletar,
   onSeleccionarHuecoLibre
@@ -383,6 +387,41 @@ export const CalendarMobileTimeline: React.FC<CalendarMobileTimelineProps> = ({
                 <div className="flex-1 h-[1.5px] bg-rose-500/80" />
               </div>
             )}
+
+            {/* Marcadores ligeros de Ejecución Real fuera de horario (no bloquean Hueco Libre — REQ-CALENDARIO-09) */}
+            {marcadoresEjecucion.map((marcador) => {
+              const minEjec = horaAMinutos(marcador.horaEjecucion);
+              const topPx = Math.max(
+                0,
+                Math.min(ALTURA_TOTAL_PX - 20, (minEjec - HORA_INICIO_TIMELINE * 60) * PX_POR_MINUTO)
+              );
+              const detalleToast = `Ejecutado ${marcador.horaEjecucion}: ${marcador.titulo} · Prog. ${marcador.fechaProgramada}${marcador.horaProgramada ? ' ' + marcador.horaProgramada : ''}`;
+              return (
+                <div
+                  key={marcador.id}
+                  style={{ top: `${topPx}px` }}
+                  className="absolute inset-x-0 z-[4] pointer-events-none flex items-center -translate-y-1/2"
+                >
+                  <div className="flex-1 border-t border-dashed border-emerald-400/35" />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      triggerHaptic('selection');
+                      mostrarToastCobalt(detalleToast, 'info', 3500);
+                    }}
+                    title={detalleToast}
+                    aria-label={detalleToast}
+                    className="pointer-events-auto mr-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#040711]/95 border border-emerald-500/40 text-emerald-300 active:scale-95 transition cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-2.5 h-2.5 shrink-0 text-emerald-400" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="font-mono tabular-nums text-[9.5px] leading-none">
+                      {marcador.horaEjecucion}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>

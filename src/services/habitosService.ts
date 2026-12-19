@@ -168,7 +168,8 @@ export type ModoResolucionMora = 'AVANZAR_UN_PASO' | 'SALTO_A_HOY';
 export async function completarActividadPersonalLocal(
   actividad: ActividadPersonal,
   completar: boolean,
-  modoMora: ModoResolucionMora = 'AVANZAR_UN_PASO'
+  modoMora: ModoResolucionMora = 'AVANZAR_UN_PASO',
+  fechaProgramadaOcurrencia?: string
 ): Promise<{
   actividadActualizada: ActividadPersonal;
   esRepetida: boolean;
@@ -194,11 +195,15 @@ export async function completarActividadPersonalLocal(
   const ayerD = new Date(hoyD.getFullYear(), hoyD.getMonth(), hoyD.getDate() - 1, 12, 0, 0);
   const ayerStr = formatFechaIsoLocal(ayerD);
 
-  const fProgLimpia = (actividadBase.fecha_programada || '').split(/[\sT]/)[0];
+  const fProgLimpia = normalizarFechaIso(actividadBase.fecha_programada);
+  const fechaOcurrenciaNorm = normalizarFechaIso(fechaProgramadaOcurrencia);
+  const fechaObjetivoLog =
+    fechaOcurrenciaNorm || (modoMora === 'SALTO_A_HOY' ? hoyStr : fProgLimpia || hoyStr);
 
-  // Idempotencia ante doble clic rápido cuando el ciclo de hoy ya fue completado
+  // Idempotencia ante doble clic rápido cuando el ciclo objetivo ya fue completado
   if (
     completar &&
+    !fechaOcurrenciaNorm &&
     actividadBase.ultima_fecha_completado === hoyStr &&
     (esRutinaria ? fProgLimpia > hoyStr : actividadBase.estado === '04_Completado')
   ) {
@@ -241,7 +246,8 @@ export async function completarActividadPersonalLocal(
   if (completar) {
     ultimaFechaCompletado = hoyStr;
     if (esRutinaria && actividadBase.frecuencia_ciclo && actividadBase.frecuencia_ciclo !== 'NINGUNA') {
-      const fechaBaseCalculo = modoMora === 'SALTO_A_HOY' ? hoyStr : actividadBase.fecha_programada;
+      const fechaBaseCalculo =
+        modoMora === 'SALTO_A_HOY' ? hoyStr : fechaOcurrenciaNorm || actividadBase.fecha_programada;
       const prox = calcularSiguienteFechaCiclo(
         fechaBaseCalculo,
         actividadBase.frecuencia_ciclo,
@@ -253,22 +259,30 @@ export async function completarActividadPersonalLocal(
       esRepetida = true;
     }
   } else {
-    // Reversión / desmarcar: limpiar completado de hoy e idempotencia de racha
+    // Reversión / desmarcar: limpiar completado de la ocurrencia objetivo e idempotencia de racha
     ultimaFechaCompletado = undefined;
     proximaFecha = undefined;
     nuevoEstado = '02_Por_Hacer';
-    if (esRutinaria && (actividadBase.fecha_programada || '').split(/[\sT]/)[0] > hoyStr) {
-      nuevaFecha = hoyStr;
+    const fechaRetorno = fechaOcurrenciaNorm || hoyStr;
+    if (esRutinaria && fProgLimpia && fProgLimpia > fechaRetorno) {
+      nuevaFecha = fechaRetorno;
     }
   }
 
-  // 3. Gestión de trazabilidad histórica en historial_fechas
+  // 3. Gestión de trazabilidad histórica en historial_fechas (indexado por fecha programada de la ocurrencia)
   const historialPrevio = Array.isArray(actividadBase.historial_fechas) ? [...actividadBase.historial_fechas] : [];
   let nuevoHistorial: string[];
   if (completar) {
-    nuevoHistorial = historialPrevio.includes(hoyStr) ? historialPrevio : [...historialPrevio, hoyStr];
+    nuevoHistorial = historialPrevio.includes(fechaObjetivoLog)
+      ? historialPrevio
+      : [...historialPrevio, fechaObjetivoLog];
   } else {
-    nuevoHistorial = historialPrevio.filter((f) => f !== hoyStr);
+    nuevoHistorial = historialPrevio.filter((f) => {
+      const fNorm = normalizarFechaIso(f);
+      if (fNorm === fechaObjetivoLog) return false;
+      if (!fechaOcurrenciaNorm && fNorm === hoyStr) return false;
+      return true;
+    });
   }
 
   const nowIso = new Date().toISOString();
@@ -287,11 +301,11 @@ export async function completarActividadPersonalLocal(
 
   await db.actividades_personales.put(actividadActualizada);
 
-  // REQ-METRICS-EXECUTION-02: Registro automático de trazabilidad en habito_cumplimiento_logs
+  // REQ-METRICS-EXECUTION-02 / REQ-CALENDARIO-08: Registro automático de trazabilidad en habito_cumplimiento_logs
   try {
     if (completar) {
       const horaActual = `${String(hoyD.getHours()).padStart(2, '0')}:${String(hoyD.getMinutes()).padStart(2, '0')}`;
-      const desfase = calcularDesfaseDias(fProgLimpia, hoyStr) ?? 0;
+      const desfase = calcularDesfaseDias(fechaObjetivoLog, hoyStr) ?? 0;
       const duracion = Number(actividadBase.duracion_horas) || 0;
       const logPayload: HabitoLogRecord = {
         id: generateSafeUUID(),
@@ -302,7 +316,7 @@ export async function completarActividadPersonalLocal(
         completado: true,
         valor_cuantitativo_sumado: 0,
         es_rescate: false,
-        fecha_programada_original: fProgLimpia || undefined,
+        fecha_programada_original: fechaObjetivoLog,
         dias_desfase: desfase,
         duracion_estimada_horas: duracion,
         duracion_real_horas: duracion,
@@ -312,13 +326,19 @@ export async function completarActividadPersonalLocal(
       };
       await db.habito_cumplimiento_logs.put(logPayload);
     } else {
-      // Reversión (R2): registrar tombstone antes de eliminar logs de hoy para evitar resurrección en Pull
-      const logsDeHoy = await db.habito_cumplimiento_logs
+      // Reversión (R2 / REQ-CALENDARIO-08): registrar tombstone antes de eliminar logs de la ocurrencia objetivo
+      const logsAEliminar = await db.habito_cumplimiento_logs
         .where('habito_id')
         .equals(actividadBase.id)
-        .filter((l) => l.fecha_registro === hoyStr)
+        .filter((l) => {
+          const fOrig = normalizarFechaIso(l.fecha_programada_original);
+          const fReg = normalizarFechaIso(l.fecha_registro);
+          if (fOrig) return fOrig === fechaObjetivoLog;
+          if (fReg === fechaObjetivoLog) return true;
+          return !fechaOcurrenciaNorm && fReg === hoyStr;
+        })
         .toArray();
-      for (const l of logsDeHoy) {
+      for (const l of logsAEliminar) {
         await registrarTombstone('habito_cumplimiento_logs', l.id);
         await db.habito_cumplimiento_logs.delete(l.id);
       }

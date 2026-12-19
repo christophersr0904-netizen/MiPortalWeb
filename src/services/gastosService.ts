@@ -45,7 +45,7 @@ export async function crearGastoDetallado(
     tipo_origen: datos.tipo_origen || 'Personal',
     id_origen_vinculado: datos.id_origen_vinculado || undefined,
     categoria_gasto: datos.categoria_gasto || 'General',
-    fecha_gasto: datos.fecha_gasto || nowIso.split('T')[0],
+    fecha_gasto: datos.fecha_gasto || formatFechaIsoLocal(new Date()),
     hora_inicio: datos.hora_inicio?.trim() || undefined,
     fecha_ejecucion_real: fechaReal,
     descripcion_gasto: (datos.descripcion_gasto || 'Gasto').trim(),
