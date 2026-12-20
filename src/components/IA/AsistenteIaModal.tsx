@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
@@ -57,8 +57,6 @@ export const AsistenteIaModal: React.FC<AsistenteIaModalProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,16 +141,15 @@ export const AsistenteIaModal: React.FC<AsistenteIaModalProps> = ({
     mostrarToastCobalt('Paquete WBS insertado en el Grafo', 'success');
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
+      id="modal-asistente-ia-backdrop"
+      ariaLabel="Asistente IA"
+      backdropClassName="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm"
+      cardClassName="w-full max-w-4xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-700/60 shadow-cobalt-3 overflow-hidden flex flex-col"
     >
-      <div className="w-full max-w-4xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-700/60 shadow-cobalt-3 overflow-hidden flex flex-col">
-        <div className="w-12 h-1.5 bg-slate-700/80 rounded-full mx-auto my-2 sm:hidden flex-shrink-0" />
-
         {/* Header Modal */}
         <div className="px-5 py-3.5 sm:py-4 border-b border-slate-800/80 flex items-center justify-between bg-slate-950/60 shrink-0">
           <div className="flex items-center gap-2.5">
@@ -458,8 +455,6 @@ export const AsistenteIaModal: React.FC<AsistenteIaModalProps> = ({
             )}
           </div>
         </div>
-      </div>
-    </div>,
-    document.body
+    </ModalMotionShell>
   );
 };

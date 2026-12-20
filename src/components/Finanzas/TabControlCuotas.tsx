@@ -83,7 +83,7 @@ const TabControlCuotasComponent: React.FC<TabControlCuotasProps> = ({
   }, []);
 
   return (
-    <div id="vista-fin-tab-cuotas" className="tab-fin-view p-4 md:p-6 space-y-6 flex-1 animate-in fade-in duration-150">
+    <div id="vista-fin-tab-cuotas" className="tab-fin-view p-4 md:p-6 space-y-6 flex-1 motion-ios-backdrop">
       {/* PANEL DE CUENTAS, BILLETERAS Y TARJETAS DE CRÉDITO */}
       <PanelCuentasTarjetas
         cuentas={cuentasRaw}

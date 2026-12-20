@@ -572,6 +572,39 @@ export function construirUrlDeepLinkPortal(
   return qs ? `${baseLimpia}?${qs}` : baseLimpia;
 }
 
+/**
+ * Calcula el intervalo de polling (en ms) hacia el puente loopback local (`127.0.0.1:48123`)
+ * con backoff exponencial acotado para evitar tráfico redundante cuando el widget nativo
+ * de escritorio no está corriendo:
+ * - 0 fallos (activo o recién recuperado): 3 000 ms
+ * - 1 fallo consecutivo: 10 000 ms
+ * - >= 2 fallos consecutivos: 30 000 ms
+ */
+export function calcularIntervaloPollingLocalMs(fallosConsecutivos: number): number {
+  const fallos = Math.max(0, Math.floor(Number(fallosConsecutivos) || 0));
+  if (fallos === 0) return 3000;
+  if (fallos === 1) return 10000;
+  return 30000;
+}
+
+/**
+ * Duración de espera (ms) para reproducir el cierre GPU-only del Dock antes de contraer
+ * los bounds nativos de Electron (`380×620 -> 320×44`) sin parpadeo DWM.
+ */
+export const ELECTRON_COLLAPSE_MORPH_MS = 130;
+
+/**
+ * Determina si corresponde aplicar la coreografía de morph GPU-only en el HUD nativo de Electron.
+ * En modo web/móvil (`/?mode=hud`) o bajo `prefers-reduced-motion: reduce`, retorna `false`
+ * para alternar de inmediato sin esperas.
+ */
+export function debeAplicarMorphElectron(
+  esElectronNativoConBridge: boolean,
+  prefersReducedMotion: boolean | null | undefined
+): boolean {
+  return Boolean(esElectronNativoConBridge) && !prefersReducedMotion;
+}
+
 
 
 

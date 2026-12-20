@@ -346,7 +346,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
         onClick={handleTogglePin}
         title={nota.es_fijada ? 'Desfijar nota' : 'Fijar nota en la parte superior'}
         aria-label={nota.es_fijada ? 'Desfijar nota' : 'Fijar nota'}
-        className={`absolute top-2 right-2 rounded-lg transition-all duration-150 cursor-pointer min-h-[40px] min-w-[40px] md:min-h-[28px] md:min-w-[28px] md:w-7 md:h-7 flex items-center justify-center ${
+        className={`absolute top-2 right-2 rounded-lg transition-[opacity,transform,color,background-color] duration-150 cursor-pointer min-h-[40px] min-w-[40px] md:min-h-[28px] md:min-w-[28px] md:w-7 md:h-7 flex items-center justify-center ${
           nota.es_fijada
             ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35 opacity-100'
             : 'text-slate-400 hover:text-amber-300 hover:bg-slate-800/80 border border-transparent opacity-80 md:opacity-0 md:pointer-events-none md:group-hover:opacity-100 md:group-hover:pointer-events-auto md:focus-within:opacity-100 md:focus-within:pointer-events-auto'

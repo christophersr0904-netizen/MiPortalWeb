@@ -129,7 +129,7 @@ export const CalendarCapacityBar: React.FC<CalendarCapacityBarProps> = ({
       {/* Micro-barra de progreso */}
       <div className="w-full h-1.5 rounded-full bg-slate-800/80 overflow-hidden">
         <div
-          className={`h-full rounded-full transition-all duration-200 ${barraColor}`}
+          className={`h-full rounded-full transition-[transform,opacity,background-color] duration-200 ${barraColor}`}
           style={{ width: `${Math.min(100, Math.max(0, porcentaje))}%` }}
         />
       </div>

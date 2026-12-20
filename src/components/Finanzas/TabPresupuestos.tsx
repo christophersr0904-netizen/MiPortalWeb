@@ -281,7 +281,7 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
   }, [proyectosRaw, gastosRaw, ingresosRaw, tareasAProyectoMap, hitosAProyectoMap, tipoCambioUsd, tipoCambioEur]);
 
   return (
-    <div id="vista-fin-tab-presupuesto" className="tab-fin-view p-4 md:p-6 space-y-5 flex-1 animate-in fade-in duration-150">
+    <div id="vista-fin-tab-presupuesto" className="tab-fin-view p-4 md:p-6 space-y-5 flex-1 motion-ios-backdrop">
       {/* HEADER PRESUPUESTOS */}
       <div className="portal-surface p-4 rounded-xl bg-[#0D1526]/90 border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>

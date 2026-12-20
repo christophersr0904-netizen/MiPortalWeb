@@ -10,6 +10,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { CollapsibleMotion } from '../../UI/CollapsibleMotion';
 import {
   Layers,
   Milestone,
@@ -696,7 +697,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                             </div>
 
                             {/* Body Bicolumna: Tareas (col-span-7) vs Gastos (col-span-5) */}
-                            {!estaColapsado && (
+                            <CollapsibleMotion isOpen={!estaColapsado} id={`wbs-paquete-body-${h.id}`}>
                               <div className="p-4 md:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
                                 {/* COLUMNA IZQUIERDA: TAREAS (58%) */}
                                 <div className="lg:col-span-7 space-y-3">
@@ -1040,8 +1041,8 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                 </div>
 
                                                 {/* Lista de pasos con checkboxes interactivos */}
-                                                {pasosAbiertos && (
-                                                  <div className="mt-2 space-y-1 pl-3.5 border-l border-slate-800/80 animate-in fade-in duration-150">
+                                                <CollapsibleMotion isOpen={pasosAbiertos} id={`wbs-pasos-${tareaIdKey}`}>
+                                                  <div className="mt-2 space-y-1 pl-3.5 border-l border-slate-800/80">
                                                     {pasosTarea.map((paso: SubtareaPaso) => (
                                                       <div
                                                         key={paso.id}
@@ -1087,7 +1088,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                       </div>
                                                     ))}
                                                   </div>
-                                                )}
+                                                </CollapsibleMotion>
                                               </div>
                                             )}
                                           </div>
@@ -1210,7 +1211,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                   )}
                                 </div>
                               </div>
-                            )}
+                            </CollapsibleMotion>
                           </div>
                         );
                       })}

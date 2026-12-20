@@ -10,7 +10,7 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Clock,
   ListTodo,
@@ -108,6 +108,9 @@ import {
   evaluarCargaDiariaCockpit,
   detectarProximoEventoCritico15m,
   construirUrlDeepLinkPortal,
+  calcularIntervaloPollingLocalMs,
+  ELECTRON_COLLAPSE_MORPH_MS,
+  debeAplicarMorphElectron,
   type ModoReprogramacionRapida,
   type FasePomodoro,
   type TipoDeepLinkPortal,
@@ -1102,17 +1105,46 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
 
   // Pestaña activa del Dock desplegado: 'BENTO' vs 'AGENDA'
   const [tabDock, setTabDock] = useState<'BENTO' | 'AGENDA'>('BENTO');
+  const prefersReducedMotion = useReducedMotion();
+  const [replegandoDock, setReplegandoDock] = useState(false);
+  const collapseMorphTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (collapseMorphTimerRef.current !== null) {
+        clearTimeout(collapseMorphTimerRef.current);
+        collapseMorphTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Expansión con sincronización de ventana nativa de Electron si aplica en modo HUD
   const handleAbrirCockpit = () => {
+    if (replegandoDock) return;
     if (esWidgetNativo && typeof window !== 'undefined' && window.desktopWidget) {
       window.desktopWidget.expand();
     }
     setCockpitAbierto(true);
   };
 
-  // Contracción con sincronización de ventana nativa de Electron si aplica en modo HUD
+  // Contracción con morph GPU-only en Electron (sin parpadeo DWM) y cierre inmediato en web/reduced-motion
   const handleContraerCockpit = () => {
+    if (replegandoDock) return;
+    const tieneBridgeElectron = esElectronNativo && typeof window !== 'undefined' && Boolean(window.desktopWidget);
+    if (debeAplicarMorphElectron(tieneBridgeElectron, prefersReducedMotion)) {
+      setReplegandoDock(true);
+      if (collapseMorphTimerRef.current !== null) {
+        clearTimeout(collapseMorphTimerRef.current);
+      }
+      collapseMorphTimerRef.current = setTimeout(() => {
+        collapseMorphTimerRef.current = null;
+        window.desktopWidget?.collapse();
+        setCockpitAbierto(false);
+        setReplegandoDock(false);
+      }, ELECTRON_COLLAPSE_MORPH_MS);
+      return;
+    }
+
     if (esWidgetNativo && typeof window !== 'undefined' && window.desktopWidget) {
       window.desktopWidget.collapse();
     }
@@ -1272,9 +1304,40 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     }
 
     let cancelado = false;
+    let fallosConsecutivos = 0;
+    let enVuelo = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let activeController: AbortController | null = null;
+
+    const cancelarTimer = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const programarSiguiente = () => {
+      cancelarTimer();
+      if (cancelado) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      const esperaMs = calcularIntervaloPollingLocalMs(fallosConsecutivos);
+      timerId = setTimeout(() => {
+        timerId = null;
+        void pingLoopbackDesktop();
+      }, esperaMs);
+    };
 
     const pingLoopbackDesktop = async () => {
+      if (cancelado || enVuelo) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+
+      enVuelo = true;
       const controller = new AbortController();
+      activeController = controller;
       const timeoutId = setTimeout(() => controller.abort(), 300);
 
       try {
@@ -1288,27 +1351,66 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
           if (res.ok) {
             const data = await res.json();
             if (data.desktopWidgetAlive) {
+              fallosConsecutivos = 0;
               setHayWidgetDeEscritorioActivo(true);
               return;
             }
           }
+          fallosConsecutivos = Math.min(fallosConsecutivos + 1, 10);
           setHayWidgetDeEscritorioActivo(false);
         }
       } catch {
         clearTimeout(timeoutId);
         if (!cancelado) {
+          fallosConsecutivos = Math.min(fallosConsecutivos + 1, 10);
           setHayWidgetDeEscritorioActivo(false);
         }
+      } finally {
+        if (activeController === controller) {
+          activeController = null;
+        }
+        enVuelo = false;
+        programarSiguiente();
       }
     };
 
-    // Ping inmediato al montar y recurrente cada 3000ms en entorno local
-    pingLoopbackDesktop();
-    const timer = setInterval(pingLoopbackDesktop, 3000);
+    const reanudarConReset = () => {
+      if (cancelado) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        cancelarTimer();
+        return;
+      }
+      fallosConsecutivos = 0;
+      cancelarTimer();
+      void pingLoopbackDesktop();
+    };
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        cancelarTimer();
+        return;
+      }
+      reanudarConReset();
+    };
+
+    // Ping inmediato al montar (solo si la pestaña está visible) y backoff adaptativo
+    void pingLoopbackDesktop();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+    window.addEventListener('focus', reanudarConReset);
 
     return () => {
       cancelado = true;
-      clearInterval(timer);
+      cancelarTimer();
+      if (activeController) {
+        activeController.abort();
+        activeController = null;
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+      window.removeEventListener('focus', reanudarConReset);
     };
   }, [esWidgetNativo, modoForzadoDesacoplado]);
 
@@ -4027,7 +4129,13 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
     if (!cockpitAbierto && !pipWindow) {
       return (
         <div className="w-full h-full bg-transparent flex items-center justify-center p-0 select-none overflow-hidden font-sans">
-          <div className="relative w-full h-10 rounded-full bg-[#080D1A] overflow-hidden">
+          <motion.div
+            key="hud-capsule-shell"
+            initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.97 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.12, ease: EASE_IOS }}
+            className="relative w-full h-10 rounded-full bg-[#080D1A] overflow-hidden transform-gpu will-change-[transform,opacity]"
+          >
             <div
               style={esWidgetNativo ? DRAG_REGION_STYLE : undefined}
               className={`w-full h-full rounded-full border ${
@@ -4195,7 +4303,7 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
                 />
               </div>
             )}
-          </div>
+          </motion.div>
         </div>
       );
     }
@@ -4229,9 +4337,31 @@ export const DailyCockpit: React.FC<DailyCockpitProps> = ({
             </button>
           </div>
         ) : (
-          <CockpitInternalErrorBoundary>
-            {cockpitContent}
-          </CockpitInternalErrorBoundary>
+          <motion.div
+            key="hud-dock-shell"
+            style={{ transformOrigin: 'top right' }}
+            initial={prefersReducedMotion || !esElectronNativo ? false : { opacity: 0, scale: 0.96, y: -4 }}
+            animate={
+              replegandoDock
+                ? {
+                    opacity: 0,
+                    scale: 0.97,
+                    y: -4,
+                    transition: { duration: 0.12, ease: EASE_IOS_EXIT }
+                  }
+                : {
+                    opacity: 1,
+                    scale: 1,
+                    y: 0,
+                    transition: SPRING_IOS_TIGHT
+                  }
+            }
+            className="w-full h-full flex items-center justify-center transform-gpu will-change-[transform,opacity]"
+          >
+            <CockpitInternalErrorBoundary>
+              {cockpitContent}
+            </CockpitInternalErrorBoundary>
+          </motion.div>
         )}
         {cockpitModals}
       </div>

@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { motion } from 'motion/react';
-import { EASE_IOS, SPRING_IOS_SHEET } from '../../../constants/motionPresets';
+import { AnimatePresence, motion } from 'motion/react';
+import { EASE_IOS, EASE_IOS_EXIT, SPRING_IOS_SHEET } from '../../../constants/motionPresets';
 import {
   X,
   Target,
@@ -306,20 +306,24 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
   const cfgCat = CATEGORIAS_VIDA_MAP[meta.categoria_vida];
 
   const modalContent = (
-    <motion.div
-      id="modal-detalle-meta-360"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Vista Detallada 360° de ${meta.nombre_meta}`}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1, transition: { duration: 0.16, ease: EASE_IOS } }}
-      className="fixed inset-0 z-[120] bg-[#070C18]/95 backdrop-blur-md overflow-y-auto will-change-[opacity]"
-    >
+    <AnimatePresence>
       <motion.div
-        initial={{ opacity: 0, y: 10, scale: 0.99 }}
-        animate={{ opacity: 1, y: 0, scale: 1, transition: SPRING_IOS_SHEET }}
-        className="max-w-7xl mx-auto p-4 lg:p-6 space-y-6 will-change-[transform,opacity]"
+        key={`modal-detalle-meta-360-${meta.id}`}
+        id="modal-detalle-meta-360"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Vista Detallada 360° de ${meta.nombre_meta}`}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, transition: { duration: 0.16, ease: EASE_IOS } }}
+        exit={{ opacity: 0, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
+        className="fixed inset-0 z-[120] bg-[#070C18]/95 backdrop-blur-md overflow-y-auto will-change-[opacity]"
       >
+        <motion.div
+          initial={{ opacity: 0, y: 12, scale: 0.99 }}
+          animate={{ opacity: 1, y: 0, scale: 1, transition: SPRING_IOS_SHEET }}
+          exit={{ opacity: 0, y: 10, scale: 0.99, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
+          className="max-w-7xl mx-auto p-4 lg:p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] space-y-6 will-change-[transform,opacity]"
+        >
         {/* ================================================================= */}
         {/* 1. CABECERA TÁCTICA STICKY (TÍTULO, ENFOQUE, CÓDIGO, CIERRE)      */}
         {/* ================================================================= */}
@@ -1199,6 +1203,7 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
         </div>
       </motion.div>
     </motion.div>
+    </AnimatePresence>
   );
 
   if (typeof document !== 'undefined' && document.body) {

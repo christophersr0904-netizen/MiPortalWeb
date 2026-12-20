@@ -716,7 +716,7 @@ export function useCockpitPomodoro({
     const actualizarRestante = () => {
       if (targetEndTimestampRef.current === null) return;
       const restante = Math.max(0, Math.ceil((targetEndTimestampRef.current - Date.now()) / 1000));
-      setPomodoroSegundos(restante);
+      setPomodoroSegundos((prev) => (prev === restante ? prev : restante));
       if (restante <= 0) {
         if (timerPomodoroRef.current) {
           clearInterval(timerPomodoroRef.current);

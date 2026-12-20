@@ -312,7 +312,7 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
             id="btn-sync-status-merged"
             data-legacy-id="btn-header-refresh"
             onClick={handleEjecutarSync}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border transition-colors cursor-pointer select-none shrink-0 ml-auto md:ml-0 ${
+            className={`tap-ios inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border transition-colors cursor-pointer select-none shrink-0 ml-auto md:ml-0 ${
               estaSincronizando
                 ? 'bg-sky-500/10 border-sky-500/25 text-sky-400'
                 : syncManagerEstado === 'reconnecting'
@@ -373,7 +373,7 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
         </div>
 
         {/* CENTRO: 5 Pestañas Maestras Canónicas Unificadas (Atajos 1 a 5) */}
-        <nav className="hidden md:inline-flex items-center p-1.5 bg-slate-100/90 dark:bg-slate-900/80 backdrop-blur-md rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-inner gap-1 text-xs select-none xl:absolute xl:left-1/2 xl:-translate-x-1/2">
+        <nav className="hidden md:inline-flex items-center p-1.5 bg-slate-100/90 dark:bg-[#0D1526]/90 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-inner gap-1 text-xs select-none xl:absolute xl:left-1/2 xl:-translate-x-1/2">
           {/* 1. Kanban */}
           <button
             type="button"
@@ -562,7 +562,7 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
               aria-expanded={menuHerramientasAbierto}
               aria-label="Abrir menú de herramientas"
               title="Herramientas y Configuración"
-              className={`min-w-[40px] min-h-[40px] w-10 h-10 p-0 rounded-xl border active:scale-95 transition-[transform,colors] duration-150 cursor-pointer flex items-center justify-center select-none ${
+              className={`tap-ios min-w-[40px] min-h-[40px] w-10 h-10 p-0 rounded-xl border transition-colors duration-150 cursor-pointer flex items-center justify-center select-none ${
                 menuHerramientasAbierto
                   ? 'border-sky-500/50 text-sky-300 bg-[#0D1526] shadow-[0_0_12px_rgba(56,189,248,0.2)]'
                   : 'border-slate-800/80 bg-[#0D1526]/80 hover:border-sky-500/40 hover:bg-[#0D1526] text-slate-400 hover:text-sky-300'

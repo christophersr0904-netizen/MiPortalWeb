@@ -1,5 +1,7 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { motion } from 'motion/react';
+import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
 import {
   FolderKanban,
   FileDown,
@@ -626,46 +628,73 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({
             >
               <button
                 type="button"
-                onClick={() => setVistaModo('grid')}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setVistaModo('grid');
+                }}
                 aria-pressed={vistaModo === 'grid'}
                 title="Vista Tarjetas"
-                className={`min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 sm:h-6 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
-                  vistaModo === 'grid'
-                    ? 'bg-white/[0.09] text-slate-100 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                className={`relative min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 sm:h-6 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                  vistaModo === 'grid' ? 'text-slate-100' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
                 }`}
               >
-                <LayoutGrid className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span className="hidden lg:inline">Tarjetas</span>
+                {vistaModo === 'grid' && (
+                  <motion.span
+                    layoutId="portafolio-vista-pill"
+                    transition={SPRING_IOS_TIGHT}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 z-0 rounded-md bg-white/[0.09] shadow-sm"
+                  />
+                )}
+                <LayoutGrid className="relative z-10 w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span className="relative z-10 hidden lg:inline">Tarjetas</span>
               </button>
               <button
                 type="button"
-                onClick={() => setVistaModo('table')}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setVistaModo('table');
+                }}
                 aria-pressed={vistaModo === 'table'}
                 title="Vista Tabla Ejecutiva"
-                className={`min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 sm:h-6 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
-                  vistaModo === 'table'
-                    ? 'bg-white/[0.09] text-slate-100 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                className={`relative min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 sm:h-6 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                  vistaModo === 'table' ? 'text-slate-100' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
                 }`}
               >
-                <TableIcon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span className="hidden lg:inline">Tabla</span>
+                {vistaModo === 'table' && (
+                  <motion.span
+                    layoutId="portafolio-vista-pill"
+                    transition={SPRING_IOS_TIGHT}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 z-0 rounded-md bg-white/[0.09] shadow-sm"
+                  />
+                )}
+                <TableIcon className="relative z-10 w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span className="relative z-10 hidden lg:inline">Tabla</span>
               </button>
               <button
                 type="button"
                 id="btn-vista-roadmap-portafolio"
-                onClick={() => setVistaModo('roadmap')}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setVistaModo('roadmap');
+                }}
                 aria-pressed={vistaModo === 'roadmap'}
                 title="Mapa Temporal / Roadmap Multi-Proyecto"
-                className={`min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-6 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
-                  vistaModo === 'roadmap'
-                    ? 'bg-white/[0.09] text-sky-300 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                className={`relative min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-6 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                  vistaModo === 'roadmap' ? 'text-sky-300' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
                 }`}
               >
-                <CalendarRange className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span className="hidden lg:inline">Roadmap</span>
+                {vistaModo === 'roadmap' && (
+                  <motion.span
+                    layoutId="portafolio-vista-pill"
+                    transition={SPRING_IOS_TIGHT}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 z-0 rounded-md bg-white/[0.09] shadow-sm"
+                  />
+                )}
+                <CalendarRange className="relative z-10 w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span className="relative z-10 hidden lg:inline">Roadmap</span>
               </button>
             </div>
 
@@ -821,15 +850,28 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({
                           <button
                             key={est.key || 'all-st'}
                             type="button"
-                            onClick={() => setFiltroEstado(est.key)}
-                            className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer border ${
+                            onClick={() => {
+                              triggerHaptic('selection');
+                              setFiltroEstado(est.key);
+                            }}
+                            className={`relative h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer border ${
                               filtroEstado === est.key
-                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                ? 'text-sky-300 border-transparent'
                                 : 'bg-white/[0.02] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] border-white/[0.06]'
                             }`}
                           >
-                            {est.icon}
-                            <span>{est.label}</span>
+                            {filtroEstado === est.key && (
+                              <motion.span
+                                layoutId="portafolio-filtro-pill"
+                                transition={SPRING_IOS_TIGHT}
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0 z-0 rounded-lg bg-sky-500/15 border border-sky-500/30"
+                              />
+                            )}
+                            <span className="relative z-10 inline-flex items-center gap-1.5">
+                              {est.icon}
+                              <span>{est.label}</span>
+                            </span>
                           </button>
                         ))}
                       </div>

@@ -1,5 +1,5 @@
 import React, { memo, useState, useRef, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { AnimatePresence, motion, type PanInfo } from 'motion/react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
@@ -7,7 +7,7 @@ import { syncManager } from '../../services/syncManager';
 import { resolverDependenciasTarea, type CanonicalTarea } from '../../utils/entityNormalizer';
 import { formatearFechaDdMmYyyy, formatearFechaDdMm, formatFechaIsoLocal } from '../../utils/timeFormatters';
 import { triggerHaptic } from '../../utils/haptics';
-import { DURATION_MICRO, EASE_IOS, EASE_IOS_EXIT, SPRING_IOS_SHEET } from '../../constants/motionPresets';
+import { DURATION_MICRO, EASE_IOS, EASE_IOS_EXIT } from '../../constants/motionPresets';
 import type { SubtareaPaso } from '../../types';
 import type { BloqueoDependenciaInfo } from '../../hooks/useKanbanBoard';
 import { BadgeNotasVinculadas } from '../Notas/BadgeNotasVinculadas';
@@ -917,25 +917,15 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
     </div>
     </motion.div>
 
-    {/* Bottom Sheet: Salto Directo de Estado (REQ-KANBAN-05) */}
-    {sheetEstadoAbierto && typeof document !== 'undefined' && createPortal(
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Cambiar estado de la tarea"
-        onClick={(e) => {
-          e.stopPropagation();
-          if (e.target === e.currentTarget) setSheetEstadoAbierto(false);
-        }}
-        className="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      >
-        <motion.div
-          initial={{ opacity: 0, y: 24 }}
-          animate={{ opacity: 1, y: 0, transition: SPRING_IOS_SHEET }}
-          onClick={(e) => e.stopPropagation()}
-          className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-800/60 shadow-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-3 text-slate-100"
-        >
-          <div className="w-10 h-1 bg-slate-700 rounded-full mx-auto sm:hidden" />
+    {/* Bottom Sheet: Salto Directo de Estado (REQ-KANBAN-05 / REQ-FLUIDEZ-02) */}
+    <ModalMotionShell
+      isOpen={sheetEstadoAbierto}
+      onClose={() => setSheetEstadoAbierto(false)}
+      variant="sheet"
+      ariaLabel="Cambiar estado de la tarea"
+      backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      cardClassName="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-800/60 shadow-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-3 text-slate-100"
+    >
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <span className="font-mono tabular-nums text-[10px] text-sky-300 font-bold">
@@ -985,30 +975,17 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
               );
             })}
           </div>
-        </motion.div>
-      </div>,
-      document.body
-    )}
+    </ModalMotionShell>
 
-    {/* Bottom Sheet: Acciones Rápidas (Swipe Izquierda <768px — REQ-KANBAN-05) */}
-    {sheetAccionesAbierto && typeof document !== 'undefined' && createPortal(
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Acciones rápidas de tarea"
-        onClick={(e) => {
-          e.stopPropagation();
-          if (e.target === e.currentTarget) setSheetAccionesAbierto(false);
-        }}
-        className="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      >
-        <motion.div
-          initial={{ opacity: 0, y: 24 }}
-          animate={{ opacity: 1, y: 0, transition: SPRING_IOS_SHEET }}
-          onClick={(e) => e.stopPropagation()}
-          className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-800/60 shadow-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-4 text-slate-100"
-        >
-          <div className="w-10 h-1 bg-slate-700 rounded-full mx-auto sm:hidden" />
+    {/* Bottom Sheet: Acciones Rápidas (Swipe Izquierda <768px — REQ-KANBAN-05 / REQ-FLUIDEZ-02) */}
+    <ModalMotionShell
+      isOpen={sheetAccionesAbierto}
+      onClose={() => setSheetAccionesAbierto(false)}
+      variant="sheet"
+      ariaLabel="Acciones rápidas de tarea"
+      backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      cardClassName="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-800/60 shadow-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-4 text-slate-100"
+    >
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <span className="font-mono tabular-nums text-[10px] text-sky-300 font-bold">
@@ -1134,10 +1111,7 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
               <span>Archivar tarea</span>
             </button>
           </div>
-        </motion.div>
-      </div>,
-      document.body
-    )}
+    </ModalMotionShell>
     </>
   );
 };

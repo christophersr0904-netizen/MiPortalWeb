@@ -12,7 +12,9 @@ import {
   type CategoriaVida,
   type CategoriaVidaOpcional,
   type ActividadPersonal,
-  type AlcanceRecurrencia
+  type AlcanceRecurrencia,
+  type HitoPlanRecord,
+  type HabitoLogRecord
 } from '../../types';
 import {
   esElementoArchivado,
@@ -53,9 +55,11 @@ import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
 import { triggerHaptic } from '../../utils/haptics';
 import { VistaMiDiaHabitosMovil } from './VistaMiDiaHabitosMovil';
-import { usePomodoroGlobal } from '../../context/PomodoroGlobalContext';
+import { usePomodoroMeta } from '../../context/PomodoroGlobalContext';
 
 const EMPTY_ARRAY: never[] = [];
+const EMPTY_HITOS_PLAN: HitoPlanRecord[] = [];
+const EMPTY_LOGS_CUMPLIMIENTO: HabitoLogRecord[] = [];
 
 type ActividadesVinculadasProp = React.ComponentProps<typeof TarjetaHabito>['actividadesVinculadas'];
 
@@ -192,7 +196,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
   } = useHabitos();
 
   const { programarEliminacion, estaOculto, hiddenIdsSet } = useUndoDelete();
-  const { tareaActivaId, entidadActiva, enEjecucion, iniciarPomodoroParaTarea } = usePomodoroGlobal();
+  const { tareaActivaId, entidadActiva, enEjecucion, iniciarPomodoroParaTarea } = usePomodoroMeta();
 
   // UI Optimista de check-in (0ms de latencia)
   const [optimisticCompletados, setOptimisticCompletados] = useState<Record<string, boolean>>({});
@@ -240,7 +244,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
     };
   }, [filtrosPopoverAbierto]);
 
-  const hitosRaw = useLiveQuery(() => db.planes_accion_hitos.toArray(), []) || [];
+  const hitosRaw = useLiveQuery(() => db.planes_accion_hitos.toArray(), [], EMPTY_HITOS_PLAN);
   const hitosPlan = useMemo(() => deduplicarHitosPlan(hitosRaw), [hitosRaw]);
 
   // Ventana móvil de los últimos 120 días indexada por fecha_registro (REQ-PERF-P2-01)
@@ -250,8 +254,9 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
   );
   const logsCumplimiento = useLiveQuery(
     () => db.habito_cumplimiento_logs.where('fecha_registro').aboveOrEqual(fechaCorteLogs).toArray(),
-    [fechaCorteLogs]
-  ) || [];
+    [fechaCorteLogs],
+    EMPTY_LOGS_CUMPLIMIENTO
+  );
 
   const metaActiva360: MetaConDetalle | null = useMemo(() => {
     if (!meta360Id) return null;
@@ -972,17 +977,26 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setFiltroTemporal(key)}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setFiltroTemporal(key);
+                  }}
                   aria-pressed={activo}
                   title={tooltip}
-                  className={`h-6 px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
-                    activo
-                      ? 'bg-sky-500/15 text-sky-200 border border-sky-500/30 shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent'
+                  className={`relative h-6 px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                    activo ? 'text-sky-200' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <span>{label}</span>
+                  {activo && (
+                    <motion.span
+                      layoutId="habitos-horizonte-pill"
+                      transition={SPRING_IOS_TIGHT}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-0 rounded-md bg-sky-500/15 border border-sky-500/30 shadow-sm"
+                    />
+                  )}
+                  <Icon className="relative z-10 w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="relative z-10">{label}</span>
                 </button>
               );
             })}
@@ -1089,7 +1103,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
                 id="popover-filtros-unificados-habitos"
                 role="dialog"
                 aria-label="Filtros y orden de hábitos"
-                className="absolute right-0 top-full mt-1.5 z-[9990] w-[356px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
+                className="absolute right-0 top-full mt-1.5 z-[9990] w-[356px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-md border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none motion-ios-popover"
               >
                 {/* Cabecera del Popover */}
                 <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">

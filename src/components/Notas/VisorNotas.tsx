@@ -1,4 +1,7 @@
 import React, { useState, useMemo, useDeferredValue, useCallback, useEffect, useRef } from 'react';
+import { motion } from 'motion/react';
+import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
+import { triggerHaptic } from '../../utils/haptics';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, obtenerConfiguracion, guardarConfiguracion } from '../../db/db';
 import type { NotaRecord, WishlistMeta, CuadernoMeta } from '../../types';
@@ -948,7 +951,7 @@ export const VisorNotas: React.FC = () => {
                       id="popover-filtros-unificados-notas"
                       role="dialog"
                       aria-label="Filtros de notas"
-                      className="fixed inset-x-0 bottom-0 z-[9998] rounded-t-2xl max-h-[82dvh] overflow-y-auto pb-[calc(16px+env(safe-area-inset-bottom))] md:absolute md:inset-x-auto md:bottom-auto md:right-0 md:top-full md:mt-1.5 md:z-[9990] md:w-[352px] md:max-w-[calc(100vw-24px)] md:rounded-xl md:max-h-none md:overflow-visible md:pb-3.5 bg-[#0B1221]/95 backdrop-blur-xl border-t md:border border-white/[0.08] shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
+                      className="fixed inset-x-0 bottom-0 z-[9998] rounded-t-2xl max-h-[82dvh] overflow-y-auto pb-[calc(16px+env(safe-area-inset-bottom))] md:absolute md:inset-x-auto md:bottom-auto md:right-0 md:top-full md:mt-1.5 md:z-[9990] md:w-[352px] md:max-w-[calc(100vw-24px)] md:rounded-xl md:max-h-none md:overflow-visible md:pb-3.5 bg-[#0B1221]/95 backdrop-blur-md border-t md:border border-white/[0.08] shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none motion-ios-popover"
                     >
                     {/* Cabecera del Popover */}
                     <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">
@@ -1146,32 +1149,50 @@ export const VisorNotas: React.FC = () => {
                 <button
                   type="button"
                   id="btn-vista-notas-masonry"
-                  onClick={() => setModoVista('masonry')}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setModoVista('masonry');
+                  }}
                   aria-pressed={modoVista === 'masonry'}
-                  className={`h-6 w-6 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
-                    modoVista === 'masonry'
-                      ? 'text-sky-200 bg-sky-500/15 border border-sky-500/30 shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent'
+                  className={`relative h-6 w-6 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                    modoVista === 'masonry' ? 'text-sky-200' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
                   }`}
                   title="Vista Mosaico Dinámico (Masonry Grid)"
                   aria-label="Vista Mosaico"
                 >
-                  <Layers className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  {modoVista === 'masonry' && (
+                    <motion.span
+                      layoutId="notas-vista-pill"
+                      transition={SPRING_IOS_TIGHT}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-0 rounded-md bg-sky-500/15 border border-sky-500/30 shadow-sm"
+                    />
+                  )}
+                  <Layers className="relative z-10 w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   id="btn-vista-notas-lista"
-                  onClick={() => setModoVista('lista')}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setModoVista('lista');
+                  }}
                   aria-pressed={modoVista === 'lista'}
-                  className={`h-6 w-6 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
-                    modoVista === 'lista'
-                      ? 'text-sky-200 bg-sky-500/15 border border-sky-500/30 shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent'
+                  className={`relative h-6 w-6 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                    modoVista === 'lista' ? 'text-sky-200' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
                   }`}
                   title="Vista Lista Compacta"
                   aria-label="Vista Lista"
                 >
-                  <FileText className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  {modoVista === 'lista' && (
+                    <motion.span
+                      layoutId="notas-vista-pill"
+                      transition={SPRING_IOS_TIGHT}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-0 rounded-md bg-sky-500/15 border border-sky-500/30 shadow-sm"
+                    />
+                  )}
+                  <FileText className="relative z-10 w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
                 </button>
               </div>
 

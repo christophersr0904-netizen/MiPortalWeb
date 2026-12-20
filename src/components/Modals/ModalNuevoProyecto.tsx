@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import {
   Sparkles,
@@ -815,23 +815,16 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [abierto, onCerrar, guardarProyecto]);
 
-  if (!abierto) return null;
-
-  const modalContent = (
-    <div
+  return (
+    <ModalMotionShell
+      isOpen={abierto}
+      onClose={onCerrar}
       id="modal-proyecto-wizard"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onCerrar();
-      }}
-      className="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 transition-opacity duration-200"
+      cardId="modal-proyecto-wizard-card"
+      ariaLabel={proyectoAEditarId ? 'Editar Proyecto' : 'Nuevo Proyecto'}
+      backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      cardClassName="w-full max-w-4xl max-h-[92dvh] sm:max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl border border-slate-800/60 shadow-cobalt-2 relative bg-[#0D1526] text-slate-100"
     >
-      <div
-        id="modal-proyecto-wizard-card"
-        className="w-full max-w-4xl max-h-[92dvh] sm:max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl border border-slate-800/60 shadow-cobalt-2 relative transform-gpu transition-[transform,opacity] duration-200 bg-[#0D1526] text-slate-100"
-      >
-        {/* Drag handle móvil */}
-        <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto my-2.5 block sm:hidden shrink-0" />
-
         {/* CABECERA PRINCIPAL (STICKY) CON BOTÓN ÚNICO DE IA */}
         <div className="shrink-0 px-5 sm:px-6 py-3.5 border-b border-slate-800 flex flex-wrap justify-between items-center bg-[#0A101D] gap-3">
           <div className="flex items-center gap-3">
@@ -1742,9 +1735,6 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
             <span>{guardando ? 'Guardando...' : proyectoAEditarId ? 'Guardar Cambios' : 'Guardar Proyecto'}</span>
           </button>
         </div>
-      </div>
-    </div>
+    </ModalMotionShell>
   );
-
-  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

@@ -10,6 +10,7 @@
  */
 
 import React, { useState, useMemo } from 'react';
+import { CollapsibleMotion } from '../UI/CollapsibleMotion';
 import {
   Search,
   GripVertical,
@@ -247,11 +248,11 @@ export const CalendarBacklogPanel: React.FC<CalendarBacklogPanelProps> = ({
                   </span>
                 </button>
 
-                {vencidasAbierto && vencidasFiltradas.length > 0 && (
+                <CollapsibleMotion isOpen={vencidasAbierto && vencidasFiltradas.length > 0} id="cal-backlog-vencidas">
                   <div className="space-y-1.5">
                     {vencidasFiltradas.map((t) => renderTarjeta(t, true))}
                   </div>
-                )}
+                </CollapsibleMotion>
               </div>
             )}
 
@@ -275,8 +276,8 @@ export const CalendarBacklogPanel: React.FC<CalendarBacklogPanelProps> = ({
                 </span>
               </button>
 
-              {sinHoraAbierto && (
-                sinHoraFiltradas.length > 0 ? (
+              <CollapsibleMotion isOpen={sinHoraAbierto} id="cal-backlog-sin-hora">
+                {sinHoraFiltradas.length > 0 ? (
                   <div className="space-y-1.5">
                     {sinHoraFiltradas.map((t) => renderTarjeta(t, false))}
                   </div>
@@ -284,8 +285,8 @@ export const CalendarBacklogPanel: React.FC<CalendarBacklogPanelProps> = ({
                   <p className="text-[11px] text-slate-500 px-2 py-2">
                     Sin tareas pendientes sin hora.
                   </p>
-                )
-              )}
+                )}
+              </CollapsibleMotion>
             </div>
           </>
         )}

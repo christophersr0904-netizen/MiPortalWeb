@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useDeferredValue, useEffect, useTransition, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { SPRING_SNAPPY } from '../../constants/motionPresets';
+import { SPRING_IOS_TIGHT, SPRING_SNAPPY } from '../../constants/motionPresets';
+import { triggerHaptic } from '../../utils/haptics';
 import { crearGastoDetallado, eliminarGasto } from '../../services/gastosService';
 import { eliminarIngreso } from '../../services/ingresosService';
 import { eliminarCuota } from '../../services/cuotasService';
@@ -1344,14 +1345,23 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
                   type="button"
                   role="tab"
                   aria-selected={estaActiva}
-                  onClick={() => startTabTransition(() => setTabActiva(tab.id))}
-                  className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer border ${
-                    estaActiva
-                      ? 'bg-sky-500/15 text-sky-200 border-sky-500/35'
-                      : 'text-slate-400 border-transparent hover:text-slate-200'
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    startTabTransition(() => setTabActiva(tab.id));
+                  }}
+                  className={`relative h-8 px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    estaActiva ? 'text-sky-200' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  {tab.etiqueta}
+                  {estaActiva && (
+                    <motion.span
+                      layoutId="finanzas-tabs-movil-pill"
+                      transition={SPRING_IOS_TIGHT}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-0 rounded-lg bg-sky-500/15 border border-sky-500/35"
+                    />
+                  )}
+                  <span className="relative z-10">{tab.etiqueta}</span>
                 </button>
               );
             })}
@@ -2112,7 +2122,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
             ) : (
               gruposTransaccionesDia.map((grupo) => (
                 <section key={grupo.clave} className="space-y-2.5">
-                  <div className="sticky top-[88px] sm:top-12 z-10 flex items-center justify-between gap-2 py-1.5 px-2.5 rounded-lg bg-[#040711]/95 backdrop-blur-md border border-slate-800/60">
+                  <div className="sticky top-[88px] sm:top-12 z-10 flex items-center justify-between gap-2 py-1.5 px-2.5 rounded-lg bg-[#040711]/95 border border-slate-800/60">
                     <div className="flex items-center gap-2 min-w-0">
                       <span
                         className={`w-2 h-2 rounded-full shrink-0 ${
@@ -2163,7 +2173,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
                             }
                           }}
                           transition={{ duration: 0.15, ease: 'easeOut' }}
-                          className="overflow-hidden"
+                          className="overflow-hidden cv-auto"
                         >
                           <TarjetaTransaccion
                             trx={trx}

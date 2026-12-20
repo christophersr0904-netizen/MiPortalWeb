@@ -373,6 +373,20 @@ export const DEFAULT_ENTITY_FILTERS: CalendarEntityFilters = {
   sueno: true
 };
 
+// Constantes estables de fallback vacío para evitar nuevas referencias `[]` en hidratación (REQ-FLUIDEZ-04)
+const EMPTY_TAREAS: TareaRecord[] = [];
+const EMPTY_ACTIVIDADES: ActividadPersonal[] = [];
+const EMPTY_METAS_PLANES: MetaPlanRecord[] = [];
+const EMPTY_HITOS_PLAN: HitoPlanRecord[] = [];
+const EMPTY_CUOTAS: CuotaRecord[] = [];
+const EMPTY_LOGS_HABITO: HabitoLogRecord[] = [];
+const EMPTY_HITOS_WBS: HitoWbsRecord[] = [];
+const EMPTY_GASTOS: GastoRecord[] = [];
+const EMPTY_INGRESOS: IngresoRecord[] = [];
+const EMPTY_REGISTROS_SUENO: RegistroSuenoRecord[] = [];
+const EMPTY_CUENTAS_FINANCIERAS: import('../types').CuentaFinancieraRecord[] = [];
+const EMPTY_TRANSFERENCIAS_FINANCIERAS: import('../types').TransferenciaFinancieraRecord[] = [];
+
 /**
  * Crea una fecha local al mediodía (12:00) para evitar desfases DST/UTC.
  */
@@ -1736,138 +1750,114 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
   }, []);
 
   // ============================================================================
-  // CONSULTAS REACTIVAS DEXIE ACOTADAS AL RANGO VISIBLE [inicioIso, finIso]
+  // CONSULTAS REACTIVAS DEXIE CONSOLIDADAS (REQ-FLUIDEZ-04: 16 -> 2 useLiveQuery)
+  // Todas las lecturas se lanzan síncronamente dentro de Promise.all([...])
+  // para preservar la detección automática de dependencias de dexie-react-hooks.
   // ============================================================================
   const rangoFinUpper = `${finIso}\uffff`;
+  const inicioSuenoRango = useMemo(() => desplazarFechaIso(inicioIso, -1), [inicioIso]);
+  const finSuenoRango = useMemo(() => desplazarFechaIso(finIso, 1), [finIso]);
 
-  const tareasRango = useLiveQuery(
+  const datosGlobalesCalendario = useLiveQuery(
     () =>
-      db.tareas
-        .where('fecha_programada')
-        .between(inicioIso, rangoFinUpper, true, true)
-        .filter((t) => t.estado_tarea !== '05_Archivado')
-        .toArray(),
-    [inicioIso, rangoFinUpper],
+      Promise.all([
+        db.actividades_personales
+          .filter((a) => a.estado !== '05_Archivado')
+          .toArray(),
+        db.metas_planes
+          .filter((m) => m.estado !== '04_Archivado' && m.estado !== '05_Archivado')
+          .toArray(),
+        db.planes_accion_hitos.toArray(),
+        db.cuentas_financieras ? db.cuentas_financieras.toArray().catch(() => []) : Promise.resolve([]),
+        db.transferencias_financieras ? db.transferencias_financieras.toArray().catch(() => []) : Promise.resolve([]),
+        db.tareas
+          .filter(
+            (t) =>
+              t.estado_tarea !== '04_Completado' &&
+              t.estado_tarea !== '05_Archivado' &&
+              !esElementoArchivado(t, 'tareas')
+          )
+          .toArray(),
+        db.configuracion_usuario && typeof db.configuracion_usuario.get === 'function'
+          ? db.configuracion_usuario.get(CALENDARIO_CONFIG_KEY).catch(() => undefined)
+          : Promise.resolve(undefined),
+        db.configuracion_usuario && typeof db.configuracion_usuario.get === 'function'
+          ? db.configuracion_usuario.get(SUENO_CONFIG_KEY).catch(() => undefined)
+          : Promise.resolve(undefined)
+      ]),
     []
   );
 
-  // Tareas completadas en el rango visible (incluso si fueron programadas en otra semana) para marcadores de ejecución real (REQ-CALENDARIO-09)
-  const tareasCompletadasEnRango = useLiveQuery(
+  const datosRangoCalendario = useLiveQuery(
     () =>
-      db.tareas
-        .filter((t) => {
-          if (t.estado_tarea !== '04_Completado' || !t.hora_completado) return false;
-          const fComp = normalizarFechaIso(t.fecha_completado);
-          return Boolean(fComp && fComp >= inicioIso && fComp <= finIso);
-        })
-        .toArray(),
-    [inicioIso, finIso],
-    []
+      Promise.all([
+        db.tareas
+          .where('fecha_programada')
+          .between(inicioIso, rangoFinUpper, true, true)
+          .filter((t) => t.estado_tarea !== '05_Archivado')
+          .toArray(),
+        db.tareas
+          .filter((t) => {
+            if (t.estado_tarea !== '04_Completado' || !t.hora_completado) return false;
+            const fComp = normalizarFechaIso(t.fecha_completado);
+            return Boolean(fComp && fComp >= inicioIso && fComp <= finIso);
+          })
+          .toArray(),
+        db.cuotas
+          .where('fecha_vencimiento')
+          .between(inicioIso, rangoFinUpper, true, true)
+          .toArray(),
+        db.habito_cumplimiento_logs
+          .filter((l) => {
+            const fOrig = normalizarFechaIso(l.fecha_programada_original);
+            const fReg = normalizarFechaIso(l.fecha_registro);
+            const origEnRango = Boolean(fOrig && fOrig >= inicioIso && fOrig <= finIso);
+            const regEnRango = Boolean(fReg && fReg >= inicioIso && fReg <= finIso);
+            return origEnRango || regEnRango;
+          })
+          .toArray(),
+        db.hitos_wbs
+          .where('fecha_limite')
+          .between(inicioIso, rangoFinUpper, true, true)
+          .toArray(),
+        db.gastos
+          .where('fecha_gasto')
+          .between(inicioIso, rangoFinUpper, true, true)
+          .filter((g) => String(g.estado_pago || '').toUpperCase() !== '05_ARCHIVADO')
+          .toArray(),
+        db.ingresos
+          .where('fecha_ingreso')
+          .between(inicioIso, rangoFinUpper, true, true)
+          .filter((i) => String(i.estado_cobro || '').toUpperCase() !== '05_ARCHIVADO')
+          .toArray(),
+        db.registros_sueno
+          ? db.registros_sueno
+              .where('fecha_clave')
+              .between(inicioSuenoRango, finSuenoRango, true, true)
+              .toArray()
+              .catch(() => [])
+          : Promise.resolve([])
+      ]),
+    [inicioIso, finIso, rangoFinUpper, inicioSuenoRango, finSuenoRango]
   );
 
-  // Las actividades recurrentes pueden tener fecha_programada anterior al rango visible.
-  // Se filtra sin .where('estado') ni esElementoArchivado (> 10d) para preservar trazabilidad histórica.
-  const actividadesActivas = useLiveQuery(
-    () =>
-      db.actividades_personales
-        .filter((a) => a.estado !== '05_Archivado')
-        .toArray(),
-    [],
-    []
-  );
+  const actividadesActivas = datosGlobalesCalendario?.[0] ?? EMPTY_ACTIVIDADES;
+  const metasPlanesActivas = datosGlobalesCalendario?.[1] ?? EMPTY_METAS_PLANES;
+  const hitosPlanesActivos = datosGlobalesCalendario?.[2] ?? EMPTY_HITOS_PLAN;
+  const cuentasFinancieras = datosGlobalesCalendario?.[3] ?? EMPTY_CUENTAS_FINANCIERAS;
+  const transferenciasFinancieras = datosGlobalesCalendario?.[4] ?? EMPTY_TRANSFERENCIAS_FINANCIERAS;
+  const tareasActivasBacklogRaw = datosGlobalesCalendario?.[5] ?? EMPTY_TAREAS;
+  const configCalendarioRaw = datosGlobalesCalendario?.[6];
+  const configSuenoRaw = datosGlobalesCalendario?.[7];
 
-  const metasPlanesActivas = useLiveQuery(
-    () =>
-      db.metas_planes
-        .filter((m) => m.estado !== '04_Archivado' && m.estado !== '05_Archivado')
-        .toArray(),
-    [],
-    []
-  );
-
-  const hitosPlanesActivos = useLiveQuery(
-    () => db.planes_accion_hitos.toArray(),
-    [],
-    []
-  );
-
-  const cuotasRango = useLiveQuery(
-    () =>
-      db.cuotas
-        .where('fecha_vencimiento')
-        .between(inicioIso, rangoFinUpper, true, true)
-        .toArray(),
-    [inicioIso, rangoFinUpper],
-    []
-  );
-
-  const logsHabitosRango = useLiveQuery(
-    () =>
-      db.habito_cumplimiento_logs
-        .filter((l) => {
-          const fOrig = normalizarFechaIso(l.fecha_programada_original);
-          const fReg = normalizarFechaIso(l.fecha_registro);
-          const origEnRango = Boolean(fOrig && fOrig >= inicioIso && fOrig <= finIso);
-          const regEnRango = Boolean(fReg && fReg >= inicioIso && fReg <= finIso);
-          return origEnRango || regEnRango;
-        })
-        .toArray(),
-    [inicioIso, finIso],
-    []
-  );
-
-  const hitosRango = useLiveQuery(
-    () =>
-      db.hitos_wbs
-        .where('fecha_limite')
-        .between(inicioIso, rangoFinUpper, true, true)
-        .toArray(),
-    [inicioIso, rangoFinUpper],
-    []
-  );
-
-  const gastosRango = useLiveQuery(
-    () =>
-      db.gastos
-        .where('fecha_gasto')
-        .between(inicioIso, rangoFinUpper, true, true)
-        .filter((g) => String(g.estado_pago || '').toUpperCase() !== '05_ARCHIVADO')
-        .toArray(),
-    [inicioIso, rangoFinUpper],
-    []
-  );
-
-  const ingresosRango = useLiveQuery(
-    () =>
-      db.ingresos
-        .where('fecha_ingreso')
-        .between(inicioIso, rangoFinUpper, true, true)
-        .filter((i) => String(i.estado_cobro || '').toUpperCase() !== '05_ARCHIVADO')
-        .toArray(),
-    [inicioIso, rangoFinUpper],
-    []
-  );
-
-  const cuentasFinancieras = useLiveQuery(
-    async () => {
-      if (!db.cuentas_financieras) return [];
-      return db.cuentas_financieras.toArray().catch(() => []);
-    },
-    [],
-    []
-  );
-
-  // Preferencias del Calendario desde `configuracion_usuario` (REQ-CALENDARIO-01)
-  const configCalendarioRaw = useLiveQuery(
-    async () => {
-      if (!db.configuracion_usuario || typeof db.configuracion_usuario.get !== 'function') {
-        return undefined;
-      }
-      return db.configuracion_usuario.get(CALENDARIO_CONFIG_KEY).catch(() => undefined);
-    },
-    [],
-    undefined
-  );
+  const tareasRango = datosRangoCalendario?.[0] ?? EMPTY_TAREAS;
+  const tareasCompletadasEnRango = datosRangoCalendario?.[1] ?? EMPTY_TAREAS;
+  const cuotasRango = datosRangoCalendario?.[2] ?? EMPTY_CUOTAS;
+  const logsHabitosRango = datosRangoCalendario?.[3] ?? EMPTY_LOGS_HABITO;
+  const hitosRango = datosRangoCalendario?.[4] ?? EMPTY_HITOS_WBS;
+  const gastosRango = datosRangoCalendario?.[5] ?? EMPTY_GASTOS;
+  const ingresosRango = datosRangoCalendario?.[6] ?? EMPTY_INGRESOS;
+  const registrosSuenoRango = datosRangoCalendario?.[7] ?? EMPTY_REGISTROS_SUENO;
 
   const preferenciasCalendario = useMemo<CalendarioPreferenciasConfig>(
     () => normalizarPreferenciasCalendario(configCalendarioRaw?.valor),
@@ -1885,43 +1875,6 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       return siguiente;
     },
     [preferenciasCalendario]
-  );
-
-  const transferenciasFinancieras = useLiveQuery(
-    async () => {
-      if (!db.transferencias_financieras) return [];
-      return db.transferencias_financieras.toArray().catch(() => []);
-    },
-    [],
-    []
-  );
-
-  // REQ-SUENO-03: Registros de sueño en rango visible ±1 día y plan de sueño
-  const inicioSuenoRango = useMemo(() => desplazarFechaIso(inicioIso, -1), [inicioIso]);
-  const finSuenoRango = useMemo(() => desplazarFechaIso(finIso, 1), [finIso]);
-
-  const registrosSuenoRango = useLiveQuery(
-    async () => {
-      if (!db.registros_sueno) return [];
-      return db.registros_sueno
-        .where('fecha_clave')
-        .between(inicioSuenoRango, finSuenoRango, true, true)
-        .toArray()
-        .catch(() => []);
-    },
-    [inicioSuenoRango, finSuenoRango],
-    []
-  );
-
-  const configSuenoRaw = useLiveQuery(
-    async () => {
-      if (!db.configuracion_usuario || typeof db.configuracion_usuario.get !== 'function') {
-        return undefined;
-      }
-      return db.configuracion_usuario.get(SUENO_CONFIG_KEY).catch(() => undefined);
-    },
-    [],
-    undefined
   );
 
   const planSuenoConfig = useMemo<PlanSuenoConfig>(
@@ -1947,21 +1900,6 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     }
     return mapa;
   }, [fechas, mapaRegistrosSuenoRango]);
-
-  // Tareas activas para clasificar el panel "Por Agendar" en Vencidas vs Sin hora (REQ-UX-CAL-05)
-  const tareasActivasBacklogRaw = useLiveQuery(
-    () =>
-      db.tareas
-        .filter(
-          (t) =>
-            t.estado_tarea !== '04_Completado' &&
-            t.estado_tarea !== '05_Archivado' &&
-            !esElementoArchivado(t, 'tareas')
-        )
-        .toArray(),
-    [],
-    []
-  );
 
   const hoyIsoActual = formatFechaIsoLocal(new Date());
 

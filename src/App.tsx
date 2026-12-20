@@ -1,6 +1,7 @@
 import React, { useEffect, useState, lazy, Suspense, useTransition } from 'react';
-import { MotionConfig, motion } from 'motion/react';
-import { EASE_IOS, TRANSITION_VIEW } from './constants/motionPresets';
+import { MotionConfig, motion, AnimatePresence } from 'motion/react';
+import { EASE_IOS, EASE_IOS_EXIT, SPRING_IOS_TIGHT, TRANSITION_VIEW, DURATION_VIEW } from './constants/motionPresets';
+import { SkeletonVistaCobalt } from './components/UI/SkeletonVistaCobalt';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronRight, Pause, Play, Square, Timer, X } from 'lucide-react';
 import { HeaderMaestro, type VistaGlobal } from './components/Layout/HeaderMaestro';
@@ -243,12 +244,7 @@ const getVistaDesdeHash = (): VistaGlobal => {
   return 'kanban';
 };
 
-const VistaCargandoFallback: React.FC = () => (
-  <div className="flex-1 flex flex-col items-center justify-center p-8 bg-[#040711] min-h-[400px]">
-    <div className="w-8 h-8 rounded-full border-2 border-sky-500/20 border-t-sky-400 animate-spin mb-3" />
-    <span className="text-xs font-mono text-slate-400 tracking-wider">CARGANDO VISTA...</span>
-  </div>
-);
+const VistaCargandoFallback: React.FC = () => <SkeletonVistaCobalt />;
 
 /** Barra de estado flotante compacta para tareas en progreso y Pomodoro global (REQ-OPS-28 / REQ-KANBAN-08 / REQ-CALENDARIO-05). */
 const BarraFocoTareasEnProgreso: React.FC<{
@@ -291,15 +287,26 @@ const BarraFocoTareasEnProgreso: React.FC<{
   );
 
   const hayPomodoroActivo = Boolean(tareaActivaId);
+  const mostrarBarraFoco = hayPomodoroActivo || (!ocultoTemporal && tareasActivas.length > 0);
+  const tareaActual = tareasActivas.length > 0 ? tareasActivas[indice % tareasActivas.length] : null;
+  const titulo = tareaActual
+    ? tareaActual.nombre_tarea_actividad ||
+      (tareaActual as TareaRecord & { titulo?: string }).titulo ||
+      tareaActual.codigo_legado ||
+      'Tarea en curso'
+    : 'Tarea en curso';
 
-  if (!hayPomodoroActivo && (ocultoTemporal || tareasActivas.length === 0)) return null;
-
-  if (hayPomodoroActivo && tareaActivaId) {
-    return (
-      <div
-        id="micro-widget-foco-progreso"
-        className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] left-3 md:bottom-5 md:left-1/2 md:-translate-x-1/2 z-[9980] max-w-[calc(100vw-84px)] sm:max-w-md pointer-events-auto select-none"
-      >
+  return (
+    <AnimatePresence>
+      {mostrarBarraFoco && hayPomodoroActivo && tareaActivaId && (
+        <motion.div
+          key="barra-foco-pomodoro"
+          id="micro-widget-foco-progreso"
+          initial={{ opacity: 0, y: 12, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1, transition: SPRING_IOS_TIGHT }}
+          exit={{ opacity: 0, y: 8, scale: 0.96, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
+          className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] left-3 md:bottom-5 md:left-1/2 md:-translate-x-1/2 z-[9980] max-w-[calc(100vw-84px)] sm:max-w-md pointer-events-auto select-none transform-gpu"
+        >
         <div className="flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 min-h-[44px] rounded-full bg-[#0D1526]/95 backdrop-blur-xl border border-sky-500/40 shadow-[0_10px_25px_-5px_rgba(2,6,23,0.85),0_0_15px_rgba(56,189,248,0.18)] text-xs text-slate-100">
           <button
             type="button"
@@ -368,22 +375,17 @@ const BarraFocoTareasEnProgreso: React.FC<{
             <Square className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
-      </div>
-    );
-  }
-
-  const tareaActual = tareasActivas[indice % tareasActivas.length];
-  const titulo =
-    tareaActual.nombre_tarea_actividad ||
-    (tareaActual as TareaRecord & { titulo?: string }).titulo ||
-    tareaActual.codigo_legado ||
-    'Tarea en curso';
-
-  return (
-    <div
-      id="micro-widget-foco-progreso"
-      className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] left-3 md:bottom-5 md:left-1/2 md:-translate-x-1/2 z-[9980] max-w-[calc(100vw-84px)] sm:max-w-sm pointer-events-auto select-none"
-    >
+      </motion.div>
+      )}
+      {mostrarBarraFoco && !hayPomodoroActivo && tareaActual && (
+        <motion.div
+          key="barra-foco-tarea"
+          id="micro-widget-foco-progreso"
+          initial={{ opacity: 0, y: 12, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1, transition: SPRING_IOS_TIGHT }}
+          exit={{ opacity: 0, y: 8, scale: 0.96, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
+          className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] left-3 md:bottom-5 md:left-1/2 md:-translate-x-1/2 z-[9980] max-w-[calc(100vw-84px)] sm:max-w-sm pointer-events-auto select-none transform-gpu"
+        >
       <div className="flex items-center gap-1.5 px-2.5 py-1 min-h-[40px] rounded-full bg-[#0D1526]/95 backdrop-blur-xl border border-sky-500/35 shadow-[0_10px_25px_-5px_rgba(2,6,23,0.85),0_0_15px_rgba(56,189,248,0.18)] text-xs text-slate-100">
         <button
           type="button"
@@ -423,11 +425,26 @@ const BarraFocoTareasEnProgreso: React.FC<{
           <X className="w-3.5 h-3.5" strokeWidth={1.75} />
         </button>
       </div>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 });
 
 BarraFocoTareasEnProgreso.displayName = 'BarraFocoTareasEnProgreso';
+
+/**
+ * Latch ligero para modales lazy-loaded (REQ-FLUIDEZ-02): no descarga el chunk
+ * hasta la primera apertura, pero mantiene el componente montado después para que
+ * su <AnimatePresence> interno reproduzca la animación `exit` al cerrarse.
+ */
+function useHasOpened(isOpen: boolean): boolean {
+  const [opened, setOpened] = useState(isOpen);
+  useEffect(() => {
+    if (isOpen) setOpened(true);
+  }, [isOpen]);
+  return opened || isOpen;
+}
 
 export const App: React.FC = () => {
   // REQ-SUENO-02: Instancia única de ModalControlSueno disponible en Portal Web y Desktop HUD
@@ -846,6 +863,14 @@ export const App: React.FC = () => {
     }
   }, [esModoHud, esWidgetNativo, handleNavegarACalendarioConFecha]);
 
+  // REQ-FLUIDEZ-02: Latches de primera apertura para permitir animación `exit` en modales lazy
+  const tareaModalMontado = useHasOpened(Boolean(modalTareaProps?.isOpen));
+  const habitoModalMontado = useHasOpened(modalHabitoGlobalAbierto);
+  const gastoModalMontado = useHasOpened(modalGastoGlobalAbierto);
+  const ingresoModalMontado = useHasOpened(modalIngresoGlobalAbierto);
+  const asistenteModalMontado = useHasOpened(asistenteAbierto);
+  const suenoModalMontado = useHasOpened(modalSuenoState.open);
+
   // Si está en modo widget flotante de escritorio (Electron / Desktop HUD / Standalone)
   if (esModoHud || esWidgetNativo) {
     return (
@@ -868,7 +893,7 @@ export const App: React.FC = () => {
                   />
                 </ViewErrorBoundary>
               </Suspense>
-              {asistenteAbierto && (
+              {asistenteModalMontado && (
                 <Suspense fallback={null}>
                   <AsistenteIaModal
                     isOpen={asistenteAbierto}
@@ -876,7 +901,7 @@ export const App: React.FC = () => {
                   />
                 </Suspense>
               )}
-              {modalSuenoState.open && (
+              {suenoModalMontado && (
                 <Suspense fallback={null}>
                   <ModalControlSueno
                     isOpen={modalSuenoState.open}
@@ -914,13 +939,22 @@ export const App: React.FC = () => {
             {/* 2. Área Central con Renderizado Condicional de Vistas Canónicas */}
             <div className="flex-1 flex flex-col min-h-0 overflow-y-auto overscroll-contain md:overflow-hidden relative pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:pb-0">
               <Suspense fallback={<VistaCargandoFallback />}>
-                <motion.div
-                  key={vistaActiva}
-                  initial={{ opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.14, ease: EASE_IOS }}
-                  className="h-full w-full will-change-[transform,opacity]"
-                >
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={vistaActiva}
+                    initial={{ opacity: 0, y: 5 }}
+                    animate={{
+                      opacity: 1,
+                      y: 0,
+                      transition: { duration: DURATION_VIEW, ease: EASE_IOS }
+                    }}
+                    exit={{
+                      opacity: 0,
+                      y: -3,
+                      transition: { duration: 0.1, ease: EASE_IOS_EXIT }
+                    }}
+                    className="h-full w-full"
+                  >
                     {vistaActiva === 'kanban' && (
                       <ViewErrorBoundary vistaNombre="Tablero Kanban">
                         <ViewKanban
@@ -1066,7 +1100,8 @@ export const App: React.FC = () => {
                         />
                       </ViewErrorBoundary>
                     )}
-                </motion.div>
+                  </motion.div>
+                </AnimatePresence>
               </Suspense>
             </div>
 
@@ -1118,12 +1153,12 @@ export const App: React.FC = () => {
         />
 
         {/* Modal TareaFlow para conversiones globales */}
-        {modalTareaProps?.isOpen && (
+        {tareaModalMontado && (
           <Suspense fallback={null}>
             <ModalTareaFlow
-              isOpen={modalTareaProps.isOpen}
+              isOpen={Boolean(modalTareaProps?.isOpen)}
               onClose={() => {
-                setModalTareaProps(null);
+                setModalTareaProps((prev) => (prev ? { ...prev, isOpen: false } : null));
                 setIdeaEnConversion((prev) => (prev?.destino === 'TAREA' ? null : prev));
               }}
               onGuardado={(tareaCodigo) => {
@@ -1133,16 +1168,16 @@ export const App: React.FC = () => {
                   mostrarToastCobalt('Idea convertida en Tarea', 'success');
                 }
               }}
-              tareaId={modalTareaProps.tareaId}
-              initialColumna={modalTareaProps.initialColumna}
-              initialProyectoCodigo={modalTareaProps.initialProyectoCodigo}
-              initialTitulo={modalTareaProps.initialTitulo}
-              initialNotas={modalTareaProps.initialNotas}
-              initialFechaProgramada={modalTareaProps.initialFechaProgramada}
-              initialHoraInicio={modalTareaProps.initialHoraInicio}
-              initialHoraFin={modalTareaProps.initialHoraFin}
-              initialDuracionMinutos={modalTareaProps.initialDuracionMinutos}
-              initialDuracionHoras={modalTareaProps.initialDuracionHoras}
+              tareaId={modalTareaProps?.tareaId ?? null}
+              initialColumna={modalTareaProps?.initialColumna}
+              initialProyectoCodigo={modalTareaProps?.initialProyectoCodigo}
+              initialTitulo={modalTareaProps?.initialTitulo}
+              initialNotas={modalTareaProps?.initialNotas}
+              initialFechaProgramada={modalTareaProps?.initialFechaProgramada}
+              initialHoraInicio={modalTareaProps?.initialHoraInicio}
+              initialHoraFin={modalTareaProps?.initialHoraFin}
+              initialDuracionMinutos={modalTareaProps?.initialDuracionMinutos}
+              initialDuracionHoras={modalTareaProps?.initialDuracionHoras}
             />
           </Suspense>
         )}
@@ -1203,7 +1238,7 @@ export const App: React.FC = () => {
         />
 
       {/* Modal Canónico ActividadFlow (Global) */}
-      {modalHabitoGlobalAbierto && (
+      {habitoModalMontado && (
         <Suspense fallback={null}>
           <ModalActividadFlow
             isOpen={modalHabitoGlobalAbierto}
@@ -1236,7 +1271,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Modal Canónico Gasto (Global) */}
-      {modalGastoGlobalAbierto && (
+      {gastoModalMontado && (
         <Suspense fallback={null}>
           <ModalGasto
             isOpen={modalGastoGlobalAbierto}
@@ -1252,7 +1287,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Modal Canónico Ingreso (Global) */}
-      {modalIngresoGlobalAbierto && (
+      {ingresoModalMontado && (
         <Suspense fallback={null}>
           <ModalIngreso
             isOpen={modalIngresoGlobalAbierto}
@@ -1282,7 +1317,7 @@ export const App: React.FC = () => {
       )}
 
       {/* 5. Modal Asistente IA */}
-      {asistenteAbierto && (
+      {asistenteModalMontado && (
         <Suspense fallback={null}>
           <AsistenteIaModal
             isOpen={asistenteAbierto}
@@ -1322,7 +1357,7 @@ export const App: React.FC = () => {
       )}
 
       {/* 7b. Modal Canónico de Control de Descanso y Sueño (REQ-SUENO-02) */}
-      {modalSuenoState.open && (
+      {suenoModalMontado && (
         <Suspense fallback={null}>
           <ModalControlSueno
             isOpen={modalSuenoState.open}

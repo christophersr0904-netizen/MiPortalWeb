@@ -10,7 +10,7 @@
  */
 
 import React, { useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import {
   CalendarClock,
   X,
@@ -57,10 +57,8 @@ export const ModalDecisionMoraHabito: React.FC<ModalDecisionMoraHabitoProps> = (
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen || !actividad) return null;
-
   const hoyStr = formatFechaIsoLocal();
-  const fProg = (actividad.fecha_programada || '').split(/[\sT]/)[0];
+  const fProg = (actividad?.fecha_programada || '').split(/[\sT]/)[0];
 
   // Cálculo de días de mora
   const diferenciaEnDias = (fHoy: string, fP?: string): number => {
@@ -77,32 +75,32 @@ export const ModalDecisionMoraHabito: React.FC<ModalDecisionMoraHabitoProps> = (
   // Fechas proyectadas según cada estrategia
   const proxSaltoHoy = calcularSiguienteFechaCiclo(
     hoyStr,
-    actividad.frecuencia_ciclo,
-    actividad.regla_repeticion
+    actividad?.frecuencia_ciclo,
+    actividad?.regla_repeticion
   );
 
   const proxUnPaso = calcularSiguienteFechaCiclo(
     fProg || hoyStr,
-    actividad.frecuencia_ciclo,
-    actividad.regla_repeticion
+    actividad?.frecuencia_ciclo,
+    actividad?.regla_repeticion
   );
 
-  const nivelRescateMinimo = Number(actividad.nivel_rescate_minimo || 0);
-  const unidadMedida = actividad.unidad_medida || 'u';
+  const nivelRescateMinimo = Number(actividad?.nivel_rescate_minimo || 0);
+  const unidadMedida = actividad?.unidad_medida || 'u';
 
-  return createPortal(
-    <div
+  return (
+    <ModalMotionShell
+      isOpen={Boolean(isOpen && actividad)}
+      onClose={onClose}
+      variant="sheet"
       id="modal-decision-mora"
-      className="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 transition-opacity duration-200"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      cardId="modal-decision-mora-card"
+      ariaLabel="Resolver actividad en mora"
+      backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      cardClassName="portal-surface elevation-3 w-full max-w-lg max-h-[90dvh] rounded-t-2xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-800/60 flex flex-col shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.12)] relative text-slate-100 overflow-hidden"
     >
-      <div
-        id="modal-decision-mora-card"
-        className="portal-surface elevation-3 w-full max-w-lg max-h-[90dvh] rounded-t-2xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-800/60 flex flex-col shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.12)] relative text-slate-100 overflow-hidden"
-      >
-        <div className="w-10 h-1 bg-slate-700/80 rounded-full mx-auto my-2 sm:hidden shrink-0" />
+      {actividad && (
+        <>
         {/* Cabecera Ejecutiva Cobalt */}
         <div
           id="modal-decision-mora-header"
@@ -267,8 +265,8 @@ export const ModalDecisionMoraHabito: React.FC<ModalDecisionMoraHabitoProps> = (
             Cancelar
           </button>
         </div>
-      </div>
-    </div>,
-    document.body
+        </>
+      )}
+    </ModalMotionShell>
   );
 };

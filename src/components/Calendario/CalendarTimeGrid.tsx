@@ -9,7 +9,7 @@
  * ============================================================================
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Check, CheckCircle2, Moon, Sunrise } from 'lucide-react';
 import {
   horaAMinutos,
@@ -48,6 +48,95 @@ const TOTAL_HORAS = HORA_FIN_GRID - HORA_INICIO_GRID + 1; // 19 slots (05:00..23
 const PIXELS_POR_HORA = 60; // 1px = 1 minuto
 
 const HORAS_LIST = Array.from({ length: TOTAL_HORAS }, (_, i) => HORA_INICIO_GRID + i);
+
+/** Hook ligero de reloj 60s pausado si la pestaña está oculta (REQ-FLUIDEZ-04). */
+function useMinutosAhora60s(activo: boolean): number {
+  const [minutosAhora, setMinutosAhora] = useState(() => {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes();
+  });
+
+  useEffect(() => {
+    if (!activo) return;
+    const actualizar = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const now = new Date();
+      setMinutosAhora(now.getHours() * 60 + now.getMinutes());
+    };
+    const timer = window.setInterval(actualizar, 60_000);
+    document.addEventListener('visibilitychange', actualizar);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', actualizar);
+    };
+  }, [activo]);
+
+  return minutosAhora;
+}
+
+/** Eje izquierdo de horas + pill inteligente de hora actual aislado del re-render de la grilla. */
+const ColumnaHorasConPillActual: React.FC<{ hoyEnVista: boolean }> = memo(({ hoyEnVista }) => {
+  const minutosAhora = useMinutosAhora60s(hoyEnVista);
+  const mostrarLineaAhora =
+    minutosAhora >= HORA_INICIO_GRID * 60 && minutosAhora <= (HORA_FIN_GRID + 1) * 60;
+  const lineaAhoraTop = minutosAhora - HORA_INICIO_GRID * 60;
+
+  return (
+    <div className="border-r border-slate-800/60 bg-[#060B17] relative select-none">
+      {HORAS_LIST.map((hora, idx) => {
+        const horaMinutos = hora * 60;
+        const cercaDeHoraActual =
+          hoyEnVista && mostrarLineaAhora && Math.abs(minutosAhora - horaMinutos) < 14;
+        return (
+          <div
+            key={hora}
+            style={{ top: `${idx * PIXELS_POR_HORA}px`, height: `${PIXELS_POR_HORA}px` }}
+            className="absolute inset-x-0 flex justify-end pr-2 pt-0.5"
+          >
+            <span
+              className={`font-mono tabular-nums text-[10px] text-slate-500 -translate-y-2 transition-opacity duration-200 ${
+                cercaDeHoraActual ? 'opacity-0' : 'opacity-100'
+              }`}
+            >
+              {String(hora).padStart(2, '0')}:00
+            </span>
+          </div>
+        );
+      })}
+
+      {hoyEnVista && mostrarLineaAhora && (
+        <div
+          style={{ top: `${lineaAhoraTop}px` }}
+          className="absolute right-1 -translate-y-1/2 z-20 pointer-events-none"
+        >
+          <span className="inline-block bg-sky-500 text-white font-mono tabular-nums text-[10px] font-semibold leading-none px-1.5 py-0.5 rounded-full shadow-sm">
+            {minutosAHoraStr(minutosAhora)}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+});
+ColumnaHorasConPillActual.displayName = 'ColumnaHorasConPillActual';
+
+/** Línea horizontal de hora actual aislada por columna (REQ-FLUIDEZ-04). */
+const LineaHoraActualGrid: React.FC<{ esHoy: boolean }> = memo(({ esHoy }) => {
+  const minutosAhora = useMinutosAhora60s(esHoy);
+  if (!esHoy || minutosAhora < HORA_INICIO_GRID * 60 || minutosAhora > (HORA_FIN_GRID + 1) * 60) {
+    return null;
+  }
+  const lineaAhoraTop = minutosAhora - HORA_INICIO_GRID * 60;
+  return (
+    <div
+      style={{ top: `${lineaAhoraTop}px` }}
+      className="absolute inset-x-0 z-20 pointer-events-none flex items-center -translate-y-1/2"
+    >
+      <span className="w-2 h-2 rounded-full bg-sky-400 -ml-1 shadow-[0_0_8px_rgba(56,189,248,0.85)]" />
+      <div className="flex-1 h-[1.5px] bg-sky-500/85 shadow-[0_0_6px_rgba(56,189,248,0.55)]" />
+    </div>
+  );
+});
+LineaHoraActualGrid.displayName = 'LineaHoraActualGrid';
 
 export interface EmptySlotSelection {
   fecha: string;
@@ -133,7 +222,7 @@ function esEventoCompletableEnGrilla(ev: CalendarEventItem): boolean {
   );
 }
 
-export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
+const CalendarTimeGridComponent: React.FC<CalendarTimeGridProps> = ({
   fechas,
   hoyIso,
   eventosPorFecha,
@@ -161,27 +250,14 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
   const [createDrag, setCreateDrag] = useState<CreateDragState | null>(null);
   const [hoverSlot, setHoverSlot] = useState<HoverSlotState | null>(null);
 
-  const [minutosAhora, setMinutosAhora] = useState(() => {
-    const now = new Date();
-    return now.getHours() * 60 + now.getMinutes();
-  });
-
-  // Actualizar línea de hora actual en vivo cada 60 segundos
-  useEffect(() => {
-    const timer = setInterval(() => {
-      const now = new Date();
-      setMinutosAhora(now.getHours() * 60 + now.getMinutes());
-    }, 60_000);
-    return () => clearInterval(timer);
-  }, []);
-
-  // Scroll inicial automático a la hora actual
+  // Scroll inicial automático a la hora actual (sin suscribir la grilla al tick de 60s)
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    const minDesdeInicio = Math.max(0, minutosAhora - HORA_INICIO_GRID * 60 - 60);
+    const now = new Date();
+    const minActual = now.getHours() * 60 + now.getMinutes();
+    const minDesdeInicio = Math.max(0, minActual - HORA_INICIO_GRID * 60 - 60);
     el.scrollTop = minDesdeInicio;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Limpiar preview cuando termina el drag externo/interno
@@ -282,9 +358,10 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
 
   const esVistaDia = fechas.length === 1;
   const hoyEnVista = fechas.includes(hoyIso);
-  const lineaAhoraTop = minutosAhora - HORA_INICIO_GRID * 60;
-  const mostrarLineaAhora =
-    lineaAhoraTop >= 0 && lineaAhoraTop <= TOTAL_HORAS * PIXELS_POR_HORA;
+  const minutosRenderSnapshot = (() => {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes();
+  })();
   const hayInteraccionActiva = Boolean(
     activeDragPayload || dropPreview || resizeState || createDrag
   );
@@ -370,7 +447,7 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
               {carga && carga.porcentaje > 0 && (
                 <div className="absolute bottom-0 inset-x-0 h-[2px] bg-white/[0.03] overflow-hidden pointer-events-none">
                   <div
-                    className={`h-full transition-all duration-300 ${barColor}`}
+                    className={`h-full transition-[transform,opacity,background-color] duration-200 ${barColor}`}
                     style={{ width: `${Math.min(100, Math.max(0, carga.porcentaje))}%` }}
                   />
                 </div>
@@ -510,40 +587,8 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
             height: `${TOTAL_HORAS * PIXELS_POR_HORA}px`
           }}
         >
-          {/* Columna de Etiquetas Horarias + Pill Inteligente de Hora Actual (REQ-UX-CAL-09) */}
-          <div className="border-r border-slate-800/60 bg-[#060B17] relative select-none">
-            {HORAS_LIST.map((hora, idx) => {
-              const horaMinutos = hora * 60;
-              const cercaDeHoraActual =
-                hoyEnVista && mostrarLineaAhora && Math.abs(minutosAhora - horaMinutos) < 14;
-              return (
-                <div
-                  key={hora}
-                  style={{ top: `${idx * PIXELS_POR_HORA}px`, height: `${PIXELS_POR_HORA}px` }}
-                  className="absolute inset-x-0 flex justify-end pr-2 pt-0.5"
-                >
-                  <span
-                    className={`font-mono tabular-nums text-[10px] text-slate-500 -translate-y-2 transition-opacity duration-200 ${
-                      cercaDeHoraActual ? 'opacity-0' : 'opacity-100'
-                    }`}
-                  >
-                    {String(hora).padStart(2, '0')}:00
-                  </span>
-                </div>
-              );
-            })}
-
-            {hoyEnVista && mostrarLineaAhora && (
-              <div
-                style={{ top: `${lineaAhoraTop}px` }}
-                className="absolute right-1 -translate-y-1/2 z-20 pointer-events-none"
-              >
-                <span className="inline-block bg-sky-500 text-white font-mono tabular-nums text-[10px] font-semibold leading-none px-1.5 py-0.5 rounded-full shadow-sm">
-                  {minutosAHoraStr(minutosAhora)}
-                </span>
-              </div>
-            )}
-          </div>
+          {/* Columna de Etiquetas Horarias + Pill Inteligente de Hora Actual aislada (REQ-FLUIDEZ-04) */}
+          <ColumnaHorasConPillActual hoyEnVista={hoyEnVista} />
 
           {/* Columnas de Días (Drop Zones + Click-and-Drag) */}
           {fechas.map((fechaIso) => {
@@ -774,16 +819,8 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                   );
                 })()}
 
-                {/* Línea de Hora Actual en Vivo */}
-                {esHoy && mostrarLineaAhora && (
-                  <div
-                    style={{ top: `${lineaAhoraTop}px` }}
-                    className="absolute inset-x-0 z-20 pointer-events-none flex items-center -translate-y-1/2"
-                  >
-                    <span className="w-2 h-2 rounded-full bg-sky-400 -ml-1 shadow-[0_0_8px_rgba(56,189,248,0.85)]" />
-                    <div className="flex-1 h-[1.5px] bg-sky-500/85 shadow-[0_0_6px_rgba(56,189,248,0.55)]" />
-                  </div>
-                )}
+                {/* Línea de Hora Actual en Vivo aislada (REQ-FLUIDEZ-04) */}
+                <LineaHoraActualGrid esHoy={esHoy} />
 
                 {/* Marcadores ligeros de Ejecución Real fuera de horario (capa no computable — REQ-CALENDARIO-09) */}
                 {(marcadoresEjecucionPorFecha?.get(fechaIso) ?? []).map((marcador) => {
@@ -851,8 +888,8 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                   const enCurso =
                     esHoy &&
                     !ev.completado &&
-                    minutosAhora >= ev.startMinutes &&
-                    minutosAhora < ev.endMinutes;
+                    minutosRenderSnapshot >= ev.startMinutes &&
+                    minutosRenderSnapshot < ev.endMinutes;
 
                   const horaFinMostrada = estaRedimensionando
                     ? effectiveEnd >= 24 * 60
@@ -883,10 +920,10 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                           e.stopPropagation();
                         }
                       }}
-                      className={`h-3.5 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${
+                      className={`w-3.5 h-3.5 mr-1.5 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-[opacity,transform,background-color,border-color] duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${
                         ev.completado
-                          ? 'w-3.5 mr-1.5 opacity-100 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/30'
-                          : 'w-0 overflow-hidden mr-0 opacity-0 border-0 group-hover/card:w-3.5 group-hover/card:mr-1.5 group-hover/card:opacity-100 group-hover/card:border focus-visible:w-3.5 focus-visible:mr-1.5 focus-visible:opacity-100 focus-visible:border border-white/40 hover:border-sky-400 hover:bg-sky-500/20 text-transparent'
+                          ? 'opacity-100 scale-100 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/30'
+                          : 'opacity-0 scale-75 group-hover/card:opacity-100 group-hover/card:scale-100 focus-visible:opacity-100 focus-visible:scale-100 border border-white/40 hover:border-sky-400 hover:bg-sky-500/20 text-transparent'
                       }`}
                     >
                       {ev.completado && (
@@ -1048,3 +1085,5 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
     </div>
   );
 };
+
+export const CalendarTimeGrid = memo(CalendarTimeGridComponent);

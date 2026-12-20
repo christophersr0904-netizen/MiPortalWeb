@@ -9,6 +9,7 @@
  */
 
 import React, { memo } from 'react';
+import { CollapsibleMotion } from '../UI/CollapsibleMotion';
 import {
   AlertTriangle,
   CreditCard,
@@ -105,7 +106,7 @@ const CentroAlertasFinancierasComponent: React.FC<CentroAlertasFinancierasProps>
         </button>
 
         {/* Lista Expandida */}
-        {expandido && (
+        <CollapsibleMotion isOpen={expandido} id="centro-alertas-lista">
           <div className="px-3 pb-3 pt-1 space-y-2 border-t border-slate-800/60">
             {alertas.map((alerta) => {
               const Icono = obtenerIconoAlerta(alerta.tipo);
@@ -144,7 +145,7 @@ const CentroAlertasFinancierasComponent: React.FC<CentroAlertasFinancierasProps>
               );
             })}
           </div>
-        )}
+        </CollapsibleMotion>
       </div>
     </div>
   );

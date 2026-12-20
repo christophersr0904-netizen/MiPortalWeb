@@ -1051,7 +1051,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                     '--spotlight-card-border': 'rgba(30, 41, 59, 0.8)'
                   } as React.CSSProperties
                 }
-                className={`w-80 max-w-[calc(100vw-24px)] sm:w-[360px] bg-[#0D1526]/95 border border-slate-800/80 rounded-2xl !p-3.5 shadow-2xl backdrop-blur-xl ${
+                className={`w-80 max-w-[calc(100vw-24px)] sm:w-[360px] bg-[#0D1526]/95 border border-slate-800/80 rounded-2xl !p-3.5 shadow-2xl ${
                   modoCaptura === 'nota' ? 'focus-within:border-emerald-500/50' : 'focus-within:border-sky-500/50'
                 } text-slate-100 flex flex-col gap-2.5 transition-colors duration-150`}
               >
@@ -1459,7 +1459,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
         <div
           ref={pillRef}
           id="widget-ideas-pill"
-          className="group flex items-center p-1 rounded-full bg-[#0D1526]/90 backdrop-blur-xl border border-slate-800/80 hover:border-sky-500/40 text-slate-200 shadow-sm hover:shadow-[0_0_15px_rgba(56,189,248,0.12)] transition-colors duration-200 select-none pointer-events-auto"
+          className="group flex items-center p-1 rounded-full bg-[#0D1526]/95 border border-slate-800/80 hover:border-sky-500/40 text-slate-200 shadow-sm hover:shadow-[0_0_15px_rgba(56,189,248,0.12)] transition-colors duration-200 select-none pointer-events-auto"
         >
           {/* Botón Gestor Completo: accesible táctilmente en móvil y Hover-Reveal en Desktop */}
           <div className="max-w-xs opacity-100 pointer-events-auto md:max-w-0 md:opacity-0 md:pointer-events-none overflow-hidden md:group-hover:max-w-xs md:group-hover:opacity-100 md:group-hover:pointer-events-auto md:group-focus-within:max-w-xs md:group-focus-within:opacity-100 md:group-focus-within:pointer-events-auto transition-[max-width,opacity] duration-300 ease-out flex items-center">
@@ -1522,7 +1522,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
           style={ventanaStyle}
           className={`ideas-floating-window fixed ${
             ventanaMaximizada ? 'z-[10000] pb-[calc(64px+env(safe-area-inset-bottom))] md:pb-0' : 'z-[9995]'
-          } rounded-3xl bg-[#0D1526]/95 backdrop-blur-2xl border border-slate-800/60 shadow-[0_25px_60px_-15px_rgba(2,6,23,0.9),0_0_20px_rgba(30,58,138,0.25)] select-none flex flex-col overflow-hidden transition-[box-shadow,border-color] duration-200 pointer-events-auto`}
+          } rounded-3xl bg-[#0D1526]/95 backdrop-blur-md border border-slate-800/60 shadow-[0_25px_60px_-15px_rgba(2,6,23,0.9),0_0_20px_rgba(30,58,138,0.25)] select-none flex flex-col overflow-hidden transition-[border-color] duration-200 pointer-events-auto`}
         >
           {/* Cabecera Arrastrable con Controles PIP */}
           <div
@@ -1684,7 +1684,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                         return (
                           <div
                             key={idea.id}
-                            className="p-3 rounded-2xl bg-[#0B1221] border border-sky-500/40 ring-1 ring-sky-500/20 shadow-lg flex flex-col gap-2 transition-all"
+                            className="p-3 rounded-2xl bg-[#0B1221] border border-sky-500/40 ring-1 ring-sky-500/20 shadow-lg flex flex-col gap-2 transition-colors duration-150"
                             onKeyDown={(e) => handleKeyDownEdicion(e, idea)}
                           >
                             {/* Cabecera de edición limpia */}
@@ -1842,7 +1842,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                                   type="button"
                                   id="btn-convertir-tarea"
                                   onClick={(e) => { e.stopPropagation(); handleConvertirATarea(idea); }}
-                                  className="p-1.5 rounded-md text-slate-400/70 hover:text-indigo-400 hover:bg-white/[0.06] transition-all duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
+                                  className="p-1.5 rounded-md text-slate-400/70 hover:text-indigo-400 hover:bg-white/[0.06] transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
                                   title="Convertir en Tarea del Kanban"
                                   aria-label="Convertir en Tarea del Kanban"
                                 >
@@ -1854,7 +1854,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                                   type="button"
                                   id="btn-convertir-proyecto"
                                   onClick={(e) => { e.stopPropagation(); handleConvertirAProyecto(idea); }}
-                                  className="p-1.5 rounded-md text-slate-400/70 hover:text-purple-400 hover:bg-white/[0.06] transition-all duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
+                                  className="p-1.5 rounded-md text-slate-400/70 hover:text-purple-400 hover:bg-white/[0.06] transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
                                   title="Convertir en Nuevo Proyecto"
                                   aria-label="Convertir en Nuevo Proyecto"
                                 >
@@ -1866,7 +1866,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                                   type="button"
                                   id="btn-convertir-habito"
                                   onClick={(e) => { e.stopPropagation(); handleConvertirAHabito(idea); }}
-                                  className="p-1.5 rounded-md text-slate-400/70 hover:text-emerald-400 hover:bg-white/[0.06] transition-all duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
+                                  className="p-1.5 rounded-md text-slate-400/70 hover:text-emerald-400 hover:bg-white/[0.06] transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
                                   title="Convertir en Hábito / Rutina"
                                   aria-label="Convertir en Hábito / Rutina"
                                 >
@@ -1878,7 +1878,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                                   type="button"
                                   id="btn-convertir-nota"
                                   onClick={(e) => { e.stopPropagation(); handleConvertirANota(idea); }}
-                                  className="p-1.5 rounded-md text-slate-400/70 hover:text-amber-400 hover:bg-white/[0.06] transition-all duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
+                                  className="p-1.5 rounded-md text-slate-400/70 hover:text-amber-400 hover:bg-white/[0.06] transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
                                   title="Generar Nota en Módulo de Notas"
                                   aria-label="Generar Nota en Módulo de Notas"
                                 >
@@ -1891,7 +1891,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                                 <button
                                   type="button"
                                   onClick={(e) => { e.stopPropagation(); handleToggleIncubacion(idea); }}
-                                  className={`p-1.5 rounded-md transition-all duration-150 cursor-pointer opacity-70 group-hover:opacity-100 ${
+                                  className={`p-1.5 rounded-md transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-70 group-hover:opacity-100 ${
                                     idea.estado === 'INCUBANDO'
                                       ? 'text-amber-400 hover:text-sky-300 hover:bg-white/[0.06]'
                                       : 'text-slate-400/70 hover:text-amber-400 hover:bg-white/[0.06]'
@@ -1931,7 +1931,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                                   <button
                                     type="button"
                                     onClick={(e) => { e.stopPropagation(); setConfirmandoEliminarId(idea.id); }}
-                                    className="p-1.5 rounded-md text-slate-400/70 hover:text-rose-400 hover:bg-white/[0.06] transition-all duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
+                                    className="p-1.5 rounded-md text-slate-400/70 hover:text-rose-400 hover:bg-white/[0.06] transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
                                     title="Eliminar idea"
                                     aria-label="Eliminar idea"
                                   >
@@ -1966,7 +1966,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                                 <button
                                   type="button"
                                   onClick={(e) => { e.stopPropagation(); setConfirmandoEliminarId(idea.id); }}
-                                  className="p-1.5 rounded-md text-slate-400/70 hover:text-rose-400 hover:bg-white/[0.06] transition-all duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
+                                  className="p-1.5 rounded-md text-slate-400/70 hover:text-rose-400 hover:bg-white/[0.06] transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
                                   title="Eliminar idea"
                                   aria-label="Eliminar idea"
                                 >

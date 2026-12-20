@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { CollapsibleMotion } from '../UI/CollapsibleMotion';
 import {
   CheckCircle2,
   ChevronDown,
@@ -251,13 +252,13 @@ export const VistaMiDiaHabitosMovil: React.FC<VistaMiDiaHabitosMovilProps> = ({
               </div>
             </button>
 
-            {estaAbierta && (
+            <CollapsibleMotion isOpen={estaAbierta} id={`franja-habitos-${key}`}>
               <div className="px-2.5 pb-2.5 pt-1 space-y-2 border-t border-slate-800/40">
                 {items.map((act) => (
-                  <div key={act.id}>{renderTarjeta(act)}</div>
+                  <div key={act.id} className="cv-auto">{renderTarjeta(act)}</div>
                 ))}
               </div>
-            )}
+            </CollapsibleMotion>
           </section>
         );
       })}

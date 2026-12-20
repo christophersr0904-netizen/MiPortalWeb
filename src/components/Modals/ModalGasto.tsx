@@ -11,6 +11,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { ModalMotionShell } from '../UI/ModalMotionShell';
+import { CollapsibleMotion } from '../UI/CollapsibleMotion';
 import { useGastoForm, type UseGastoFormProps } from '../../hooks/useGastoForm';
 import {
   X,
@@ -205,7 +206,7 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
 
         {/* Micro-banner de Error de Validación Inline */}
         {errorMsg && (
-          <div className="mx-5 mt-2 px-3 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs flex items-center justify-between animate-in fade-in duration-150">
+          <div className="mx-5 mt-2 px-3 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs flex items-center justify-between motion-ios-backdrop">
             <span>{errorMsg}</span>
             <button
               type="button"
@@ -323,7 +324,11 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
                 />
               </button>
 
-              {detallesAvanzadosAbiertos && (
+              <CollapsibleMotion
+                isOpen={detallesAvanzadosAbiertos}
+                id="modal-gasto-detalles-avanzados"
+                permitirOverflowAlAbrir={true}
+              >
                 <div className="px-3.5 pb-3.5 pt-2 border-t border-slate-800/60 space-y-3.5">
                   {/* Clasificación / Origen */}
                   <div>
@@ -449,7 +454,7 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
 
                   {/* Micro-Indicador de Presupuesto Restante (EVM) */}
                   {selectedHito && metricasEVMHito && metricasEVMHito.presupuestoTecho > 0 && (
-                    <div className="mt-2 p-3 rounded-xl bg-[#080D1A] border border-slate-800/80 shadow-xs space-y-2 animate-in fade-in duration-200">
+                    <div className="mt-2 p-3 rounded-xl bg-[#080D1A] border border-slate-800/80 shadow-xs space-y-2 motion-ios-backdrop">
                       <div className="flex items-center justify-between text-[11px]">
                         <span className="text-slate-400 font-semibold flex items-center gap-1.5">
                           <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
@@ -546,7 +551,7 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
                     />
                   )}
                 </div>
-              )}
+              </CollapsibleMotion>
             </div>
 
             {/* Bento Grid Paritario 1: Categoría del Gasto + Método de Pago */}

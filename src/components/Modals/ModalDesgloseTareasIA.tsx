@@ -154,7 +154,7 @@ export const PildoraPrioridadNeon: React.FC<PildoraPrioridadNeonProps> = ({
       </button>
 
       {menuAbierto && onChange && (
-        <div className="absolute left-0 mt-1.5 z-50 p-1 rounded-xl bg-[#0D1526] border border-slate-700/80 shadow-[0_10px_25px_rgba(2,6,23,0.9)] flex flex-col gap-1 min-w-[130px] animate-in fade-in zoom-in-95 duration-150">
+        <div className="absolute left-0 mt-1.5 z-50 p-1 rounded-xl bg-[#0D1526] border border-slate-700/80 shadow-[0_10px_25px_rgba(2,6,23,0.9)] flex flex-col gap-1 min-w-[130px] motion-ios-popover">
           {opciones.map((op) => (
             <button
               key={op.valor}

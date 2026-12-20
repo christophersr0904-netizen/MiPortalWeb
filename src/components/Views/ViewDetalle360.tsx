@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { motion } from 'motion/react';
+import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
 import {
   ArrowLeft,
   FileDown,
@@ -49,7 +50,7 @@ import { PanelMetasVinculadasProyecto } from './Detalle360/PanelMetasVinculadasP
 import { ModalRevisionSemanal360 } from './Detalle360/ModalRevisionSemanal360';
 import { SeccionNotasVinculadasModal } from '../Notas/SeccionNotasVinculadasModal';
 import { useNotasDeEntidad } from '../../hooks/useNotasVinculadas';
-import { usePomodoroGlobal } from '../../context/PomodoroGlobalContext';
+import { usePomodoroMeta } from '../../context/PomodoroGlobalContext';
 import { normalizarHealthStatusASalud360, type SaludSugerida360 } from '../../utils/revisionSemanalHelpers';
 import { combinarTareasDeProyecto } from '../../utils/multiProyectoHelpers';
 import { calcularDesfaseDias, calcularDesviacionEsfuerzo } from '../../utils/metricasEjecucionHelpers';
@@ -168,7 +169,7 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
     tareaActivaId: pomodoroTareaActivaId,
     enEjecucion: pomodoroEnEjecucion,
     iniciarPomodoroParaTarea
-  } = usePomodoroGlobal();
+  } = usePomodoroMeta();
 
   useEffect(() => {
     if (hitoCodigoInicial) {
@@ -869,13 +870,19 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
                 triggerHaptic('selection');
                 setModoVistaMovil(tab.id);
               }}
-              className={`flex-1 min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                activo
-                  ? 'bg-sky-500/15 text-sky-300 border border-sky-500/35'
-                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              className={`relative flex-1 min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                activo ? 'text-sky-300' : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              {tab.label}
+              {activo && (
+                <motion.span
+                  layoutId="detalle360-modo-movil-pill"
+                  transition={SPRING_IOS_TIGHT}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 z-0 rounded-lg bg-sky-500/15 border border-sky-500/35"
+                />
+              )}
+              <span className="relative z-10">{tab.label}</span>
             </button>
           );
         })}

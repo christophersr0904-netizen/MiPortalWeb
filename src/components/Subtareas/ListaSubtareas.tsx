@@ -90,7 +90,7 @@ export const ListaSubtareas: React.FC<ListaSubtareasProps> = ({
       {isOpen && (
         <div className="mt-1 bg-slate-900/60 rounded-xl p-1.5 border border-slate-800/80 shadow-xs space-y-1">
           {errorLocal && (
-            <div className="px-2 py-1 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[10px] flex items-center justify-between gap-1.5 animate-in fade-in duration-150">
+            <div className="px-2 py-1 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[10px] flex items-center justify-between gap-1.5 motion-ios-backdrop">
               <div className="flex items-center gap-1.5 truncate">
                 <AlertTriangle className="w-3 h-3 text-rose-400 shrink-0" />
                 <span className="truncate">{errorLocal}</span>

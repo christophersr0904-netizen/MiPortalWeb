@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 
 interface ModalDoDAdvertenciaProps {
   isOpen: boolean;
@@ -37,21 +38,16 @@ export const ModalDoDAdvertencia: React.FC<ModalDoDAdvertenciaProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose, onConfirmar]);
 
-  if (!isOpen) return null;
-
   return (
-    <div
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
       id="modal-dod-advertencia-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 transition-opacity duration-150"
+      cardId="modal-dod-advertencia-card"
+      ariaLabel="Definition of Done"
+      backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      cardClassName="w-full max-w-md bg-[#0D1526] border border-amber-500/40 rounded-t-3xl sm:rounded-2xl p-5 shadow-[0_10px_35px_-5px_rgba(2,6,23,0.9),0_0_20px_rgba(245,158,11,0.15)] space-y-4 text-slate-100 relative select-none"
     >
-      <div
-        id="modal-dod-advertencia-card"
-        className="w-full max-w-md bg-[#0D1526] border border-amber-500/40 rounded-t-3xl sm:rounded-2xl p-5 shadow-[0_10px_35px_-5px_rgba(2,6,23,0.9),0_0_20px_rgba(245,158,11,0.15)] transform-gpu transition-[transform,opacity] duration-150 space-y-4 text-slate-100 relative select-none"
-      >
-        <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto -mt-1 mb-2 block sm:hidden shrink-0" />
         {/* Cabecera con Ícono Semántico */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -117,8 +113,7 @@ export const ModalDoDAdvertencia: React.FC<ModalDoDAdvertenciaProps> = ({
             <span>Completar de todos modos</span>
           </button>
         </div>
-      </div>
-    </div>
+    </ModalMotionShell>
   );
 };
 

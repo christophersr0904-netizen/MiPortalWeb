@@ -248,7 +248,7 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
             left: popoverCoords.left,
             width: 280
           }}
-          className="fixed z-[9990] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
+          className="fixed z-[9990] bg-[#0B1221]/95 backdrop-blur-md border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3 text-slate-200 select-none motion-ios-popover"
         >
           <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-white/[0.06]">
             <button

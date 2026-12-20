@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion } from 'motion/react';
 import { CalendarDays, Moon, Sliders, Sun, X } from 'lucide-react';
 import { db } from '../../db/db';
-import { EASE_IOS, SPRING_IOS_TIGHT } from '../../constants/motionPresets';
+import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import {
   normalizarPlanSuenoConfig,
   SUENO_CONFIG_KEY
@@ -83,35 +84,16 @@ export const ModalControlSueno: React.FC<ModalControlSuenoProps> = ({
 
   const registroActual = mapaRegistros.get(fechaClave) || null;
 
-  if (!isOpen) return null;
-
   return (
-    <AnimatePresence>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Control de Descanso y Sueno"
-        className="fixed inset-0 z-[10050] flex items-end sm:items-center justify-center p-0 sm:p-4"
-      >
-        {/* Backdrop */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.16, ease: EASE_IOS }}
-          onClick={onClose}
-          className="fixed inset-0 bg-[#040711]/80 backdrop-blur-sm"
-        />
-
-        {/* Panel modal / Bottom Sheet */}
-        <motion.div
-          initial={{ opacity: 0, y: 20, scale: 0.98 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 16, scale: 0.98 }}
-          transition={{ duration: 0.2, ease: EASE_IOS }}
-          className="relative z-10 w-full sm:max-w-2xl max-h-[95dvh] sm:max-h-[90dvh] flex flex-col bg-[#0D1526] border border-slate-800/60 rounded-t-2xl sm:rounded-2xl shadow-[0_18px_45px_-10px_rgba(2,6,23,0.9),0_10px_20px_-8px_rgba(30,58,138,0.28)] overflow-hidden"
-        >
-          {/* Cabecera sticky */}
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
+      id="modal-control-sueno-backdrop"
+      ariaLabel="Control de Descanso y Sueno"
+      backdropClassName="fixed inset-0 z-[10050] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#040711]/80 backdrop-blur-sm"
+      cardClassName="relative z-10 w-full sm:max-w-2xl max-h-[95dvh] sm:max-h-[90dvh] flex flex-col bg-[#0D1526] border border-slate-800/60 rounded-t-2xl sm:rounded-2xl shadow-[0_18px_45px_-10px_rgba(2,6,23,0.9),0_10px_20px_-8px_rgba(30,58,138,0.28)] overflow-hidden"
+    >
+      {/* Cabecera sticky */}
           <div className="shrink-0 sticky top-0 z-20 bg-[#0D1526]/95 backdrop-blur-md border-b border-slate-800/50 px-4 py-3 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -195,9 +177,7 @@ export const ModalControlSueno: React.FC<ModalControlSuenoProps> = ({
             )}
             {tabActiva === 'PLAN' && <TabSuenoPlan planConfig={planConfig} />}
           </div>
-        </motion.div>
-      </div>
-    </AnimatePresence>
+    </ModalMotionShell>
   );
 };
 

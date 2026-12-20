@@ -70,11 +70,16 @@ function leerDuracionDefaultMinutos(): number {
   return DEFAULT_POMODORO_MINUTOS;
 }
 
-const DEFAULT_CONTEXT_VALUE: PomodoroGlobalContextValue = {
+export type PomodoroMetaContextValue = Omit<PomodoroGlobalContextValue, 'segundosRestantes'>;
+
+export interface PomodoroTickContextValue {
+  segundosRestantes: number;
+}
+
+const DEFAULT_META_VALUE: PomodoroMetaContextValue = {
   tareaActivaId: null,
   entidadActiva: 'TAREA',
   tituloActivo: '',
-  segundosRestantes: DEFAULT_POMODORO_MINUTOS * 60,
   enEjecucion: false,
   duracionMinutos: DEFAULT_POMODORO_MINUTOS,
   iniciarPomodoroParaTarea: () => {},
@@ -83,7 +88,12 @@ const DEFAULT_CONTEXT_VALUE: PomodoroGlobalContextValue = {
   detenerYGuardarPomodoro: async () => null
 };
 
-const PomodoroGlobalContext = createContext<PomodoroGlobalContextValue>(DEFAULT_CONTEXT_VALUE);
+const DEFAULT_TICK_VALUE: PomodoroTickContextValue = {
+  segundosRestantes: DEFAULT_POMODORO_MINUTOS * 60
+};
+
+const PomodoroMetaContext = createContext<PomodoroMetaContextValue>(DEFAULT_META_VALUE);
+const PomodoroTickContext = createContext<PomodoroTickContextValue>(DEFAULT_TICK_VALUE);
 
 export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [duracionMinutos, setDuracionMinutos] = useState<number>(() => leerDuracionDefaultMinutos());
@@ -264,8 +274,10 @@ export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = (
       if (target === null) return;
 
       const restantes = Math.max(0, Math.ceil((target - Date.now()) / 1000));
-      segundosRestantesRef.current = restantes;
-      setSegundosRestantes(restantes);
+      if (restantes !== segundosRestantesRef.current) {
+        segundosRestantesRef.current = restantes;
+        setSegundosRestantes(restantes);
+      }
 
       if (restantes <= 0) {
         limpiarIntervalo();
@@ -300,12 +312,11 @@ export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = (
     };
   }, [limpiarIntervalo]);
 
-  const value = useMemo<PomodoroGlobalContextValue>(
+  const metaValue = useMemo<PomodoroMetaContextValue>(
     () => ({
       tareaActivaId,
       entidadActiva,
       tituloActivo,
-      segundosRestantes,
       enEjecucion,
       duracionMinutos,
       iniciarPomodoroParaTarea,
@@ -317,7 +328,6 @@ export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = (
       tareaActivaId,
       entidadActiva,
       tituloActivo,
-      segundosRestantes,
       enEjecucion,
       duracionMinutos,
       iniciarPomodoroParaTarea,
@@ -327,9 +337,34 @@ export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = (
     ]
   );
 
-  return <PomodoroGlobalContext.Provider value={value}>{children}</PomodoroGlobalContext.Provider>;
+  const tickValue = useMemo<PomodoroTickContextValue>(
+    () => ({ segundosRestantes }),
+    [segundosRestantes]
+  );
+
+  return (
+    <PomodoroMetaContext.Provider value={metaValue}>
+      <PomodoroTickContext.Provider value={tickValue}>
+        {children}
+      </PomodoroTickContext.Provider>
+    </PomodoroMetaContext.Provider>
+  );
 };
 
+/** Hook ligero sin suscripción al tick de 1 s (REQ-FLUIDEZ-04). */
+export function usePomodoroMeta(): PomodoroMetaContextValue {
+  return useContext(PomodoroMetaContext);
+}
+
+/** Hook completo retrocompatible (incluye `segundosRestantes` en vivo). */
 export function usePomodoroGlobal(): PomodoroGlobalContextValue {
-  return useContext(PomodoroGlobalContext);
+  const meta = useContext(PomodoroMetaContext);
+  const { segundosRestantes } = useContext(PomodoroTickContext);
+  return useMemo(
+    () => ({
+      ...meta,
+      segundosRestantes
+    }),
+    [meta, segundosRestantes]
+  );
 }

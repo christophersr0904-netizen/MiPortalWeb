@@ -49,7 +49,7 @@ import {
   type CalendarSlotPrefill,
   type CalendarViewMode
 } from '../../hooks/useCalendarEngine';
-import { usePomodoroGlobal } from '../../context/PomodoroGlobalContext';
+import { usePomodoroMeta } from '../../context/PomodoroGlobalContext';
 import { construirParamsPomodoroDesdeEvento } from '../../utils/calendarPomodoroHelpers';
 import { sumarMinutosAHora } from '../../hooks/useDailySchedule';
 import { formatFechaIsoLocal } from '../../utils/timeFormatters';
@@ -376,7 +376,7 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
   }, [slotNuevo]);
 
   // Motor Pomodoro Global Persistente (REQ-CALENDARIO-05)
-  const { iniciarPomodoroParaTarea } = usePomodoroGlobal();
+  const { iniciarPomodoroParaTarea } = usePomodoroMeta();
 
   const hoyIso = useMemo(() => formatFechaIsoLocal(new Date()), []);
   const fechaAnclaIso = useMemo(() => formatFechaIsoLocal(fechaAncla), [fechaAncla]);
@@ -2173,73 +2173,46 @@ export const ViewCalendario: React.FC<ViewCalendarioProps> = ({
           <form onSubmit={handleConfirmarCrearRapido} className="space-y-3">
             {/* Selector Segmentado Compacto de Entidades (+ Google Calendar cuando conectado) */}
             <div className={`grid ${gcalConectado ? 'grid-cols-5' : 'grid-cols-4'} gap-0.5 bg-white/[0.03] border border-white/[0.06] p-0.5 rounded-lg`}>
-              <button
-                type="button"
-                onClick={() => setTipoNuevoEvento('tarea')}
-                aria-pressed={tipoNuevoEvento === 'tarea'}
-                className={`py-1.5 px-1 rounded-md text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition cursor-pointer border ${
-                  tipoNuevoEvento === 'tarea'
-                    ? 'bg-sky-500/15 text-sky-300 border-sky-400/30'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border-transparent'
-                }`}
-              >
-                <CheckSquare className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
-                <span>Tarea</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setTipoNuevoEvento('actividad')}
-                aria-pressed={tipoNuevoEvento === 'actividad'}
-                className={`py-1.5 px-1 rounded-md text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition cursor-pointer border ${
-                  tipoNuevoEvento === 'actividad'
-                    ? 'bg-indigo-500/15 text-indigo-200 border-indigo-300/30'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border-transparent'
-                }`}
-              >
-                <Activity className="w-3.5 h-3.5 text-indigo-300" strokeWidth={1.75} aria-hidden="true" />
-                <span>Activ.</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setTipoNuevoEvento('gasto')}
-                aria-pressed={tipoNuevoEvento === 'gasto'}
-                className={`py-1.5 px-1 rounded-md text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition cursor-pointer border ${
-                  tipoNuevoEvento === 'gasto'
-                    ? 'bg-amber-500/15 text-amber-200 border-amber-300/30'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border-transparent'
-                }`}
-              >
-                <TrendingDown className="w-3.5 h-3.5 text-amber-300/90" strokeWidth={1.75} aria-hidden="true" />
-                <span>Gasto</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setTipoNuevoEvento('ingreso')}
-                aria-pressed={tipoNuevoEvento === 'ingreso'}
-                className={`py-1.5 px-1 rounded-md text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition cursor-pointer border ${
-                  tipoNuevoEvento === 'ingreso'
-                    ? 'bg-teal-500/15 text-teal-200 border-teal-400/30'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border-transparent'
-                }`}
-              >
-                <TrendingUp className="w-3.5 h-3.5 text-teal-400" strokeWidth={1.75} aria-hidden="true" />
-                <span>Ingreso</span>
-              </button>
-              {gcalConectado && (
-                <button
-                  type="button"
-                  onClick={() => setTipoNuevoEvento('gcal')}
-                  aria-pressed={tipoNuevoEvento === 'gcal'}
-                  className={`py-1.5 px-1 rounded-md text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition cursor-pointer border ${
-                    tipoNuevoEvento === 'gcal'
-                      ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border-transparent'
-                  }`}
-                >
-                  <CalendarCheck className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} aria-hidden="true" />
-                  <span>GCal</span>
-                </button>
-              )}
+              {(
+                [
+                  { id: 'tarea' as const, label: 'Tarea', activeText: 'text-sky-300', pillClass: 'bg-sky-500/15 border-sky-400/30', icon: <CheckSquare className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" /> },
+                  { id: 'actividad' as const, label: 'Activ.', activeText: 'text-indigo-200', pillClass: 'bg-indigo-500/15 border-indigo-300/30', icon: <Activity className="w-3.5 h-3.5 text-indigo-300" strokeWidth={1.75} aria-hidden="true" /> },
+                  { id: 'gasto' as const, label: 'Gasto', activeText: 'text-amber-200', pillClass: 'bg-amber-500/15 border-amber-300/30', icon: <TrendingDown className="w-3.5 h-3.5 text-amber-300/90" strokeWidth={1.75} aria-hidden="true" /> },
+                  { id: 'ingreso' as const, label: 'Ingreso', activeText: 'text-teal-200', pillClass: 'bg-teal-500/15 border-teal-400/30', icon: <TrendingUp className="w-3.5 h-3.5 text-teal-400" strokeWidth={1.75} aria-hidden="true" /> },
+                  ...(gcalConectado
+                    ? [{ id: 'gcal' as const, label: 'GCal', activeText: 'text-emerald-200', pillClass: 'bg-emerald-500/15 border-emerald-400/35', icon: <CalendarCheck className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} aria-hidden="true" /> }]
+                    : [])
+                ]
+              ).map((opt) => {
+                const activo = tipoNuevoEvento === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      setTipoNuevoEvento(opt.id);
+                    }}
+                    aria-pressed={activo}
+                    className={`relative py-1.5 px-1 rounded-md text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                      activo ? opt.activeText : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    {activo && (
+                      <motion.span
+                        layoutId="calendario-quickcreate-tipo-pill"
+                        transition={SPRING_IOS_TIGHT}
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute inset-0 z-0 rounded-md border ${opt.pillClass}`}
+                      />
+                    )}
+                    <span className="relative z-10 inline-flex flex-col items-center gap-0.5">
+                      {opt.icon}
+                      <span>{opt.label}</span>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
 
             {/* Concepto + Monto fluido en la misma fila para Gasto / Ingreso */}

@@ -11,7 +11,7 @@
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import {
   X,
@@ -220,8 +220,6 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [visible, cerrar]);
 
-  if (!visible) return null;
-
   const handleGuardar = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nombre.trim()) {
@@ -345,17 +343,15 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
     }
   };
 
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-nuevo-hito-titulo"
-      className="fixed inset-0 z-[10000] flex items-center justify-center p-3 md:p-6 bg-slate-950/80 backdrop-blur-sm transition-opacity duration-200"
+  return (
+    <ModalMotionShell
+      isOpen={visible}
+      onClose={cerrar}
+      id="modal-nuevo-hito-backdrop"
+      ariaLabelledBy="modal-nuevo-hito-titulo"
+      backdropClassName="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center p-0 sm:p-3 md:p-6 bg-slate-950/80 backdrop-blur-sm"
+      cardClassName="relative w-full max-w-2xl max-h-[92dvh] sm:max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-[#0D1526] border border-slate-800/80 shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.12)] overflow-hidden"
     >
-      <div
-        className="relative w-full max-w-2xl max-h-[92dvh] sm:max-h-[88dvh] flex flex-col rounded-3xl bg-[#0D1526] border border-slate-800/80 shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.12)] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Cabecera Bento */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-slate-900/40">
           <div className="flex items-center gap-3 min-w-0">
@@ -679,8 +675,6 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
             </button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body
+    </ModalMotionShell>
   );
 };

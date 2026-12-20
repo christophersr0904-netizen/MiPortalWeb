@@ -8,7 +8,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { Target, X, Plus, Trash2, RotateCcw, Save } from 'lucide-react';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
@@ -96,8 +96,6 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
-
   const handleModificarMonto = (index: number, valorStr: string) => {
     const num = Math.max(0, parseFloat(valorStr) || 0);
     setTechos((prev) =>
@@ -146,21 +144,19 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
 
   const totalAsignado = techos.reduce((acc, t) => acc + (t.asignado || 0), 0);
 
-  return createPortal(
-    <div
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
       id="modal-techos-backdrop"
-      className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-5 z-[10001] transition-opacity duration-200"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+      cardId="modal-techos-container"
+      ariaLabel="Techos de Presupuesto"
+      backdropClassName="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-5 z-[10001]"
+      cardClassName="w-full max-w-2xl bg-[#0D1526] border border-slate-800/80 rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden text-slate-100"
+      cardStyle={{
+        boxShadow: '0 20px 40px -10px rgba(2, 6, 23, 0.9), 0 10px 20px -5px rgba(30, 58, 138, 0.25)'
       }}
     >
-      <div
-        id="modal-techos-container"
-        className="w-full max-w-2xl bg-[#0D1526] border border-slate-800/80 rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden text-slate-100"
-        style={{
-          boxShadow: '0 20px 40px -10px rgba(2, 6, 23, 0.9), 0 10px 20px -5px rgba(30, 58, 138, 0.25)'
-        }}
-      >
         {/* HEADER BENTO */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800/60 bg-[#090D1A]">
           <div className="flex items-center gap-3">
@@ -294,9 +290,7 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>,
-    document.body
+    </ModalMotionShell>
   );
 };
 

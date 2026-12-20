@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
@@ -200,8 +200,6 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
-
   // Acciones en Hitos
   const handleAgregarHito = () => {
     if (!nuevoHitoTitulo.trim()) return;
@@ -295,20 +293,19 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
     }
   };
 
-  return createPortal(
-    <div
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
       id="modal-meta-plan-backdrop"
-      className="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm"
+      cardId="modal-meta-plan-container"
+      ariaLabel="Meta y Plan de Accion"
+      backdropClassName="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm"
+      cardClassName="w-full max-w-3xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-700/60 shadow-2xl overflow-hidden flex flex-col text-slate-100"
+      cardStyle={{
+        boxShadow: '0 20px 40px -10px rgba(2, 6, 23, 0.9), 0 10px 20px -5px rgba(30, 58, 138, 0.25)'
+      }}
     >
-      <div
-        id="modal-meta-plan-container"
-        className="w-full max-w-3xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-700/60 shadow-2xl overflow-hidden flex flex-col text-slate-100"
-        style={{
-          boxShadow: '0 20px 40px -10px rgba(2, 6, 23, 0.9), 0 10px 20px -5px rgba(30, 58, 138, 0.25)'
-        }}
-      >
-        <div className="w-12 h-1.5 bg-slate-700/80 rounded-full mx-auto my-2 sm:hidden flex-shrink-0" />
-
         {/* CABECERA MODAL BENTO */}
         <div className="px-5 py-4 border-b border-slate-800/70 flex items-center justify-between shrink-0 bg-[#090E1A]">
           <div className="flex items-center gap-3">
@@ -923,8 +920,6 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>,
-    document.body
+    </ModalMotionShell>
   );
 };

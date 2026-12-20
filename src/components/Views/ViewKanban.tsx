@@ -45,7 +45,7 @@ import { VistaFocoKanbanMovil } from '../PMO/VistaFocoKanbanMovil';
 import { MicroHudProyectoMovil } from '../PMO/MicroHudProyectoMovil';
 import AnimatedContent from '../AnimatedContent';
 import { useKanbanBoard, type ColumnaKanbanDef, type TimeFilter } from '../../hooks/useKanbanBoard';
-import { usePomodoroGlobal } from '../../context/PomodoroGlobalContext';
+import { usePomodoroMeta } from '../../context/PomodoroGlobalContext';
 import type { CanonicalTarea } from '../../utils/entityNormalizer';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
@@ -298,7 +298,7 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
     tareaActivaId: pomodoroTareaActivaId,
     enEjecucion: pomodoroEnEjecucion,
     iniciarPomodoroParaTarea
-  } = usePomodoroGlobal();
+  } = usePomodoroMeta();
 
   const handleIniciarPomodoroTarea = useCallback(
     async (tarea: CanonicalTarea) => {
@@ -773,14 +773,21 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                     triggerHaptic('selection');
                     startKanbanTransition(() => setColumnaMovilActiva(col.id));
                   }}
-                  className={`snap-start shrink-0 min-h-[36px] px-2.5 rounded-lg text-[11px] font-medium transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95 border ${isActiva
-                    ? 'bg-sky-500/15 text-sky-200 border-sky-500/30 shadow-sm'
-                    : 'text-slate-400 bg-white/[0.02] border-transparent hover:text-slate-200 hover:bg-white/[0.05]'
-                    }`}
+                  className={`relative snap-start shrink-0 min-h-[36px] px-2.5 rounded-lg text-[11px] font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95 ${
+                    isActiva ? 'text-sky-200' : 'text-slate-400 bg-white/[0.02] hover:text-slate-200 hover:bg-white/[0.05]'
+                  }`}
                 >
-                  <span>{col.titulo.replace(/^\d+\.\s*/, '')}</span>
+                  {isActiva && (
+                    <motion.span
+                      layoutId="kanban-col-movil-pill"
+                      transition={SPRING_IOS_TIGHT}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-0 rounded-lg bg-sky-500/15 border border-sky-500/30 shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10">{col.titulo.replace(/^\d+\.\s*/, '')}</span>
                   <span
-                    className={`font-mono tabular-nums text-[10px] px-1.5 py-0.5 leading-none rounded ${isActiva ? 'bg-sky-400/20 text-sky-200 font-semibold' : 'bg-white/[0.05] text-slate-400'
+                    className={`relative z-10 font-mono tabular-nums text-[10px] px-1.5 py-0.5 leading-none rounded ${isActiva ? 'bg-sky-400/20 text-sky-200 font-semibold' : 'bg-white/[0.05] text-slate-400'
                       }`}
                   >
                     {count}
@@ -988,16 +995,26 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                     <button
                       key={ord.id}
                       type="button"
-                      onClick={() => setCriterioOrden(ord.id)}
+                      onClick={() => {
+                        triggerHaptic('selection');
+                        setCriterioOrden(ord.id);
+                      }}
                       aria-pressed={activo}
                       aria-label={ord.title}
                       title={ord.title}
-                      className={`h-6 w-6 rounded-md flex items-center justify-center transition cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${activo
-                        ? 'bg-white/[0.09] text-slate-100 shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
-                        }`}
+                      className={`relative h-6 w-6 rounded-md flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                        activo ? 'text-slate-100' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                      }`}
                     >
-                      {ord.icon}
+                      {activo && (
+                        <motion.span
+                          layoutId="kanban-orden-pill"
+                          transition={SPRING_IOS_TIGHT}
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 z-0 rounded-md bg-white/[0.09] shadow-sm"
+                        />
+                      )}
+                      <span className="relative z-10 inline-flex items-center justify-center">{ord.icon}</span>
                     </button>
                   );
                 })}

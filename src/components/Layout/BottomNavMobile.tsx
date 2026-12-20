@@ -110,7 +110,7 @@ export const BottomNavMobile: React.FC<BottomNavMobileProps> = ({
             cerrarSheets();
             onCambiarVista('kanban');
           }}
-          className={`relative min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer active:scale-95 ${
+          className={`tap-ios relative min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer ${
             vistaActiva === 'kanban' ? 'text-sky-400' : 'text-slate-400 hover:text-slate-200'
           }`}
           title="Tablero Kanban"
@@ -136,7 +136,7 @@ export const BottomNavMobile: React.FC<BottomNavMobileProps> = ({
             cerrarSheets();
             onCambiarVista('habitos');
           }}
-          className={`relative min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer active:scale-95 ${
+          className={`tap-ios relative min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer ${
             vistaActiva === 'habitos' ? 'text-sky-400' : 'text-slate-400 hover:text-slate-200'
           }`}
           title="Hábitos & Vida"
@@ -183,7 +183,7 @@ export const BottomNavMobile: React.FC<BottomNavMobileProps> = ({
             cerrarSheets();
             onCambiarVista('calendario');
           }}
-          className={`relative min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer active:scale-95 ${
+          className={`tap-ios relative min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer ${
             vistaActiva === 'calendario' ? 'text-sky-400' : 'text-slate-400 hover:text-slate-200'
           }`}
           title="Calendario Maestro"
@@ -211,7 +211,7 @@ export const BottomNavMobile: React.FC<BottomNavMobileProps> = ({
             setSheetAccionAbierto(false);
             setSheetMasAbierto(abrir);
           }}
-          className={`relative min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer active:scale-95 ${
+          className={`tap-ios relative min-h-[48px] py-1.5 flex flex-col items-center justify-center flex-1 transition-colors group cursor-pointer ${
             sheetMasAbierto || vistaActiva === 'portafolio' || vistaActiva === 'financiero' || vistaActiva === 'detalle' || vistaActiva === 'notas'
               ? 'text-sky-400'
               : 'text-slate-400 hover:text-slate-200'

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { CollapsibleMotion } from '../../UI/CollapsibleMotion';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../../db/db';
 import {
@@ -663,8 +664,8 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
                     </div>
 
                     {/* Lista desplegable de hitos */}
-                    {expandido && (
-                      <div className="mt-2 space-y-1.5 transition-opacity duration-150">
+                    <CollapsibleMotion isOpen={expandido} id={`meta-hitos-${meta.id}`}>
+                      <div className="mt-2 space-y-1.5">
                         {meta.hitos.length === 0 ? (
                           <p className="text-[11px] text-slate-500 py-1">Sin hitos registrados para este plan.</p>
                         ) : (
@@ -708,7 +709,7 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
                           ))
                         )}
                       </div>
-                    )}
+                    </CollapsibleMotion>
                   </div>
 
                   {/* Píldoras de Hábitos Motores Vinculados */}

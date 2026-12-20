@@ -341,7 +341,7 @@ export const TabSuenoHoy: React.FC<TabSuenoHoyProps> = ({
             {/* Banda sólida Real / Preview */}
             <div
               style={{ left: `${bandaReal.leftPct}%`, width: `${bandaReal.widthPct}%` }}
-              className={`absolute top-2 bottom-2 rounded-md border transition-all ${
+              className={`absolute top-2 bottom-2 rounded-md border transition-colors duration-150 ${
                 tieneRegistroNocturno
                   ? SUENO_ESTADO_STYLES[evaluacion.estado].barClass
                   : 'bg-sky-500/40 border-sky-400/50'

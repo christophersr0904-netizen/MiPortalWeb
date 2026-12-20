@@ -8,7 +8,7 @@
  */
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { motion, AnimatePresence } from 'motion/react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import ReactMarkdown from 'react-markdown';
@@ -1269,37 +1269,50 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
     return lista.filter((b) => b.toLowerCase().includes(q));
   }, [blocksDisponibles, busquedaCuaderno]);
 
-  if (!isOpen) return null;
-
   const colorAcentoHex = resolverHexTema(colorTema);
   const esColorPersonalizadoHex = HEX_COLOR_REGEX.test((colorTema || '').trim());
   const checklistsCompletados = checklists.filter((c) => c.completado).length;
   const pctChecklist = checklists.length > 0 ? Math.round((checklistsCompletados / checklists.length) * 100) : 0;
 
-  return typeof document !== 'undefined'
-    ? createPortal(
-        <div
-          data-modal-notas-secundario="true"
-          className="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-sm animate-in fade-in duration-150"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              handleSolicitarCierre();
-            }
-          }}
-        >
-          <motion.div
-            initial={{ opacity: 0, scale: 0.98, y: 8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-            className="portal-surface w-full max-w-4xl max-h-[92dvh] h-[90dvh] sm:h-auto sm:max-h-[88dvh] sm:min-h-[540px] rounded-t-3xl sm:rounded-2xl bg-[#0D1526]/95 border border-slate-800/80 shadow-2xl overflow-hidden flex flex-col"
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
-                e.preventDefault();
-                handleGuardar();
-              }
-            }}
-          >
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={handleSolicitarCierre}
+      permitirDragCerrar={false}
+      mostrarManijaMovil={false}
+      id="modal-editor-nota-backdrop"
+      ariaLabel="Editor de Nota"
+      backdropClassName="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-sm"
+      cardClassName="portal-surface w-full max-w-4xl max-h-[92dvh] h-[90dvh] sm:h-auto sm:max-h-[88dvh] sm:min-h-[540px] rounded-t-3xl sm:rounded-2xl bg-[#0D1526]/95 border border-slate-800/80 shadow-2xl overflow-hidden flex flex-col"
+      portalSiblings={
+        <>
+          <ModalVincularEntidades
+            isOpen={modalVincularAbierto}
+            onClose={() => setModalVincularAbierto(false)}
+            enlacesActuales={enlacesEntidades}
+            onGuardarEnlaces={(nuevos) => setEnlacesEntidades(nuevos)}
+            notaId={nota?.id}
+          />
+          <LightboxAdjuntoModal
+            isOpen={indiceLightbox !== null}
+            adjuntos={adjuntos}
+            indiceInicial={indiceLightbox ?? 0}
+            onClose={() => setIndiceLightbox(null)}
+            onEliminar={handleEliminarAdjunto}
+          />
+        </>
+      }
+    >
+      <div
+        data-modal-notas-secundario="true"
+        className="flex flex-col flex-1 min-h-0"
+        onKeyDown={(e) => {
+          if ((e.ctrlKey || e.metaKey) && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
+            e.preventDefault();
+            handleGuardar();
+          }
+        }}
+      >
             {/* Franja superior fina de acento de tono (TONOS_16 + #HEX) */}
             <div
               className="h-1 w-full shrink-0 transition-colors duration-200"
@@ -1333,7 +1346,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                   </button>
 
                   {menuCuadernoAbierto && (
-                    <div className="fixed inset-x-4 bottom-4 md:absolute md:inset-x-auto md:bottom-auto md:top-[calc(100%+6px)] md:left-0 z-[220] md:w-64 max-w-[calc(100vw-32px)] p-2 rounded-xl bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] shadow-2xl shadow-black/60 flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-100">
+                    <div className="fixed inset-x-4 bottom-4 md:absolute md:inset-x-auto md:bottom-auto md:top-[calc(100%+6px)] md:left-0 z-[220] md:w-64 max-w-[calc(100vw-32px)] p-2 rounded-xl bg-[#0B1221]/95 border border-white/[0.08] shadow-2xl shadow-black/60 flex flex-col gap-1 motion-ios-popover">
                       <div className="p-1">
                         <input
                           type="text"
@@ -1428,7 +1441,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                   </button>
 
                   {menuColorAbierto && (
-                    <div className="fixed inset-x-4 bottom-4 md:absolute md:inset-x-auto md:bottom-auto md:top-[calc(100%+6px)] md:left-0 z-[220] md:w-60 max-w-[calc(100vw-32px)] p-2.5 rounded-xl bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] shadow-2xl shadow-black/60 space-y-2.5 animate-in fade-in zoom-in-95 duration-100">
+                    <div className="fixed inset-x-4 bottom-4 md:absolute md:inset-x-auto md:bottom-auto md:top-[calc(100%+6px)] md:left-0 z-[220] md:w-60 max-w-[calc(100vw-32px)] p-2.5 rounded-xl bg-[#0B1221]/95 border border-white/[0.08] shadow-2xl shadow-black/60 space-y-2.5 motion-ios-popover">
                       <div className="grid grid-cols-6 gap-1.5">
                         {PALETA_COLORES_CANONICA.map((col) => (
                           <button
@@ -2015,7 +2028,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                       {mencionActiva && (
                         <div
                           id="popover-autocompletado-menciones"
-                          className="fixed inset-x-4 bottom-20 md:absolute md:inset-x-3 md:bottom-auto md:top-full md:mt-1.5 z-[240] max-h-56 overflow-y-auto custom-scrollbar rounded-xl bg-[#0B1221]/95 backdrop-blur-xl border border-sky-500/35 shadow-2xl p-1.5 space-y-0.5"
+                          className="fixed inset-x-4 bottom-20 md:absolute md:inset-x-3 md:bottom-auto md:top-full md:mt-1.5 z-[240] max-h-56 overflow-y-auto custom-scrollbar rounded-xl bg-[#0B1221]/95 border border-sky-500/35 shadow-2xl p-1.5 space-y-0.5"
                         >
                           <div className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center justify-between">
                             <span>Vincular entidad (@{mencionActiva.query})</span>
@@ -2375,7 +2388,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                           </button>
 
                           {menuMonedaAbierto && (
-                            <div className="absolute bottom-[calc(100%+6px)] top-auto left-0 z-[150] p-1 rounded-xl bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] shadow-2xl flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100">
+                            <div className="absolute bottom-[calc(100%+6px)] top-auto left-0 z-[150] p-1 rounded-xl bg-[#0B1221]/95 border border-white/[0.08] shadow-2xl flex flex-col gap-0.5 motion-ios-popover">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2455,7 +2468,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                           </button>
 
                           {menuPrioridadAbierto && (
-                            <div className="absolute bottom-[calc(100%+6px)] top-auto left-0 z-[150] p-1 rounded-xl bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] shadow-2xl flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100">
+                            <div className="absolute bottom-[calc(100%+6px)] top-auto left-0 z-[150] p-1 rounded-xl bg-[#0B1221]/95 border border-white/[0.08] shadow-2xl flex flex-col gap-0.5 motion-ios-popover">
                               {(
                                 [
                                   { id: 'ALTA', label: 'Alta', dot: 'bg-rose-400' },
@@ -2576,7 +2589,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
 
                       {/* Segunda línea compacta si mostrarDetalleWishlist está activo o hay tienda/url */}
                       {(mostrarDetalleWishlist || tienda || urlReferencia) && (
-                        <div className="flex flex-wrap items-center gap-2 pt-1 animate-in fade-in duration-100">
+                        <div className="flex flex-wrap items-center gap-2 pt-1 motion-ios-backdrop">
                           <input
                             type="text"
                             value={tienda}
@@ -2647,7 +2660,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
               </div>
 
               {/* 5. PIE DE MODAL (.portal-surface) */}
-              <div className="shrink-0 bg-[#040711]/60 backdrop-blur-md px-5 py-3 border-t border-white/[0.06] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]">
+              <div className="shrink-0 bg-[#040711]/92 px-5 py-3 border-t border-white/[0.06] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]">
                 {/* Gestión de Etiquetas (#tags) en Chips Profundos */}
                 <div className="flex items-center gap-1.5 flex-wrap min-w-0 flex-1">
                   {etiquetasLista.map((tag) => (
@@ -2722,7 +2735,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
 
                     {/* Dropup Cobalt de Sugerencias de Etiquetas */}
                     {tagInputEnfocado && (sugerenciasTags.length > 0 || queryTagLimpia) && (
-                      <div className="absolute bottom-[calc(100%+8px)] left-0 z-[200] w-56 max-h-44 overflow-y-auto p-1 rounded-xl bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] shadow-2xl custom-scrollbar flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100">
+                      <div className="absolute bottom-[calc(100%+8px)] left-0 z-[200] w-56 max-h-44 overflow-y-auto p-1 rounded-xl bg-[#0B1221]/95 border border-white/[0.08] shadow-2xl custom-scrollbar flex flex-col gap-0.5 motion-ios-popover">
                         {sugerenciasTags.map((tag, idx) => {
                           const esActiva = idx === sugerenciaActivaIdx;
                           return (
@@ -2788,27 +2801,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                 </div>
               </div>
             </form>
-          </motion.div>
-
-          {/* Modal de Gestión de Vínculos de Entidades */}
-          <ModalVincularEntidades
-            isOpen={modalVincularAbierto}
-            onClose={() => setModalVincularAbierto(false)}
-            enlacesActuales={enlacesEntidades}
-            onGuardarEnlaces={(nuevos) => setEnlacesEntidades(nuevos)}
-            notaId={nota?.id}
-          />
-
-          {/* Lightbox Táctil de Adjuntos */}
-          <LightboxAdjuntoModal
-            isOpen={indiceLightbox !== null}
-            adjuntos={adjuntos}
-            indiceInicial={indiceLightbox ?? 0}
-            onClose={() => setIndiceLightbox(null)}
-            onEliminar={handleEliminarAdjunto}
-          />
-        </div>,
-        document.body
-      )
-    : null;
+      </div>
+    </ModalMotionShell>
+  );
 };

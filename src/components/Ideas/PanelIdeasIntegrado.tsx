@@ -534,7 +534,7 @@ export const PanelIdeasIntegrado: React.FC<PanelIdeasIntegradoProps> = ({
               return (
                 <article
                   key={idea.id}
-                  className="portal-surface rounded-2xl bg-[#0D1526] border border-slate-800/40 p-3.5 sm:p-4 space-y-3 transition-transform duration-150"
+                  className="portal-surface cv-auto-tall rounded-2xl bg-[#0D1526] border border-slate-800/40 p-3.5 sm:p-4 space-y-3 transition-transform duration-150"
                 >
                   {/* Fila Superior: Código + Estado + Fecha */}
                   <div className="flex items-center justify-between gap-2 flex-wrap">

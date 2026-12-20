@@ -581,7 +581,28 @@ function createWindow() {
     }
   }
 
-  // Soporte de IPC nativo para expandir/contraer dinámicamente el factor de forma con memoria de bounds (REQ-DESKTOP-16 Paso 1)
+  // Soporte de IPC nativo para expandir/contraer dinámicamente el factor de forma con memoria de bounds (REQ-DESKTOP-16 Paso 1 / REQ-FLUIDEZ-05)
+  let isMorphing = false;
+
+  const aplicarBoundsSeguros = (win, targetBounds) => {
+    const rounded = {
+      x: Math.round(targetBounds.x),
+      y: Math.round(targetBounds.y),
+      width: Math.round(targetBounds.width),
+      height: Math.round(targetBounds.height)
+    };
+    const actual = win.getBounds();
+    const boundsChanged =
+      Math.round(actual.x) !== rounded.x ||
+      Math.round(actual.y) !== rounded.y ||
+      Math.round(actual.width) !== rounded.width ||
+      Math.round(actual.height) !== rounded.height;
+    if (boundsChanged) {
+      win.setBounds(rounded);
+    }
+    return rounded;
+  };
+
   ipcMain.on('widget-close', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.hide();
@@ -589,51 +610,65 @@ function createWindow() {
   });
 
   ipcMain.on('widget-expand', (event) => {
+    if (isMorphing) return;
     const win = BrowserWindow.fromWebContents(event.sender) || mainWindow || widgetWin;
-    if (win && !win.isDestroyed()) {
+    if (!win || win.isDestroyed()) return;
+    isMorphing = true;
+    try {
       isWidgetExpanded = true;
       const currentCapsuleBounds = win.getBounds();
-      currentBoundsMemory.capsule.x = currentCapsuleBounds.x;
-      currentBoundsMemory.capsule.y = currentCapsuleBounds.y;
+      currentBoundsMemory.capsule.x = Math.round(currentCapsuleBounds.x);
+      currentBoundsMemory.capsule.y = Math.round(currentCapsuleBounds.y);
 
-      const targetW = currentBoundsMemory.bento.width || 380;
-      const targetH = currentBoundsMemory.bento.height || 620;
+      const targetW = Math.round(currentBoundsMemory.bento.width || 380);
+      const targetH = Math.round(currentBoundsMemory.bento.height || 620);
 
       const validated = getValidatedCoordinates(currentCapsuleBounds.x, currentCapsuleBounds.y, targetW, targetH);
 
-      win.setResizable(true);
+      if (!win.isResizable()) {
+        win.setResizable(true);
+      }
       win.setMinimumSize(320, 450);
       win.setMaximumSize(1200, 1600);
-      win.setBounds(validated);
+      const applied = aplicarBoundsSeguros(win, validated);
       win.setSkipTaskbar(true);
 
-      currentBoundsMemory.bento.x = validated.x;
-      currentBoundsMemory.bento.y = validated.y;
+      currentBoundsMemory.bento.x = applied.x;
+      currentBoundsMemory.bento.y = applied.y;
       scheduleSaveBounds();
+    } finally {
+      isMorphing = false;
     }
   });
 
   ipcMain.on('widget-collapse', (event) => {
+    if (isMorphing) return;
     const win = BrowserWindow.fromWebContents(event.sender) || mainWindow || widgetWin;
-    if (win && !win.isDestroyed()) {
+    if (!win || win.isDestroyed()) return;
+    isMorphing = true;
+    try {
       isWidgetExpanded = false;
       const currentBentoBounds = win.getBounds();
-      currentBoundsMemory.bento.x = currentBentoBounds.x;
-      currentBoundsMemory.bento.y = currentBentoBounds.y;
-      currentBoundsMemory.bento.width = currentBentoBounds.width;
-      currentBoundsMemory.bento.height = currentBentoBounds.height;
+      currentBoundsMemory.bento.x = Math.round(currentBentoBounds.x);
+      currentBoundsMemory.bento.y = Math.round(currentBentoBounds.y);
+      currentBoundsMemory.bento.width = Math.round(currentBentoBounds.width);
+      currentBoundsMemory.bento.height = Math.round(currentBentoBounds.height);
 
       const validated = getValidatedCoordinates(currentBentoBounds.x, currentBentoBounds.y, 320, 44);
 
-      win.setResizable(false);
+      if (win.isResizable()) {
+        win.setResizable(false);
+      }
       win.setMinimumSize(320, 44);
       win.setMaximumSize(420, 44);
-      win.setBounds(validated);
+      const applied = aplicarBoundsSeguros(win, validated);
       win.setSkipTaskbar(true);
 
-      currentBoundsMemory.capsule.x = validated.x;
-      currentBoundsMemory.capsule.y = validated.y;
+      currentBoundsMemory.capsule.x = applied.x;
+      currentBoundsMemory.capsule.y = applied.y;
       scheduleSaveBounds();
+    } finally {
+      isMorphing = false;
     }
   });
 }
