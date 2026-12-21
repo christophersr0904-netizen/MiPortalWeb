@@ -86,6 +86,16 @@ interface GastoWizItem {
   categoria: string;
 }
 
+const bloquearTeclasNoNumericasPositivas = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  if (['-', '+', 'e', 'E'].includes(e.key)) {
+    e.preventDefault();
+  }
+};
+
+const OPCIONES_ESTADO_PROYECTO_CREACION = OPCIONES_ESTADO_PROYECTO.filter(
+  (o) => o.valor === '01_Backlog' || o.valor === '02_Planificado'
+);
+
 export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
   abierto,
   onCerrar,
@@ -103,7 +113,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
   const [codigoProyecto, setCodigoProyecto] = useState('');
   const [nombreProyecto, setNombreProyecto] = useState('');
   const [descripcion, setDescripcion] = useState('');
-  const [estadoProyecto, setEstadoProyecto] = useState('02_Planificado');
+  const [estadoProyecto, setEstadoProyecto] = useState('01_Backlog');
   const [estadoPartida, setEstadoPartida] = useState('Cero Absoluto (Greenfield)');
   const [perfilEjecutor, setPerfilEjecutor] = useState('Ejecutor Directo');
   const [recursosMateriales, setRecursosMateriales] = useState('');
@@ -196,7 +206,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
             setCodigoProyecto(proy.codigo_legado || '');
             setNombreProyecto(proy.nombre_proyecto || '');
             setDescripcion(proy.descripcion || '');
-            setEstadoProyecto(proy.estado_proyecto || '02_Planificado');
+            setEstadoProyecto(proy.estado_proyecto || '01_Backlog');
             setTipoIniciativa(proy.tipo_iniciativa || 'Hogar / Construcción');
             setMagnitudComplejidad(proy.magnitud_complejidad || 'Medium');
             setArquetipoProyecto(proy.arquetipo_proyecto || '1_Infraestructura');
@@ -292,7 +302,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
         setFechaFinPlan('');
         setNombreProyecto(initialNombre?.trim() || '');
         setDescripcion(initialDescripcion?.trim() || '');
-        setEstadoProyecto('02_Planificado');
+        setEstadoProyecto('01_Backlog');
         setEstadoPartida('Cero Absoluto (Greenfield)');
         setPerfilEjecutor('Ejecutor Directo');
         setRecursosMateriales('');
@@ -489,7 +499,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
     try {
       const nowIso = new Date().toISOString();
       const hoyLocal = formatFechaIsoLocal(new Date());
-      const presNum = parseFloat(presupuestoTope) || 0;
+      const presNum = Math.max(0, parseFloat(presupuestoTope) || 0);
 
       // MODO EDICIÓN
       if (proyectoAEditarId) {
@@ -1084,23 +1094,22 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
               </div>
 
               <div className="bg-[#0D1526] rounded-2xl border border-slate-800/80 p-5 shadow-2xs space-y-4">
-                {/* Código PRO-XXX y Nombre del Proyecto */}
+                {/* Código PRO-XXX (solo lectura informativo) y Nombre del Proyecto */}
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
-                      <label className="font-bold text-slate-200 flex items-center gap-1.5">
+                      <span className="font-bold text-slate-200 flex items-center gap-1.5">
                         <span>Código</span>
-                      </label>
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono tabular-nums font-bold bg-sky-500/10 text-sky-400 border border-sky-500/30">
-                        PRO-XXX
                       </span>
                     </div>
-                    <input
-                      type="text"
-                      readOnly
-                      value={codigoProyecto || 'PRO-XXX'}
-                      className="w-full border border-slate-800 bg-[#040711] rounded-xl p-2.5 font-mono font-bold text-xs text-sky-400 outline-none select-all"
-                    />
+                    <div className="w-full rounded-xl border border-slate-800/40 bg-[#040711]/50 px-3 py-2.5 flex items-center justify-between cursor-default">
+                      <span className="font-mono tabular-nums text-xs font-semibold text-sky-400/90 select-all">
+                        {codigoProyecto || 'PRO-XXX'}
+                      </span>
+                      <span className="text-[10px] uppercase tracking-wider text-slate-500">
+                        Auto
+                      </span>
+                    </div>
                   </div>
                   <div className="sm:col-span-3">
                     <div className="flex items-center justify-between mb-1.5">
@@ -1354,7 +1363,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
                     label="Estado del Proyecto"
                     valor={estadoProyecto}
                     onChange={(val) => setEstadoProyecto(val)}
-                    opciones={OPCIONES_ESTADO_PROYECTO}
+                    opciones={proyectoAEditarId ? OPCIONES_ESTADO_PROYECTO : OPCIONES_ESTADO_PROYECTO_CREACION}
                   />
                 </div>
 
@@ -1392,9 +1401,17 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
                       </span>
                       <input
                         type="number"
+                        min="0"
                         step="0.01"
+                        inputMode="decimal"
                         value={presupuestoTope}
-                        onChange={(e) => setPresupuestoTope(e.target.value)}
+                        onKeyDown={bloquearTeclasNoNumericasPositivas}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === '' || (!raw.startsWith('-') && Number(raw) >= 0)) {
+                            setPresupuestoTope(raw);
+                          }
+                        }}
                         placeholder="0.00"
                         className="w-full border border-slate-800 bg-slate-900/60 rounded-xl py-2 pl-9 pr-3 font-mono tabular-nums text-slate-100 font-bold text-xs outline-none focus:border-sky-500"
                       />
@@ -1527,11 +1544,16 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
                         <span className="text-[10px] text-slate-400">Peso %:</span>
                         <input
                           type="number"
+                          min="0"
+                          max="100"
+                          inputMode="decimal"
                           value={h.pesoPct}
+                          onKeyDown={bloquearTeclasNoNumericasPositivas}
                           onChange={(e) => {
-                            const copy = [...hitosWiz];
-                            copy[idx].pesoPct = Number(e.target.value);
-                            setHitosWiz(copy);
+                            const val = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+                            setHitosWiz((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, pesoPct: val } : item))
+                            );
                           }}
                           className="w-16 p-1 rounded bg-[#040711] border border-slate-800 text-center font-mono tabular-nums font-bold text-xs text-slate-100 outline-none focus:border-sky-500"
                         />
@@ -1603,11 +1625,15 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
                         <span className="text-[10px] text-slate-400">Horas:</span>
                         <input
                           type="number"
+                          min="0"
+                          inputMode="decimal"
                           value={t.horasEstimadas}
+                          onKeyDown={bloquearTeclasNoNumericasPositivas}
                           onChange={(e) => {
-                            const copy = [...tareasWiz];
-                            copy[idx].horasEstimadas = Number(e.target.value);
-                            setTareasWiz(copy);
+                            const val = Math.max(0, Number(e.target.value) || 0);
+                            setTareasWiz((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, horasEstimadas: val } : item))
+                            );
                           }}
                           className="w-14 p-1 rounded bg-[#040711] border border-slate-800 text-center font-mono tabular-nums font-bold text-xs text-slate-100 outline-none focus:border-sky-500"
                         />
@@ -1679,11 +1705,16 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
                         <span className="text-[10px] text-slate-400">Monto:</span>
                         <input
                           type="number"
+                          min="0"
+                          step="0.01"
+                          inputMode="decimal"
                           value={g.monto}
+                          onKeyDown={bloquearTeclasNoNumericasPositivas}
                           onChange={(e) => {
-                            const copy = [...gastosWiz];
-                            copy[idx].monto = Number(e.target.value);
-                            setGastosWiz(copy);
+                            const val = Math.max(0, Number(e.target.value) || 0);
+                            setGastosWiz((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, monto: val } : item))
+                            );
                           }}
                           className="w-20 p-1 rounded bg-[#040711] border border-slate-800 text-center font-mono tabular-nums font-bold text-xs text-slate-100 outline-none focus:border-sky-500"
                         />

@@ -873,15 +873,25 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                               type="number"
                               step="0.01"
                               min="0"
+                              inputMode="decimal"
                               value={gastoMonto}
+                              onKeyDown={(e) => {
+                                if (['-', '+', 'e', 'E'].includes(e.key)) {
+                                  e.preventDefault();
+                                }
+                              }}
                               onChange={(e) => {
-                                setGastoMonto(e.target.value);
-                                const val = parseFloat(e.target.value) || 0;
+                                const raw = e.target.value;
+                                if (raw !== '' && (raw.startsWith('-') || Number(raw) < 0)) {
+                                  return;
+                                }
+                                setGastoMonto(raw);
+                                const val = Math.max(0, parseFloat(raw) || 0);
                                 const tc = gastoMoneda === 'USD' ? 3.75 : gastoMoneda === 'EUR' ? 4.10 : 1.0;
                                 setCostoRealPen(Number((val * tc).toFixed(2)));
                               }}
                               placeholder="0.00"
-                              className="w-full pl-9 pr-3 py-1.5 border border-slate-800 rounded-lg bg-[#040711] font-mono font-bold text-base text-emerald-300 outline-none focus:border-emerald-500/50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                              className="w-full pl-9 pr-3 py-1.5 border border-slate-800 rounded-lg bg-[#040711] font-mono font-bold text-base text-emerald-300 outline-none focus:border-emerald-500/50"
                             />
                           </div>
                         </div>
