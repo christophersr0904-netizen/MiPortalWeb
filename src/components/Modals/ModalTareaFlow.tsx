@@ -169,7 +169,7 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
       id="modal-tarea-flow"
       cardId="modal-tarea-flow-card"
       backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
-      cardClassName="w-full max-w-5xl h-[100dvh] md:h-auto md:max-h-[88vh] flex flex-col rounded-none md:rounded-2xl border border-slate-800/80 bg-[#0D1526] shadow-2xl relative overflow-hidden"
+      cardClassName="w-full max-w-5xl h-[100dvh] md:h-auto md:max-h-[88vh] flex flex-col rounded-none md:rounded-2xl border border-slate-800/80 bg-[#0D1526] shadow-cobalt-3 relative overflow-hidden"
       portalSiblings={
         <ModalDoDAdvertencia
           isOpen={Boolean(dodAdvertenciaModal)}
@@ -192,7 +192,7 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                 type="button"
                 id="task-flow-badge-id"
                 onClick={handleCopiarCodigo}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-700/70 hover:border-sky-500/50 text-slate-200 text-[11px] font-mono tabular-nums font-bold tracking-wider transition-[transform,colors] duration-150 cursor-pointer active:scale-95 shrink-0 select-none shadow-2xs"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-700/70 hover:border-sky-500/50 text-slate-200 text-[11px] font-mono tabular-nums font-bold tracking-wider transition-[transform,color,background-color,border-color] duration-150 cursor-pointer active:scale-95 shrink-0 select-none shadow-2xs"
                 title="Clic para copiar código de tarea"
               >
                 {copiado ? (
@@ -214,7 +214,7 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                   type="button"
                   id="task-flow-estado-badge"
                   onClick={() => setMenuEstadoAbierto((prev) => !prev)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-lg border transition-[transform,colors] duration-150 cursor-pointer select-none active:scale-95 ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-lg border transition-[transform,color,background-color,border-color] duration-150 cursor-pointer select-none active:scale-95 ${
                     estadoActualConfig?.color || 'bg-slate-900/80 border-slate-800 text-slate-300'
                   }`}
                   title="Cambiar estado de la tarea"
@@ -225,7 +225,7 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                 </button>
 
                 {menuEstadoAbierto && (
-                  <div className="motion-ios-popover absolute top-[calc(100%+6px)] left-0 z-50 p-1 rounded-xl bg-[#0D1526] border border-slate-700 shadow-2xl min-w-[150px] space-y-0.5">
+                  <div className="motion-ios-popover absolute top-[calc(100%+6px)] left-0 z-50 p-1 rounded-xl bg-[#0D1526] border border-slate-700 shadow-cobalt-3 min-w-[150px] space-y-0.5">
                     {OPCIONES_ESTADO.map((opt) => {
                       const esSel = estado === opt.id;
                       const IconC = opt.icon;
@@ -270,7 +270,8 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
             <button
               type="button"
               onClick={onClose}
-              className="min-w-[36px] min-h-[36px] p-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800/80 flex items-center justify-center transition-colors cursor-pointer shrink-0 ml-auto"
+              aria-label="Cerrar modal de tarea"
+              className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] p-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800/80 flex items-center justify-center transition-colors cursor-pointer shrink-0 ml-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
               title="Cerrar ventana (Esc)"
             >
               <X className="w-4 h-4" />
@@ -430,7 +431,8 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                               <button
                                 type="button"
                                 onClick={() => toggleSubtareaCompletado(sub, idx)}
-                                className={`w-5 h-5 rounded-md flex items-center justify-center border transition-[transform,colors] duration-150 cursor-pointer shrink-0 active:scale-95 ${
+                                aria-label={sub.completado ? `Marcar paso ${idx + 1} como incompleto` : `Marcar paso ${idx + 1} como completado`}
+                                className={`w-5 h-5 rounded-md flex items-center justify-center border transition-[transform,color,background-color,border-color] duration-150 cursor-pointer shrink-0 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 ${
                                   sub.completado
                                     ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.2)]'
                                     : 'border-slate-600 hover:border-emerald-400 bg-slate-900/80 text-transparent'
@@ -444,9 +446,9 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                             <span
                               className={`truncate ${
                                 sub.completado
-                                  ? 'line-through text-slate-500'
+                                  ? 'line-through text-slate-400'
                                   : estaBloqueado
-                                  ? 'text-slate-500'
+                                  ? 'text-slate-400'
                                   : 'text-slate-200'
                               }`}
                             >
@@ -457,7 +459,8 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                           <button
                             type="button"
                             onClick={() => eliminarSubtarea(sub.id)}
-                            className="opacity-90 sm:opacity-0 sm:group-hover:opacity-100 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1 text-slate-400 hover:text-rose-400 transition cursor-pointer flex items-center justify-center shrink-0"
+                            aria-label={`Eliminar paso ${idx + 1}`}
+                            className="opacity-90 sm:opacity-0 sm:group-hover:opacity-100 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1 text-slate-400 hover:text-rose-400 transition cursor-pointer flex items-center justify-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 rounded"
                             title="Eliminar paso"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -475,7 +478,7 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                     value={nuevoPasoTexto}
                     onChange={(e) => setNuevoPasoTexto(e.target.value)}
                     placeholder="Escribe el siguiente paso procedural y pulsa Enter..."
-                    className="flex-1 border border-slate-800 rounded-lg px-3 py-1.5 text-xs bg-[#040711] text-slate-200 placeholder:text-slate-500 outline-none focus:border-sky-500/50"
+                    className="flex-1 border border-slate-800 rounded-lg px-3 py-1.5 text-base sm:text-xs bg-[#040711] text-slate-200 placeholder:text-slate-400 outline-none focus:border-sky-500/50"
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
@@ -486,7 +489,8 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                   <button
                     type="button"
                     onClick={agregarSubtarea}
-                    className="h-8 px-3 rounded-lg bg-gradient-to-r from-sky-600 to-cyan-500 hover:from-sky-500 hover:to-cyan-400 text-white font-bold text-xs shadow-md shadow-sky-950/50 active:scale-95 transition-[transform,colors] duration-150 flex items-center gap-1.5 cursor-pointer shrink-0"
+                    aria-label="Agregar paso procedural"
+                    className="min-h-[36px] sm:h-8 px-3 rounded-lg bg-gradient-to-r from-sky-600 to-cyan-500 hover:from-sky-500 hover:to-cyan-400 text-white font-bold text-xs shadow-md shadow-sky-950/50 active:scale-95 transition-[transform,color,background-color,border-color] duration-150 flex items-center gap-1.5 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
                     title="Agregar paso procedural"
                   >
                     <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
@@ -946,27 +950,37 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                             .map((g) => {
                               const isSelected = gastoVinculadoCodigo === g.codigo_legado;
                               const montoMostrar = Number(g.monto_pen || g.monto_original || 0).toFixed(2);
+                              const seleccionarGasto = () => {
+                                if (isSelected) {
+                                  setGastoVinculadoCodigo('');
+                                  setGastoMonto('');
+                                  setCostoRealPen(0);
+                                } else {
+                                  setGastoVinculadoCodigo(g.codigo_legado || '');
+                                  const mVal = String(g.monto_original || g.monto_pen || '');
+                                  setGastoMonto(mVal);
+                                  setGastoMoneda((g.moneda_original as 'PEN' | 'USD' | 'EUR') || 'PEN');
+                                  setGastoCategoria(g.categoria_gasto || 'Operativo_Proyecto');
+                                  setGastoConcepto(g.descripcion_gasto || '');
+                                  const tc = g.moneda_original === 'USD' ? 3.75 : g.moneda_original === 'EUR' ? 4.10 : 1.0;
+                                  const valNum = parseFloat(mVal) || 0;
+                                  setCostoRealPen(g.monto_pen || Number((valNum * tc).toFixed(2)));
+                                }
+                              };
                               return (
                                 <div
                                   key={g.id}
-                                  onClick={() => {
-                                    if (isSelected) {
-                                      setGastoVinculadoCodigo('');
-                                      setGastoMonto('');
-                                      setCostoRealPen(0);
-                                    } else {
-                                      setGastoVinculadoCodigo(g.codigo_legado || '');
-                                      const mVal = String(g.monto_original || g.monto_pen || '');
-                                      setGastoMonto(mVal);
-                                      setGastoMoneda((g.moneda_original as 'PEN' | 'USD' | 'EUR') || 'PEN');
-                                      setGastoCategoria(g.categoria_gasto || 'Operativo_Proyecto');
-                                      setGastoConcepto(g.descripcion_gasto || '');
-                                      const tc = g.moneda_original === 'USD' ? 3.75 : g.moneda_original === 'EUR' ? 4.10 : 1.0;
-                                      const valNum = parseFloat(mVal) || 0;
-                                      setCostoRealPen(g.monto_pen || Number((valNum * tc).toFixed(2)));
+                                  role="button"
+                                  tabIndex={0}
+                                  aria-pressed={isSelected}
+                                  onClick={seleccionarGasto}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      seleccionarGasto();
                                     }
                                   }}
-                                  className={`p-2 rounded-xl flex items-center justify-between text-xs cursor-pointer border transition-colors duration-150 ${
+                                  className={`p-2 rounded-xl flex items-center justify-between text-xs cursor-pointer border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 ${
                                     isSelected
                                       ? 'bg-emerald-950/40 border-emerald-500/80 shadow-xs'
                                       : 'bg-[#040711] border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/40'
@@ -976,7 +990,7 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                                     <span className={`w-2 h-2 rounded-full shrink-0 ${isSelected ? 'bg-emerald-400' : 'bg-slate-600'}`} />
                                     <div className="min-w-0 flex-1">
                                       <div className="flex items-center gap-1.5">
-                                        <span className="font-mono font-bold text-[10px] text-sky-400 bg-sky-950/50 px-1 py-0.2 rounded border border-sky-800/40 shrink-0">
+                                        <span className="font-mono font-bold text-[10px] text-sky-400 bg-sky-950/50 px-1 py-0.5 rounded border border-sky-800/40 shrink-0">
                                           {g.codigo_legado}
                                         </span>
                                         <span className="font-medium text-slate-200 truncate text-[11px]">
@@ -1004,7 +1018,7 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
         )}
 
         {/* 3. PIE DE DIÁLOGO / FOOTER */}
-        <div className="shrink-0 px-5 sm:px-6 py-3 border-t border-slate-800/80 bg-[#0A101D] flex items-center justify-between gap-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]">
+        <div className="shrink-0 px-4 sm:px-6 py-3 border-t border-slate-800/80 bg-[#0A101D] flex flex-wrap items-center justify-between gap-2 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]">
           {/* Izquierda: Eliminar / Archivar */}
           <div className="flex items-center gap-2">
             {tareaId && (
@@ -1012,7 +1026,8 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
                 <button
                   type="button"
                   onClick={handleEliminar}
-                  className="px-2.5 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+                  aria-label="Eliminar tarea permanentemente"
+                  className="min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-0 px-2.5 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/60"
                   title="Eliminar tarea permanentemente"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -1021,8 +1036,10 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
 
                 <button
                   type="button"
+                  disabled={isSaving}
                   onClick={handleArchivar}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+                  aria-label="Archivar tarea en bóveda"
+                  className="min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
                   title="Mover a bóveda de archivados"
                 >
                   <Archive className="w-3.5 h-3.5" />
@@ -1033,11 +1050,11 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
           </div>
 
           {/* Derecha: Cancelar + Guardar */}
-          <div className="flex items-center gap-3 ml-auto">
+          <div className="flex items-center gap-2 sm:gap-3 ml-auto">
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition cursor-pointer"
+              className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
             >
               Cancelar
             </button>
@@ -1045,7 +1062,7 @@ export const ModalTareaFlow: React.FC<ModalTareaFlowProps> = (props) => {
               type="button"
               disabled={isSaving}
               onClick={() => void handleGuardar()}
-              className="h-10 px-5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 shadow-[0_0_20px_rgba(56,189,248,0.25)] hover:shadow-[0_0_25px_rgba(56,189,248,0.4)] active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed disabled:active:scale-100 transition-[transform,box-shadow,opacity] duration-150 flex items-center justify-center cursor-pointer"
+              className="min-h-[44px] sm:h-10 px-4 sm:px-5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 shadow-[0_0_20px_rgba(56,189,248,0.25)] hover:shadow-[0_0_25px_rgba(56,189,248,0.4)] active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed disabled:active:scale-100 transition-[transform,box-shadow,opacity] duration-150 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
             >
               {isSaving ? (
                 <>

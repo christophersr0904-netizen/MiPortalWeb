@@ -1,4 +1,4 @@
-import React, { memo, useState, useRef, useEffect } from 'react';
+import React, { memo, useState, useRef, useEffect, useMemo } from 'react';
 import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { AnimatePresence, motion, type PanInfo } from 'motion/react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -104,6 +104,99 @@ export interface TarjetaTareaKanbanProps {
   onConvertirAIdea?: (tar: CanonicalTarea) => void;
 }
 
+interface SubtareasInlineListaProps {
+  tareaId: string;
+  codigoLegado: string;
+  subsFallback: SubtareaPaso[];
+}
+
+/**
+ * Subcomponente perezoso de subtareas inline (REQ-KANBAN-16).
+ * Montado exclusivamente cuando `subtareasExpandidas === true` para mantener
+ * 0 suscripciones `useLiveQuery` activas en tarjetas colapsadas.
+ */
+const SubtareasInlineLista: React.FC<SubtareasInlineListaProps> = memo(
+  ({ tareaId, codigoLegado, subsFallback }) => {
+    const subtareasInlineLive = useLiveQuery<SubtareaPaso[]>(async () => {
+      const llaves = Array.from(new Set([tareaId, codigoLegado].filter(Boolean)));
+      if (llaves.length === 0) return [];
+      const whereClause = db.subtareas_pasos.where('id_padre_vinculado');
+      return whereClause.anyOf(llaves).sortBy('numero_paso');
+    }, [tareaId, codigoLegado]);
+
+    const listaOrdenada = useMemo(
+      () =>
+        subtareasInlineLive ??
+        [...subsFallback].sort((a, b) => (a.numero_paso || 0) - (b.numero_paso || 0)),
+      [subtareasInlineLive, subsFallback]
+    );
+
+    const handleToggleSubtareaInline = async (sub: SubtareaPaso) => {
+      triggerHaptic('light');
+      const nuevoCompletado = !sub.completado;
+      try {
+        await db.subtareas_pasos.update(sub.id, {
+          completado: nuevoCompletado,
+          fecha_completado: nuevoCompletado ? new Date().toISOString() : undefined,
+          updated_at: new Date().toISOString(),
+          sync_status: 'pending'
+        });
+        void syncManager.syncPendingRecords().catch(() => {});
+      } catch (err) {
+        console.error(
+          '[TarjetaTareaKanban] Error al actualizar subtarea inline:',
+          import.meta.env.DEV ? err : err instanceof Error ? err.message : 'Error interno'
+        );
+      }
+    };
+
+    return (
+      <motion.div
+        key="inline-subtareas"
+        initial={{ opacity: 0, y: -4 }}
+        animate={{ opacity: 1, y: 0, transition: { duration: DURATION_MICRO, ease: EASE_IOS } }}
+        exit={{ opacity: 0, y: -4, transition: { duration: 0.11, ease: EASE_IOS_EXIT } }}
+        onClick={(e) => e.stopPropagation()}
+        className="pt-2 border-t border-slate-800/60 space-y-1 will-change-[transform,opacity]"
+      >
+        {listaOrdenada.map((sub, idx) => (
+          <button
+            key={sub.id}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleToggleSubtareaInline(sub);
+            }}
+            className="min-h-[36px] w-full px-2 py-1 rounded-lg bg-[#040711]/60 hover:bg-slate-900/80 border border-slate-800/60 flex items-center gap-2 text-left transition-colors cursor-pointer active:scale-[0.99]"
+          >
+            <span
+              className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+                sub.completado
+                  ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400'
+                  : 'border-slate-600 bg-slate-900/80 text-transparent'
+              }`}
+            >
+              {sub.completado && <Check className="w-3 h-3" strokeWidth={2.25} aria-hidden="true" />}
+            </span>
+            <span className="font-mono tabular-nums text-[10px] text-slate-400 shrink-0">
+              #{idx + 1}
+            </span>
+            <span
+              className={`text-xs leading-snug truncate ${
+                sub.completado ? 'line-through text-slate-400' : 'text-slate-200'
+              }`}
+            >
+              {sub.descripcion_paso}
+            </span>
+          </button>
+        ))}
+      </motion.div>
+    );
+  }
+);
+
+SubtareasInlineLista.displayName = 'SubtareasInlineLista';
+
 const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
   tar,
   colId,
@@ -145,16 +238,6 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
   const menuRef = useRef<HTMLDivElement>(null);
   const swipeRecienteRef = useRef(false);
 
-  // Suscripción perezosa a subtareas solo cuando la tarjeta está expandida inline (REQ-KANBAN-05)
-  const subtareasInlineLive = useLiveQuery<SubtareaPaso[] | null>(async () => {
-    if (!subtareasExpandidas) return null;
-    const llaves = Array.from(new Set([tar.id, tar.codigo_legado].filter(Boolean)));
-    if (llaves.length === 0) return [];
-    const whereClause = db.subtareas_pasos.where('id_padre_vinculado');
-    const items = await whereClause.anyOf(llaves).sortBy('numero_paso');
-    return items;
-  }, [subtareasExpandidas, tar.id, tar.codigo_legado]);
-
   useEffect(() => {
     if (!menuAbierto && !sheetEstadoAbierto && !sheetAccionesAbierto) return;
     const handleClickFuera = (e: MouseEvent) => {
@@ -183,29 +266,24 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
     };
   }, [menuAbierto, sheetEstadoAbierto, sheetAccionesAbierto]);
 
-  // Subtareas y porcentaje de avance
-  const listaSubtareasOrdenada =
-    subtareasInlineLive ??
-    [...subsTarea].sort((a, b) => (a.numero_paso || 0) - (b.numero_paso || 0));
-  const totalSubs = listaSubtareasOrdenada.length;
-  const completadasSubs = listaSubtareasOrdenada.filter((s) => s.completado).length;
+  // Subtareas y porcentaje de avance (alimentado por el LiveQuery consolidado del tablero)
+  const totalSubs = subsTarea.length;
+  const completadasSubs = useMemo(
+    () => subsTarea.filter((s) => s.completado).length,
+    [subsTarea]
+  );
   const pctSubs = totalSubs > 0 ? Math.round((completadasSubs / totalSubs) * 100) : 0;
 
-  const handleToggleSubtareaInline = async (sub: SubtareaPaso) => {
-    triggerHaptic('light');
-    const nuevoCompletado = !sub.completado;
-    try {
-      await db.subtareas_pasos.update(sub.id, {
-        completado: nuevoCompletado,
-        fecha_completado: nuevoCompletado ? new Date().toISOString() : undefined,
-        updated_at: new Date().toISOString(),
-        sync_status: 'pending'
-      });
-      void syncManager.syncPendingRecords().catch(() => {});
-    } catch (err) {
-      console.error('[TarjetaTareaKanban] Error al actualizar subtarea inline:', err);
-    }
-  };
+  const swipeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (swipeTimerRef.current !== null) {
+        clearTimeout(swipeTimerRef.current);
+        swipeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const esPointerFino =
     typeof window !== 'undefined' &&
@@ -220,7 +298,9 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
       const siguiente = SIGUIENTE_ESTADO_LOGICO[colId];
       if (siguiente) {
         swipeRecienteRef.current = true;
-        window.setTimeout(() => {
+        if (swipeTimerRef.current !== null) clearTimeout(swipeTimerRef.current);
+        swipeTimerRef.current = setTimeout(() => {
+          swipeTimerRef.current = null;
           swipeRecienteRef.current = false;
         }, 250);
         triggerHaptic('medium');
@@ -228,7 +308,9 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
       }
     } else if (info.offset.x < -72) {
       swipeRecienteRef.current = true;
-      window.setTimeout(() => {
+      if (swipeTimerRef.current !== null) clearTimeout(swipeTimerRef.current);
+      swipeTimerRef.current = setTimeout(() => {
+        swipeTimerRef.current = null;
         swipeRecienteRef.current = false;
       }, 250);
       triggerHaptic('light');
@@ -746,49 +828,14 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
         )}
       </div>
 
-      {/* Checklist Inline de Subtareas Expandible (REQ-KANBAN-05) */}
+      {/* Checklist Inline de Subtareas Expandible (REQ-KANBAN-05 / REQ-KANBAN-16 perezoso) */}
       <AnimatePresence initial={false}>
         {subtareasExpandidas && totalSubs > 0 && (
-          <motion.div
-            key="inline-subtareas"
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0, transition: { duration: DURATION_MICRO, ease: EASE_IOS } }}
-            exit={{ opacity: 0, y: -4, transition: { duration: 0.11, ease: EASE_IOS_EXIT } }}
-            onClick={(e) => e.stopPropagation()}
-            className="pt-2 border-t border-slate-800/60 space-y-1 will-change-[transform,opacity]"
-          >
-            {listaSubtareasOrdenada.map((sub, idx) => (
-              <button
-                key={sub.id}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleToggleSubtareaInline(sub);
-                }}
-                className="min-h-[36px] w-full px-2 py-1 rounded-lg bg-[#040711]/60 hover:bg-slate-900/80 border border-slate-800/60 flex items-center gap-2 text-left transition-colors cursor-pointer active:scale-[0.99]"
-              >
-                <span
-                  className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
-                    sub.completado
-                      ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400'
-                      : 'border-slate-600 bg-slate-900/80 text-transparent'
-                  }`}
-                >
-                  {sub.completado && <Check className="w-3 h-3" strokeWidth={2.25} aria-hidden="true" />}
-                </span>
-                <span className="font-mono tabular-nums text-[10px] text-slate-500 shrink-0">
-                  #{idx + 1}
-                </span>
-                <span
-                  className={`text-xs leading-snug truncate ${
-                    sub.completado ? 'line-through text-slate-500' : 'text-slate-200'
-                  }`}
-                >
-                  {sub.descripcion_paso}
-                </span>
-              </button>
-            ))}
-          </motion.div>
+          <SubtareasInlineLista
+            tareaId={tar.id}
+            codigoLegado={tar.codigo_legado}
+            subsFallback={subsTarea}
+          />
         )}
       </AnimatePresence>
 
@@ -798,7 +845,7 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
           <button
             type="button"
             onClick={() => onMoverTareaAEstado(tar, '02_Por_Hacer')}
-            className="w-full h-8 md:h-7 px-2.5 rounded-lg bg-[#040711]/50 hover:bg-sky-500/15 border border-slate-800/80 hover:border-sky-500/40 text-slate-200 hover:text-sky-300 font-sans text-xs md:text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition"
+            className="w-full min-h-[36px] md:min-h-[28px] md:h-7 px-2.5 rounded-lg bg-[#040711]/50 hover:bg-sky-500/15 border border-slate-800/80 hover:border-sky-500/40 text-slate-200 hover:text-sky-300 font-sans text-xs md:text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
             title="Mover a Por Hacer"
           >
             <span>Por Hacer</span>
@@ -811,7 +858,7 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
             <button
               type="button"
               onClick={() => onMoverTareaAEstado(tar, '01_Backlog')}
-              className="w-8 h-8 md:w-7 md:h-7 shrink-0 rounded-lg bg-[#040711]/50 hover:bg-slate-800/70 border border-slate-800/80 hover:border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition"
+              className="w-9 h-9 md:w-7 md:h-7 shrink-0 rounded-lg bg-[#040711]/50 hover:bg-slate-800/70 border border-slate-800/80 hover:border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
               title="Retroceder a Backlog"
               aria-label="Retroceder a Backlog"
             >
@@ -820,7 +867,7 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
             <button
               type="button"
               onClick={() => onMoverTareaAEstado(tar, '03_En_Proceso')}
-              className="flex-1 h-8 md:h-7 px-2.5 rounded-lg bg-[#040711]/50 hover:bg-amber-500/15 border border-slate-800/80 hover:border-amber-500/40 text-slate-200 hover:text-amber-300 font-sans text-xs md:text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition"
+              className="flex-1 min-h-[36px] md:min-h-[28px] md:h-7 px-2.5 rounded-lg bg-[#040711]/50 hover:bg-amber-500/15 border border-slate-800/80 hover:border-amber-500/40 text-slate-200 hover:text-amber-300 font-sans text-xs md:text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
               title="Iniciar tarea (Mover a En Proceso)"
             >
               <span>Iniciar</span>
@@ -833,7 +880,7 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
                   e.stopPropagation();
                   onIniciarPomodoro(tar);
                 }}
-                className={`min-h-[32px] px-2 rounded-lg border font-sans text-[11px] font-medium inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer active:scale-95 transition ${
+                className={`min-h-[36px] md:min-h-[28px] px-2.5 md:px-2 rounded-lg border font-sans text-[11px] font-medium inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 ${
                   pomodoroActivoEnEstaTarjeta
                     ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
                     : 'bg-[#040711]/50 hover:bg-sky-500/15 border-slate-800/80 hover:border-sky-500/40 text-slate-300 hover:text-sky-300'
@@ -859,7 +906,7 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
             <button
               type="button"
               onClick={() => onMoverTareaAEstado(tar, '02_Por_Hacer')}
-              className="w-8 h-8 md:w-7 md:h-7 shrink-0 rounded-lg bg-[#040711]/50 hover:bg-slate-800/70 border border-slate-800/80 hover:border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition"
+              className="w-9 h-9 md:w-7 md:h-7 shrink-0 rounded-lg bg-[#040711]/50 hover:bg-slate-800/70 border border-slate-800/80 hover:border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
               title="Retroceder a Por Hacer"
               aria-label="Retroceder a Por Hacer"
             >
@@ -872,7 +919,7 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
                   e.stopPropagation();
                   onIniciarPomodoro(tar);
                 }}
-                className={`min-h-[32px] px-2 rounded-lg border font-sans text-[11px] font-medium inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer active:scale-95 transition ${
+                className={`min-h-[36px] md:min-h-[28px] px-2.5 md:px-2 rounded-lg border font-sans text-[11px] font-medium inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 ${
                   pomodoroActivoEnEstaTarjeta
                     ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
                     : 'bg-[#040711]/50 hover:bg-sky-500/15 border-slate-800/80 hover:border-sky-500/40 text-slate-300 hover:text-sky-300'
@@ -893,7 +940,7 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
             <button
               type="button"
               onClick={() => onMoverTareaAEstado(tar, '04_Completado')}
-              className="flex-1 h-8 md:h-7 px-2.5 rounded-lg bg-[#040711]/50 hover:bg-emerald-500/15 border border-slate-800/80 hover:border-emerald-500/40 text-slate-200 hover:text-emerald-300 font-sans text-xs md:text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition"
+              className="flex-1 min-h-[36px] md:min-h-[28px] md:h-7 px-2.5 rounded-lg bg-[#040711]/50 hover:bg-emerald-500/15 border border-slate-800/80 hover:border-emerald-500/40 text-slate-200 hover:text-emerald-300 font-sans text-xs md:text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
               title="Finalizar tarea (Mover a Completado)"
             >
               <span>Completar</span>
@@ -906,7 +953,7 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
           <button
             type="button"
             onClick={() => onMoverTareaAEstado(tar, '03_En_Proceso')}
-            className="w-full h-8 md:h-7 px-2.5 rounded-lg bg-[#040711]/50 hover:bg-amber-500/10 border border-slate-800/80 hover:border-amber-500/40 text-slate-300 hover:text-amber-300 font-sans text-xs md:text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition"
+            className="w-full min-h-[36px] md:min-h-[28px] md:h-7 px-2.5 rounded-lg bg-[#040711]/50 hover:bg-amber-500/10 border border-slate-800/80 hover:border-amber-500/40 text-slate-300 hover:text-amber-300 font-sans text-xs md:text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
             title="Reabrir tarea a En Proceso"
           >
             <RotateCcw className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -924,7 +971,7 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
       variant="sheet"
       ariaLabel="Cambiar estado de la tarea"
       backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      cardClassName="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-800/60 shadow-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-3 text-slate-100"
+      cardClassName="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-800/60 shadow-cobalt-3 p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-3 text-slate-100"
     >
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
@@ -984,7 +1031,7 @@ const TarjetaTareaKanbanComponent: React.FC<TarjetaTareaKanbanProps> = ({
       variant="sheet"
       ariaLabel="Acciones rápidas de tarea"
       backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      cardClassName="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-800/60 shadow-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-4 text-slate-100"
+      cardClassName="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-800/60 shadow-cobalt-3 p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-4 text-slate-100"
     >
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">

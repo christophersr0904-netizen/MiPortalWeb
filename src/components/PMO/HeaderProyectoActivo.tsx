@@ -63,7 +63,7 @@ export const HeaderProyectoActivo: React.FC<HeaderProyectoActivoProps> = ({
   return (
     <div
       id="hud-proyecto-activo"
-      className="relative overflow-hidden h-9 px-2.5 rounded-lg bg-[#0D1526]/90 backdrop-blur-xl border border-slate-800/80 shadow-[0_4px_20px_-4px_rgba(2,6,23,0.8),0_0_12px_rgba(56,189,248,0.08)] inline-flex items-center gap-2 shrink-0 transition-colors"
+      className="relative overflow-hidden h-9 px-2.5 rounded-lg bg-[#0D1526]/95 border border-slate-800/80 shadow-[0_4px_20px_-4px_rgba(2,6,23,0.8),0_0_12px_rgba(56,189,248,0.08)] inline-flex items-center gap-2 shrink-0 transition-colors"
     >
       {/* Micro-glow superior */}
       <div className={`absolute top-0 inset-x-0 h-[1.5px] bg-gradient-to-r ${acentoGlow}`} />
@@ -102,7 +102,8 @@ export const HeaderProyectoActivo: React.FC<HeaderProyectoActivoProps> = ({
           <button
             type="button"
             onClick={() => onVerDetalle360(proyecto.id)}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 hover:border-sky-500/50 transition-colors cursor-pointer active:scale-95 shrink-0 ml-0.5"
+            aria-label="Abrir Vista 360 del Proyecto"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 hover:border-sky-500/50 transition-colors cursor-pointer active:scale-95 shrink-0 ml-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
             title="Abrir Vista 360° del Proyecto"
           >
             <Sparkles className="w-3 h-3 text-sky-400" strokeWidth={1.75} />

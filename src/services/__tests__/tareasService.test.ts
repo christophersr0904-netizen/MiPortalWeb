@@ -9,7 +9,12 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import type { ActividadPersonal, IdeaRecord, TareaRecord } from '../../types';
+import type { ActividadPersonal, IdeaRecord, SubtareaPaso, TareaRecord } from '../../types';
+import {
+  sanitizarTareaPayload,
+  sanitizarTareaInbound,
+  sanitizarSubtareaPayload
+} from '../syncPayloadSanitizer';
 
 const memoryTareas = new Map<string, TareaRecord>();
 const memoryActividades = new Map<string, ActividadPersonal>();
@@ -357,5 +362,109 @@ describe('tareasService Omni-Sincronización y Calendar Polimórfico [REQ-SYNC-4
     expect(tareaArchivada?.sync_status).toBe('pending');
     expect(memoryTombstones).toHaveLength(0);
     expect(syncManager.syncPendingRecords).toHaveBeenCalled();
+  });
+
+  it('8. REQ-KANBAN-14: sanitizarTareaPayload y sanitizarSubtareaPayload priorizan userId autenticado sobre DEFAULT_USER_ID', () => {
+    const authUserId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const tareaRaw: TareaRecord = {
+      id: '11111111-2222-4333-8444-555555555555',
+      user_id: '00000000-0000-0000-0000-000000000001',
+      codigo_legado: 'TAR-099',
+      proyecto_codigo: '',
+      nombre_tarea_actividad: 'Prueba RLS',
+      estado_tarea: '02_Por_Hacer',
+      prioridad_eisenhower: '02_P2_Media',
+      horas_estimadas: 0,
+      horas_reales: Number.POSITIVE_INFINITY,
+      costo_real_pen: -50,
+      updated_at: '2026-12-24T00:00:00.000Z',
+      sync_status: 'pending'
+    };
+
+    const payloadTarea = sanitizarTareaPayload(tareaRaw, new Map(), new Map(), authUserId);
+    expect(payloadTarea.user_id).toBe(authUserId);
+    expect(payloadTarea.horas_estimadas).toBe(0);
+    expect(payloadTarea.horas_reales).toBe(0);
+    expect(payloadTarea.costo_real_pen).toBe(0);
+
+    const subtareaRaw: SubtareaPaso = {
+      id: '22222222-3333-4444-8555-666666666666',
+      user_id: '00000000-0000-0000-0000-000000000001',
+      codigo_legado: 'SUB-099',
+      id_padre_vinculado: 'TAR-099',
+      tipo_padre: 'TAREA',
+      numero_paso: Number.NaN,
+      descripcion_paso: 'Paso RLS',
+      completado: false,
+      version: 1,
+      updated_at: '2026-12-24T00:00:00.000Z',
+      sync_status: 'pending'
+    };
+
+    const payloadSub = sanitizarSubtareaPayload(subtareaRaw, new Map(), new Map(), authUserId);
+    expect(payloadSub.user_id).toBe(authUserId);
+    expect(payloadSub.numero_paso).toBe(1);
+  });
+
+  it('9. REQ-KANBAN-14: sanitizarTareaInbound, crearTarea y actualizarTarea neutralizan NaN, Infinity y negativos', async () => {
+    const inbound = sanitizarTareaInbound({
+      id: '33333333-4444-4555-8666-777777777777',
+      codigo_legado: 'TAR-100',
+      nombre_tarea_actividad: 'Inbound corrupto',
+      estado_tarea: '02_Por_Hacer',
+      horas_estimadas: 'no-es-numero',
+      horas_reales: Number.POSITIVE_INFINITY,
+      costo_real_pen: -999,
+      version: 'invalida'
+    });
+    expect(Number.isFinite(inbound.horas_estimadas)).toBe(true);
+    expect(inbound.horas_estimadas).toBe(1);
+    expect(inbound.horas_reales).toBe(0);
+    expect(inbound.costo_real_pen).toBe(0);
+    expect((inbound as TareaRecord & { version?: number }).version).toBe(1);
+
+    const { tarea } = await crearTarea({
+      nombre_tarea_actividad: 'Tarea con cero horas y valores extremos',
+      horas_estimadas: 0,
+      horas_reales: Number.POSITIVE_INFINITY,
+      costo_real_pen: -120,
+      agendado_calendar: 'No'
+    });
+    expect(tarea.horas_estimadas).toBe(0);
+    expect(tarea.horas_reales).toBe(0);
+    expect(tarea.costo_real_pen).toBe(0);
+
+    const { tarea: actualizada } = await actualizarTarea(
+      tarea.id,
+      {
+        horas_estimadas: Number.NaN,
+        horas_reales: 999999,
+        costo_real_pen: Number.POSITIVE_INFINITY
+      },
+      { omitirSyncCalendar: true }
+    );
+    expect(actualizada.horas_estimadas).toBe(0);
+    expect(actualizada.horas_reales).toBe(10000);
+    expect(actualizada.costo_real_pen).toBe(0);
+  });
+
+  it('10. REQ-KANBAN-14: archivar una tarea vía actualizarTarea marca 05_Archivado sin escribir tombstones', async () => {
+    const { tarea } = await crearTarea({
+      nombre_tarea_actividad: 'Tarea a archivar sin borrar en nube',
+      estado_tarea: '03_En_Proceso',
+      agendado_calendar: 'No'
+    });
+
+    await actualizarTarea(
+      tarea.id,
+      { estado_tarea: '05_Archivado', archivado: true },
+      { omitirSyncCalendar: true }
+    );
+
+    const guardada = memoryTareas.get(tarea.id);
+    expect(guardada?.estado_tarea).toBe('05_Archivado');
+    expect(guardada?.archivado).toBe(true);
+    expect(guardada?.sync_status).toBe('pending');
+    expect(memoryTombstones).toHaveLength(0);
   });
 });

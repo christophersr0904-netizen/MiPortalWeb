@@ -997,9 +997,14 @@ export async function guardarConfiguracion<T = unknown>(clave: string, valor: T)
       return;
     }
     const valorSanitizado = valor !== undefined && valor !== null ? valor : {};
+    const previo =
+      typeof db.configuracion_usuario.get === 'function'
+        ? await db.configuracion_usuario.get(clave).catch(() => undefined)
+        : undefined;
     await db.configuracion_usuario.put({
       id: clave,
       codigo_legado: clave,
+      user_id: previo?.user_id || '00000000-0000-0000-0000-000000000001',
       valor: valorSanitizado,
       updated_at: new Date().toISOString(),
       sync_status: 'pending'

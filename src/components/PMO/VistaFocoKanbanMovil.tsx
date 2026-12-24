@@ -20,7 +20,8 @@ import {
   ChevronDown,
   CheckCircle2,
   Columns3,
-  Plus
+  Plus,
+  RotateCcw
 } from 'lucide-react';
 import type { CanonicalProyecto, CanonicalTarea } from '../../utils/entityNormalizer';
 import type { HitoWbsRecord, SubtareaPaso } from '../../types';
@@ -157,9 +158,14 @@ export interface VistaFocoKanbanMovilProps {
   pomodoroEnEjecucion?: boolean;
   onConvertirAHabito?: (tar: CanonicalTarea) => void;
   onConvertirAIdea?: (tar: CanonicalTarea) => void;
+  hayFiltrosActivos?: boolean;
+  onLimpiarFiltros?: () => void;
 }
 
 type SeccionFocoKey = 'enCurso' | 'vencidas' | 'paraHoy' | 'sinFechaBacklog';
+
+const EMPTY_SUBTAREAS_FOCO: SubtareaPaso[] = [];
+const EMPTY_STRINGS_FOCO: string[] = [];
 
 export const VistaFocoKanbanMovil: React.FC<VistaFocoKanbanMovilProps> = ({
   tareasFiltradas,
@@ -195,7 +201,9 @@ export const VistaFocoKanbanMovil: React.FC<VistaFocoKanbanMovilProps> = ({
   pomodoroTareaActivaId,
   pomodoroEnEjecucion,
   onConvertirAHabito,
-  onConvertirAIdea
+  onConvertirAIdea,
+  hayFiltrosActivos = false,
+  onLimpiarFiltros
 }) => {
   const [seccionesAbiertas, setSeccionesAbiertas] = useState<Record<SeccionFocoKey, boolean>>({
     enCurso: true,
@@ -220,7 +228,7 @@ export const VistaFocoKanbanMovil: React.FC<VistaFocoKanbanMovilProps> = ({
     enCurso.length === 0 && vencidas.length === 0 && paraHoy.length === 0;
 
   const renderTarjeta = (tar: CanonicalTarea, esVencidaSeccion = false) => {
-    const subsTarea = subtareasPorTarea.get(tar.codigo_legado) || [];
+    const subsTarea = subtareasPorTarea.get(tar.codigo_legado) || EMPTY_SUBTAREAS_FOCO;
     const proyectoIdRaw = typeof tar.raw?.proyecto_id === 'string' ? tar.raw.proyecto_id : undefined;
     const proyAsoc =
       (tar.proyecto_codigo ? proyectosMap.get(tar.proyecto_codigo) : undefined) ||
@@ -260,8 +268,8 @@ export const VistaFocoKanbanMovil: React.FC<VistaFocoKanbanMovilProps> = ({
           isPredecesora={isPredecesora}
           isSucesora={isSucesora}
           atenuar={atenuar}
-          predecesorasOcultas={isHovered ? predecesorasOcultas : []}
-          sucesorasOcultas={isHovered ? sucesorasOcultas : []}
+          predecesorasOcultas={isHovered ? predecesorasOcultas : EMPTY_STRINGS_FOCO}
+          sucesorasOcultas={isHovered ? sucesorasOcultas : EMPTY_STRINGS_FOCO}
           subsTarea={subsTarea}
           nombreProyecto={nombreProyecto}
           nombreHito={nombreHito}
@@ -371,7 +379,33 @@ export const VistaFocoKanbanMovil: React.FC<VistaFocoKanbanMovilProps> = ({
       id="vista-foco-kanban-movil"
       className="md:hidden flex-1 min-h-0 overflow-y-auto space-y-2.5 pb-6 custom-scrollbar overscroll-contain"
     >
-      {todasActivasVacias ? (
+      {hayFiltrosActivos && tareasFiltradas.length === 0 ? (
+        <div className="rounded-2xl bg-[#0D1526]/85 border border-slate-800/40 p-6 text-center space-y-3 shadow-cobalt-1">
+          <div className="space-y-1">
+            <h3 className="text-sm font-semibold text-slate-100">
+              Sin tareas con los filtros activos
+            </h3>
+            <p className="text-xs text-slate-400">
+              Ninguna tarea coincide con tu búsqueda o filtros seleccionados.
+            </p>
+          </div>
+          {onLimpiarFiltros && (
+            <div className="flex items-center justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('light');
+                  onLimpiarFiltros();
+                }}
+                className="min-h-[44px] px-4 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
+              >
+                <RotateCcw className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                <span>Limpiar filtros</span>
+              </button>
+            </div>
+          )}
+        </div>
+      ) : todasActivasVacias ? (
         <div className="rounded-2xl bg-[#0D1526]/85 border border-slate-800/40 p-6 text-center space-y-3 shadow-[0_10px_25px_-5px_rgba(2,6,23,0.8),0_8px_10px_-6px_rgba(30,58,138,0.18)]">
           <div className="w-10 h-10 mx-auto rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400">
             <CheckCircle2 className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />

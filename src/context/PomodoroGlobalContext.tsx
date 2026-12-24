@@ -297,9 +297,20 @@ export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = (
     };
   }, [enEjecucion, acreditarSegmentoActual, limpiarIntervalo]);
 
-  // Limpieza segura al desmontar
+  // Acreditación de segmento parcial al cerrar/recargar pestaña y limpieza segura al desmontar
   useEffect(() => {
+    const handlePageHide = () => {
+      if (enEjecucionRef.current) {
+        void acreditarSegmentoActual();
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', handlePageHide);
+    }
     return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', handlePageHide);
+      }
       limpiarIntervalo();
       if (channelRef.current) {
         try {
@@ -310,7 +321,7 @@ export const PomodoroGlobalProvider: React.FC<{ children: React.ReactNode }> = (
         channelRef.current = null;
       }
     };
-  }, [limpiarIntervalo]);
+  }, [acreditarSegmentoActual, limpiarIntervalo]);
 
   const metaValue = useMemo<PomodoroMetaContextValue>(
     () => ({

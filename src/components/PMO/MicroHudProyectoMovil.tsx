@@ -110,6 +110,12 @@ export const MicroHudProyectoMovil: React.FC<MicroHudProyectoMovilProps> = ({
             {proyecto.codigo_legado}
           </span>
           <span
+            className="text-[11px] font-semibold text-slate-200 truncate max-w-[96px] shrink-0"
+            title={proyecto.nombre}
+          >
+            {proyecto.nombre}
+          </span>
+          <span
             className="font-mono tabular-nums text-[10px] font-bold text-slate-200 bg-slate-900/80 border border-slate-800/80 px-1.5 py-0.5 rounded shrink-0"
             title={`Avance físico: ${avanceClamped}%`}
           >
@@ -230,6 +236,22 @@ export const MicroHudProyectoMovil: React.FC<MicroHudProyectoMovilProps> = ({
                   <span>{fechaInicioFmt || 'Inicio s/f'} → {fechaFinFmt || 'Fin s/f'}</span>
                 </div>
               )}
+            </div>
+
+            {/* Indicadores EVM explícitos (Costo / Plazo) */}
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-lg bg-[#0D1526] border border-slate-800/60 px-2.5 py-1.5 flex items-center justify-between gap-2">
+                <span className="text-[10px] text-slate-400">Costo (CPI)</span>
+                <span className={`font-mono tabular-nums text-[11px] font-bold px-1.5 py-0.5 rounded border ${cpiColor}`}>
+                  {cpi.toFixed(2)}
+                </span>
+              </div>
+              <div className="rounded-lg bg-[#0D1526] border border-slate-800/60 px-2.5 py-1.5 flex items-center justify-between gap-2">
+                <span className="text-[10px] text-slate-400">Plazo (SPI)</span>
+                <span className={`font-mono tabular-nums text-[11px] font-bold px-1.5 py-0.5 rounded border ${spiColor}`}>
+                  {spi.toFixed(2)}
+                </span>
+              </div>
             </div>
 
             {/* Consumo Presupuestal + Contadores de Tareas */}

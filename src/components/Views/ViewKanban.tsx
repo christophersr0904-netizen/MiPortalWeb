@@ -61,6 +61,8 @@ interface ViewKanbanProps {
   onEliminarTarea?: (tareaId: string, nombreTarea: string) => void;
 }
 
+const EMPTY_TAREAS_COLUMNA: CanonicalTarea[] = [];
+
 export const ViewKanban: React.FC<ViewKanbanProps> = ({
   onSeleccionarProyecto,
   onVerDetalle360,
@@ -319,12 +321,24 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
     [moverTareaAEstado, iniciarPomodoroParaTarea]
   );
 
+  const handleMouseLeaveTask = useCallback(() => {
+    setHoveredTaskId(null);
+  }, [setHoveredTaskId]);
+
+  const handleCambiarATableroMovil = useCallback(() => {
+    startKanbanTransition(() => setModoVistaMovil('TABLERO'));
+  }, [startKanbanTransition, setModoVistaMovil]);
+
+  const handleCrearNuevaTareaFocoMovil = useCallback(() => {
+    abrirModalNuevaTarea('02_Por_Hacer');
+  }, [abrirModalNuevaTarea]);
+
   const renderColumnaKanban = (col: ColumnaKanbanDef, isActivaMovil: boolean) => (
     <ColumnaKanban
       key={col.id}
       col={col}
       isActivaMovil={isActivaMovil}
-      tareasColumna={tareasAgrupadasPorColumna[col.id] || []}
+      tareasColumna={tareasAgrupadasPorColumna[col.id] || EMPTY_TAREAS_COLUMNA}
       isOverThisCol={dragOverColId === col.id}
       cargandoDatosIniciales={cargandoDatosIniciales}
       draggedTaskId={draggedTaskId}
@@ -344,7 +358,7 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
       onDragStartTask={handleDragStartTask}
       onDragEndTask={handleDragEndTask}
       onMouseEnterTask={setHoveredTaskId}
-      onMouseLeaveTask={() => setHoveredTaskId(null)}
+      onMouseLeaveTask={handleMouseLeaveTask}
       onSeleccionarTarea={abrirModalEditarTarea}
       onMoverTareaAEstado={moverTareaAEstado}
       onArchivarTarea={handleArchivarTarea}
@@ -399,8 +413,9 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
               type="button"
               id="btn-toggle-sidebar-header"
               onClick={() => setSidebarColapsado(!sidebarColapsado)}
+              aria-label={sidebarColapsado ? 'Expandir panel lateral de proyectos' : 'Contraer panel lateral de proyectos'}
               title={sidebarColapsado ? 'Expandir panel lateral' : 'Contraer panel lateral'}
-              className="p-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-400 hover:text-white hover:bg-slate-800 hover:border-sky-500/50 transition-colors shrink-0 flex items-center justify-center cursor-pointer"
+              className="p-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-400 hover:text-white hover:bg-slate-800 hover:border-sky-500/50 transition-colors shrink-0 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
             >
               {sidebarColapsado ? <ChevronRight className="w-4 h-4" strokeWidth={1.75} /> : <ChevronLeft className="w-4 h-4" strokeWidth={1.75} />}
             </button>
@@ -423,7 +438,9 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                   <button
                     type="button"
                     onClick={() => setBusquedaProyecto('')}
-                    className="absolute inset-y-0 right-0 flex items-center pr-2 text-slate-400 hover:text-slate-200 text-xs font-bold cursor-pointer"
+                    aria-label="Limpiar búsqueda de proyectos"
+                    title="Limpiar búsqueda"
+                    className="absolute inset-y-0 right-0 flex items-center pr-2 text-slate-400 hover:text-slate-200 text-xs font-bold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 rounded"
                   >
                     <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                   </button>
@@ -461,6 +478,25 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                 </div>
               ))}
             </div>
+          ) : proyectosFiltrados.length === 0 ? (
+            !sidebarColapsado ? (
+              <div className="p-4 text-center rounded-xl border border-dashed border-slate-800/80 bg-[#0D1526]/40 space-y-2">
+                <p className="text-xs text-slate-400">Sin proyectos que coincidan</p>
+                {(busquedaProyecto || filtroTipoProyecto) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBusquedaProyecto('');
+                      setFiltroTipoProyecto('');
+                    }}
+                    className="min-h-[36px] px-3 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Limpiar búsqueda</span>
+                  </button>
+                )}
+              </div>
+            ) : null
           ) : (
             proyectosFiltrados.map((proy) => {
               const isActivo = proyectoSeleccionadoCodigo === proy.codigo_legado;
@@ -493,6 +529,9 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
               return (
                 <div
                   key={proy.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isActivo}
                   onClick={() => {
                     startKanbanTransition(() => {
                       if (isActivo) {
@@ -502,8 +541,20 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                       }
                     });
                   }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      startKanbanTransition(() => {
+                        if (isActivo) {
+                          setProyectoSeleccionadoCodigo(null);
+                        } else {
+                          setProyectoSeleccionadoCodigo(proy.codigo_legado);
+                        }
+                      });
+                    }
+                  }}
                   title={sidebarColapsado ? `${proy.codigo_legado} · ${proy.nombre} (${healthLabel} - ${pct}%) · ${contadores.activas}/${contadores.total} tareas` : undefined}
-                  className={`group relative overflow-hidden transition-colors duration-150 cursor-pointer ${sidebarColapsado ? 'p-2 flex flex-col items-center justify-center gap-1.5' : 'p-2.5'
+                  className={`group relative overflow-hidden transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 ${sidebarColapsado ? 'p-2 flex flex-col items-center justify-center gap-1.5' : 'p-2.5'
                     } rounded-xl border ${isActivo
                       ? 'bg-[#0A101C] border-sky-500/50 text-white before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-sky-400 before:transition-transform before:scale-y-100 before:rounded-l-xl'
                       : 'bg-[#0D1526]/50 hover:bg-[#0D1526]/90 border-slate-800/40 hover:border-slate-700/80 text-slate-300 before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-transparent before:scale-y-0 before:transition-transform'
@@ -673,7 +724,7 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                       startKanbanTransition(() => setModoVistaMovil(opt.id));
                     }
                   }}
-                  className={`relative flex-1 min-h-[36px] px-2 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center cursor-pointer select-none ${activo ? 'text-sky-200' : 'text-slate-400 hover:text-slate-200'
+                  className={`relative flex-1 min-h-[44px] px-2 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center cursor-pointer select-none shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 ${activo ? 'text-sky-200' : 'text-slate-400 hover:text-slate-200'
                     }`}
                 >
                   {activo && (
@@ -773,7 +824,7 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                     triggerHaptic('selection');
                     startKanbanTransition(() => setColumnaMovilActiva(col.id));
                   }}
-                  className={`relative snap-start shrink-0 min-h-[36px] px-2.5 rounded-lg text-[11px] font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95 ${
+                  className={`relative snap-start shrink-0 min-h-[44px] px-2.5 rounded-lg text-[11px] font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 ${
                     isActiva ? 'text-sky-200' : 'text-slate-400 bg-white/[0.02] hover:text-slate-200 hover:bg-white/[0.05]'
                   }`}
                 >
@@ -943,7 +994,7 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                       animate={{ opacity: 1, scale: 1, y: 0 }}
                       exit={{ opacity: 0, scale: 0.96, y: -4 }}
                       transition={{ type: 'spring', stiffness: 520, damping: 34 }}
-                      className="absolute right-0 top-full mt-1.5 z-[9990] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-1.5 min-w-[168px] space-y-0.5 text-xs transform-gpu origin-top before:content-[''] before:absolute before:-top-3 before:left-0 before:right-0 before:h-3"
+                      className="absolute right-0 top-full mt-1.5 z-[9990] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-cobalt-3 p-1.5 min-w-[168px] space-y-0.5 text-xs transform-gpu origin-top before:content-[''] before:absolute before:-top-3 before:left-0 before:right-0 before:h-3"
                     >
                       {[
                         { id: 'TODO', label: 'Todo', icon: <CalendarRange className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.75} aria-hidden="true" /> },
@@ -1058,7 +1109,7 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                       animate={{ opacity: 1, scale: 1, y: 0 }}
                       exit={{ opacity: 0, scale: 0.96, y: -4 }}
                       transition={{ type: 'spring', stiffness: 520, damping: 34 }}
-                      className="absolute right-0 top-full mt-1.5 z-[9990] w-[352px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none transform-gpu origin-top-right"
+                      className="absolute right-0 top-full mt-1.5 z-[9990] w-[352px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-cobalt-3 p-3.5 text-slate-200 select-none transform-gpu origin-top-right"
                     >
                       {/* Cabecera del Popover */}
                       <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">
@@ -1440,13 +1491,13 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
               onDragStartTask={handleDragStartTask}
               onDragEndTask={handleDragEndTask}
               onMouseEnterTask={setHoveredTaskId}
-              onMouseLeaveTask={() => setHoveredTaskId(null)}
+              onMouseLeaveTask={handleMouseLeaveTask}
               onSeleccionarTarea={abrirModalEditarTarea}
               onMoverTareaAEstado={moverTareaAEstado}
               onArchivarTarea={handleArchivarTarea}
               onEliminarTarea={handleEliminarTarea}
-              onCambiarATablero={() => startKanbanTransition(() => setModoVistaMovil('TABLERO'))}
-              onCrearNuevaTarea={() => abrirModalNuevaTarea('02_Por_Hacer')}
+              onCambiarATablero={handleCambiarATableroMovil}
+              onCrearNuevaTarea={handleCrearNuevaTareaFocoMovil}
               onReprogramarFecha={reprogramarFechaTareaRapida}
               wipLimitEnProceso={wipLimitEnProceso}
               bloqueosPorTarea={bloqueosPorTarea}
@@ -1458,7 +1509,26 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
               pomodoroEnEjecucion={pomodoroEnEjecucion}
               onConvertirAHabito={convertirTareaEnHabito}
               onConvertirAIdea={convertirTareaEnIdea}
+              hayFiltrosActivos={hayFiltrosActivos}
+              onLimpiarFiltros={limpiarTodosLosFiltros}
             />
+          ) : hayFiltrosActivos && tareasFiltradas.length === 0 && !cargandoDatosIniciales ? (
+            <div className="md:hidden flex-1 flex items-center justify-center p-4">
+              <div className="w-full max-w-sm rounded-2xl bg-[#0D1526]/90 border border-slate-800/60 p-6 text-center space-y-3 shadow-cobalt-1">
+                <p className="text-sm font-semibold text-slate-100">Sin tareas con los filtros activos</p>
+                <p className="text-xs text-slate-400">
+                  Ninguna tarea coincide con tu búsqueda o filtros seleccionados.
+                </p>
+                <button
+                  type="button"
+                  onClick={limpiarTodosLosFiltros}
+                  className="min-h-[44px] px-4 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
+                >
+                  <RotateCcw className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Limpiar filtros</span>
+                </button>
+              </div>
+            </div>
           ) : (
             columnaMovilSeleccionada && (
               <AnimatedContent
@@ -1477,9 +1547,30 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
           )}
 
           {/* Chasis Desktop de 4 Columnas Simultáneas */}
-          <div className="hidden md:grid md:grid-cols-4 md:gap-4 flex-1 min-h-0 w-full md:min-w-[1050px] h-full items-start">
-            {columnas.map((col) => renderColumnaKanban(col, true))}
-          </div>
+          {hayFiltrosActivos && tareasFiltradas.length === 0 && !cargandoDatosIniciales ? (
+            <div className="hidden md:flex flex-1 min-h-0 w-full items-center justify-center p-8">
+              <div className="max-w-md rounded-2xl bg-[#0D1526]/90 border border-slate-800/60 p-6 text-center space-y-3 shadow-cobalt-1">
+                <p className="text-sm font-semibold text-slate-100">
+                  Sin tareas que coincidan con los filtros activos
+                </p>
+                <p className="text-xs text-slate-400">
+                  Ajusta los criterios de búsqueda o restablece los filtros para volver a ver tu tablero completo.
+                </p>
+                <button
+                  type="button"
+                  onClick={limpiarTodosLosFiltros}
+                  className="min-h-[44px] px-4 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
+                >
+                  <RotateCcw className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Limpiar filtros</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="hidden md:grid md:grid-cols-4 md:gap-4 flex-1 min-h-0 w-full md:min-w-[1050px] h-full items-start">
+              {columnas.map((col) => renderColumnaKanban(col, true))}
+            </div>
+          )}
         </div>
       </main>
 
@@ -1545,7 +1636,7 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="w-full max-h-[85dvh] rounded-t-3xl bg-[#0D1526] border-t border-slate-700/60 shadow-2xl flex flex-col overflow-hidden transform-gpu text-slate-100"
+            className="w-full max-h-[85dvh] rounded-t-3xl bg-[#0D1526] border-t border-slate-700/60 shadow-cobalt-3 flex flex-col overflow-hidden transform-gpu text-slate-100"
           >
             <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto my-2.5 shrink-0" />
             <div className="px-4 pb-3 border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
@@ -1580,14 +1671,14 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2 custom-scrollbar pb-6">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2 custom-scrollbar pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
               <button
                 type="button"
                 onClick={() => {
                   setProyectoSeleccionadoCodigo(null);
                   setSelectorProyectosMovilAbierto(false);
                 }}
-                className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-2 text-xs font-semibold cursor-pointer active:scale-[0.99] transition-[colors,transform] ${!proyectoSeleccionadoCodigo
+                className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-2 text-xs font-semibold cursor-pointer active:scale-[0.99] transition-[color,background-color,border-color,transform] ${!proyectoSeleccionadoCodigo
                   ? 'bg-sky-950/50 border-sky-500/50 text-sky-200'
                   : 'bg-slate-900/60 border-slate-800/70 text-slate-300 hover:bg-slate-800/70'
                   }`}
@@ -1616,7 +1707,7 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                       });
                       setSelectorProyectosMovilAbierto(false);
                     }}
-                    className={`w-full min-h-[52px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-3 text-left cursor-pointer active:scale-[0.99] transition-[colors,transform] ${isActivo
+                    className={`w-full min-h-[52px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-3 text-left cursor-pointer active:scale-[0.99] transition-[color,background-color,border-color,transform] ${isActivo
                       ? 'bg-sky-950/50 border-sky-500/50 text-white'
                       : 'bg-slate-900/60 border-slate-800/70 text-slate-300 hover:bg-slate-800/70'
                       }`}
@@ -1660,7 +1751,7 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="w-full max-h-[90dvh] rounded-t-3xl bg-[#0D1526] border-t border-slate-700/60 shadow-2xl flex flex-col overflow-hidden transform-gpu text-slate-100"
+            className="w-full max-h-[90dvh] rounded-t-3xl bg-[#0D1526] border-t border-slate-700/60 shadow-cobalt-3 flex flex-col overflow-hidden transform-gpu text-slate-100"
           >
             <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto my-2.5 shrink-0" />
             <div className="px-4 pb-3 border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
@@ -1710,7 +1801,7 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                     value={busquedaTarea}
                     onChange={(e) => setBusquedaTarea(e.target.value)}
                     placeholder="Nombre, código o etiqueta..."
-                    className="w-full h-11 bg-[#040711]/70 text-slate-100 placeholder-slate-500 text-xs rounded-xl border border-slate-800 focus:border-sky-500/50 focus:ring-1 focus:ring-sky-500/30 pl-9 pr-11 outline-none font-medium"
+                    className="w-full h-11 bg-[#040711]/70 text-slate-100 placeholder-slate-400 text-base sm:text-xs rounded-xl border border-slate-800 focus:border-sky-500/50 focus:ring-1 focus:ring-sky-500/30 pl-9 pr-11 outline-none font-medium"
                   />
                   {busquedaTarea && (
                     <button
@@ -1744,7 +1835,7 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                       key={ord.id}
                       type="button"
                       onClick={() => setCriterioOrden(ord.id)}
-                      className={`h-10 px-3 rounded-xl text-xs font-semibold cursor-pointer active:scale-95 transition-[transform,colors] ${criterioOrden === ord.id
+                      className={`h-10 px-3 rounded-xl text-xs font-semibold cursor-pointer active:scale-95 transition-[transform,color,background-color,border-color] ${criterioOrden === ord.id
                         ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
                         : 'bg-slate-900/70 text-slate-300 border border-slate-800'
                         }`}
@@ -1773,7 +1864,7 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => setFiltroTemporal(opt.id)}
-                      className={`h-10 px-3 rounded-xl text-xs font-semibold cursor-pointer active:scale-95 transition-[transform,colors] ${filtroTemporal === opt.id
+                      className={`h-10 px-3 rounded-xl text-xs font-semibold cursor-pointer active:scale-95 transition-[transform,color,background-color,border-color] ${filtroTemporal === opt.id
                         ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
                         : 'bg-slate-900/70 text-slate-300 border border-slate-800'
                         }`}
@@ -1930,7 +2021,7 @@ export const ViewKanban: React.FC<ViewKanbanProps> = ({
               </div>
             </div>
 
-            <div className="sticky bottom-0 bg-[#0D1526]/95 backdrop-blur-md p-3 border-t border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
+            <div className="sticky bottom-0 bg-[#0D1526]/95 backdrop-blur-md p-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
               <span className="text-xs font-mono tabular-nums text-slate-400">
                 Mostrando <b className="text-slate-100">{tareasFiltradas.length}</b>/{tareas.length}
               </span>

@@ -348,6 +348,14 @@ export function sanitizarHitoInbound(
 // 3. SANITIZADOR DE TAREAS WBS
 // ============================================================================
 
+/**
+ * Acota valores numéricos a un rango finito no negativo `[0, max]`, evitando `NaN` o `Infinity`.
+ */
+function clampFiniteNonNegative(val: unknown, fallback: number, max: number): number {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.min(max, Math.max(0, n)) : fallback;
+}
+
 export function sanitizarTareaPayload(
   raw: TareaRecord,
   proyectoUuidMap: Map<string, string>,
@@ -414,7 +422,7 @@ export function sanitizarTareaPayload(
 
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: isUuid(raw.user_id) ? raw.user_id : userId,
+    user_id: resolverUserIdSeguro(raw.user_id, userId),
     codigo_legado: raw.codigo_legado,
     proyecto_id: resolvedProyectoUuid,
     hito_id: resolvedHitoUuid,
@@ -422,8 +430,11 @@ export function sanitizarTareaPayload(
     estado_tarea: normalizarEstadoTarea(raw.estado_tarea),
     prioridad_eisenhower: prioridadNorm,
     nivel_energia_requerido: energiaNorm,
-    horas_estimadas: Math.max(0, Number(raw.horas_estimadas) || 1.00),
-    horas_reales: Math.max(0, Number(raw.horas_reales) || 0.00),
+    horas_estimadas:
+      raw.horas_estimadas === undefined || raw.horas_estimadas === null
+        ? 1.0
+        : clampFiniteNonNegative(raw.horas_estimadas, 1.0, 10000),
+    horas_reales: clampFiniteNonNegative(raw.horas_reales, 0.0, 10000),
     fecha_programada: sanitizeDate(raw.fecha_programada),
     agendado_en_calendar: raw.agendado_calendar === 'Sí' ? 'Sí' : 'No',
     id_evento_calendar: raw.id_evento_calendar?.trim() || null,
@@ -431,7 +442,7 @@ export function sanitizarTareaPayload(
     responsable_ejecutor: raw.responsable_ejecutor?.trim() || 'Christopher',
     notas_impedimentos: raw.notas_impedimentos ? truncar(raw.notas_impedimentos, 4000) : null,
     es_mav: Boolean(raw.es_mav),
-    costo_real_pen: Math.max(0, Number(raw.costo_real_pen) || 0),
+    costo_real_pen: clampFiniteNonNegative(raw.costo_real_pen, 0, 100000000),
     archivado: Boolean(raw.archivado),
     hora_inicio: raw.hora_inicio?.trim() || null,
     version: Math.max(1, Number((raw as unknown as Record<string, unknown>).version) || 1),
@@ -549,8 +560,8 @@ export function sanitizarTareaInbound(
     estado_tarea: normalizarEstadoTarea(remoto.estado_tarea || localPrevio?.estado_tarea),
     prioridad_eisenhower: remoto.prioridad_eisenhower || localPrevio?.prioridad_eisenhower || '02_P2_Media',
     nivel_energia_requerido: remoto.nivel_energia_requerido || localPrevio?.nivel_energia_requerido || 'Media_Operativa',
-    horas_estimadas: Math.max(0, Number(remoto.horas_estimadas ?? localPrevio?.horas_estimadas ?? 1.0)),
-    horas_reales: Math.max(0, Number(remoto.horas_reales ?? localPrevio?.horas_reales ?? 0.0)),
+    horas_estimadas: clampFiniteNonNegative(remoto.horas_estimadas ?? localPrevio?.horas_estimadas, 1.0, 10000),
+    horas_reales: clampFiniteNonNegative(remoto.horas_reales ?? localPrevio?.horas_reales, 0.0, 10000),
     fecha_programada: sanitizeDate(remoto.fecha_programada) || sanitizeDate(localPrevio?.fecha_programada) || null,
     fecha_completado: sanitizeDate(remoto.fecha_completado || remoto.Fecha_Completado) || sanitizeDate(localPrevio?.fecha_completado) || undefined,
     hora_inicio: remoto.hora_inicio || localPrevio?.hora_inicio || null,
@@ -569,9 +580,9 @@ export function sanitizarTareaInbound(
       (typeof remoto.notas_impedimentos === 'string' ? remoto.notas_impedimentos.trim() : '') ||
       (typeof localPrevio?.notas_impedimentos === 'string' ? localPrevio.notas_impedimentos.trim() : null),
     es_mav: Boolean(remoto.es_mav ?? localPrevio?.es_mav ?? false),
-    costo_real_pen: Math.max(0, Number(remoto.costo_real_pen ?? localPrevio?.costo_real_pen ?? 0)),
+    costo_real_pen: clampFiniteNonNegative(remoto.costo_real_pen ?? localPrevio?.costo_real_pen, 0, 100000000),
     archivado: Boolean(remoto.archivado ?? localPrevio?.archivado ?? false),
-    version: Math.max(1, Number(remoto.version ?? localPrevio?.version ?? 1)),
+    version: Math.max(1, clampFiniteNonNegative(remoto.version ?? localPrevio?.version, 1, 1000000)),
     sync_status: 'synced',
     updated_at: sanitizeTimestamp(remoto.updated_at) || localPrevio?.updated_at || new Date().toISOString()
   } as unknown as TareaRecord;
@@ -867,11 +878,11 @@ export function sanitizarSubtareaPayload(
 
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: isUuid(raw.user_id) ? raw.user_id : userId,
+    user_id: resolverUserIdSeguro(raw.user_id, userId),
     codigo_legado: raw.codigo_legado,
     tarea_id: resolvedTareaUuid,
     actividad_id: resolvedActividadUuid,
-    numero_paso: Math.max(1, Number(raw.numero_paso) || 1),
+    numero_paso: Math.max(1, Math.round(clampFiniteNonNegative(raw.numero_paso, 1, 10000))),
     descripcion_paso: raw.descripcion_paso || 'Paso sin descripción',
     completado: Boolean(raw.completado),
     fecha_completado: sanitizeTimestamp(raw.fecha_completado),
@@ -925,11 +936,11 @@ export function sanitizarSubtareaInbound(
     codigo_legado: String(remoto.codigo_legado || localPrevio?.codigo_legado || ''),
     id_padre_vinculado: idPadre,
     tipo_padre: tipoPadre,
-    numero_paso: Math.max(1, Number(remoto.numero_paso ?? localPrevio?.numero_paso ?? 1)),
+    numero_paso: Math.max(1, Math.round(clampFiniteNonNegative(remoto.numero_paso ?? localPrevio?.numero_paso, 1, 10000))),
     descripcion_paso: String(remoto.descripcion_paso || localPrevio?.descripcion_paso || 'Paso sin descripción'),
     completado: typeof remoto.completado === 'boolean' ? remoto.completado : Boolean(localPrevio?.completado),
     fecha_completado: sanitizeTimestamp(remoto.fecha_completado) ?? (localPrevio?.fecha_completado ? String(localPrevio.fecha_completado) : null),
-    version: Math.max(1, Number(remoto.version ?? localPrevio?.version ?? 1)),
+    version: Math.max(1, Math.round(clampFiniteNonNegative(remoto.version ?? localPrevio?.version, 1, 1000000))),
     sync_status: 'synced',
     updated_at: sanitizeTimestamp(remoto.updated_at) || sanitizeTimestamp(localPrevio?.updated_at) || new Date().toISOString()
   } as unknown as SubtareaPaso;

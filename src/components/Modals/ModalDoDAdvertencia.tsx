@@ -31,6 +31,11 @@ export const ModalDoDAdvertencia: React.FC<ModalDoDAdvertenciaProps> = ({
         e.stopPropagation();
         onClose();
       } else if (e.key === 'Enter') {
+        const activo = document.activeElement as HTMLElement | null;
+        if (activo && activo.tagName === 'BUTTON' && activo.dataset.dodConfirm !== 'true') {
+          return;
+        }
+        e.preventDefault();
         onConfirmar();
       }
     };
@@ -46,7 +51,7 @@ export const ModalDoDAdvertencia: React.FC<ModalDoDAdvertenciaProps> = ({
       cardId="modal-dod-advertencia-card"
       ariaLabel="Definition of Done"
       backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      cardClassName="w-full max-w-md bg-[#0D1526] border border-amber-500/40 rounded-t-3xl sm:rounded-2xl p-5 shadow-[0_10px_35px_-5px_rgba(2,6,23,0.9),0_0_20px_rgba(245,158,11,0.15)] space-y-4 text-slate-100 relative select-none"
+      cardClassName="w-full max-w-md bg-[#0D1526] border border-amber-500/40 rounded-t-3xl sm:rounded-2xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 shadow-[0_10px_35px_-5px_rgba(2,6,23,0.9),0_0_20px_rgba(245,158,11,0.15)] space-y-4 text-slate-100 relative select-none"
     >
         {/* Cabecera con Ícono Semántico */}
         <div className="flex items-start justify-between gap-3">
@@ -64,7 +69,8 @@ export const ModalDoDAdvertencia: React.FC<ModalDoDAdvertenciaProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-2 sm:p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 transition-colors cursor-pointer"
+            aria-label="Cerrar advertencia de Definition of Done"
+            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-2 sm:p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
             title="Cerrar (Esc)"
           >
             <X className="w-4 h-4" strokeWidth={1.75} />
@@ -91,7 +97,7 @@ export const ModalDoDAdvertencia: React.FC<ModalDoDAdvertenciaProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-1.5 rounded-xl border border-slate-700/80 bg-slate-900/80 hover:bg-slate-800 text-slate-300 hover:text-white text-xs font-semibold transition active:scale-95 cursor-pointer"
+            className="min-h-[44px] sm:min-h-[36px] px-3.5 py-2 sm:py-1.5 rounded-xl border border-slate-700/80 bg-slate-900/80 hover:bg-slate-800 text-slate-300 hover:text-white text-xs font-semibold transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
           >
             Cancelar
           </button>
@@ -99,15 +105,16 @@ export const ModalDoDAdvertencia: React.FC<ModalDoDAdvertenciaProps> = ({
             <button
               type="button"
               onClick={onAbrirTarea}
-              className="px-3.5 py-1.5 rounded-xl border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 hover:text-sky-200 text-xs font-semibold transition active:scale-95 cursor-pointer"
+              className="min-h-[44px] sm:min-h-[36px] px-3.5 py-2 sm:py-1.5 rounded-xl border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 hover:text-sky-200 text-xs font-semibold transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
             >
               Abrir tarea
             </button>
           )}
           <button
             type="button"
+            data-dod-confirm="true"
             onClick={onConfirmar}
-            className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-[transform,box-shadow] duration-150 shadow-[0_0_12px_rgba(245,158,11,0.3)] active:scale-95 flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[44px] sm:min-h-[36px] px-3.5 py-2 sm:py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-[transform,box-shadow] duration-150 shadow-[0_0_12px_rgba(245,158,11,0.3)] active:scale-95 flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
           >
             <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={2} />
             <span>Completar de todos modos</span>

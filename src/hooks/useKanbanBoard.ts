@@ -81,20 +81,30 @@ const MAX_KANBAN_UNDO_STACK = 20;
 export async function aplicarUndoKanbanLocal(entry: KanbanUndoEntry): Promise<boolean> {
   if (!entry.tareaId) return false;
   try {
+    const actual = await db.tareas.get(entry.tareaId).catch(() => undefined);
+    const versionActual = Math.max(
+      1,
+      Number((actual as (TareaRecord & { version?: number }) | undefined)?.version) || 1
+    );
     const nowIso = new Date().toISOString();
-    const updates: Partial<TareaRecord> = {
+    const updates: Partial<TareaRecord> & { version: number } = {
       estado_tarea: entry.estadoAnterior,
+      version: versionActual + 1,
       updated_at: nowIso,
       sync_status: 'pending'
     };
+    if (entry.estadoAnterior !== '04_Completado') {
+      updates.fecha_completado = '';
+      updates.hora_completado = '';
+    }
     if (entry.archivadaAnterior !== undefined) {
       updates.archivado = entry.archivadaAnterior;
     }
-    await db.tareas.update(entry.tareaId, updates);
+    await db.tareas.update(entry.tareaId, updates as Partial<TareaRecord>);
     void syncManager.sincronizarTodo().catch(() => {});
     return true;
   } catch (err) {
-    console.error('[useKanbanBoard] Error al deshacer acción Kanban:', err);
+    console.error('[useKanbanBoard] Error al deshacer acción Kanban:', formatearErrorLog(err));
     return false;
   }
 }
@@ -120,7 +130,7 @@ export async function reprogramarFechaTareaRapida(
       2800
     );
   } catch (err) {
-    console.error('[useKanbanBoard] Error al reprogramar tarea:', err);
+    console.error('[useKanbanBoard] Error al reprogramar tarea:', formatearErrorLog(err));
     mostrarToastCobalt('No se pudo reprogramar la tarea', 'error', 2800);
   }
 }
@@ -142,6 +152,16 @@ export interface DoDAdvertenciaState {
   pendientes: number;
   total: number;
 }
+
+const EMPTY_PROYECTOS_KANBAN: ProyectoRecord[] = [];
+const EMPTY_TAREAS_KANBAN: TareaRecord[] = [];
+const EMPTY_VINCULOS_KANBAN: Array<{ tarea_id?: string; proyecto_codigo?: string }> = [];
+const EMPTY_SUBTAREAS_KANBAN: SubtareaPaso[] = [];
+const EMPTY_HITOS_KANBAN: HitoWbsRecord[] = [];
+const EMPTY_GASTOS_KANBAN: GastoRecord[] = [];
+
+const formatearErrorLog = (err: unknown): unknown =>
+  import.meta.env.DEV ? err : err instanceof Error ? err.message : 'Error interno';
 
 export interface UseKanbanBoardOptions {
   onEliminarTarea?: (tareaId: string, nombreTarea: string) => void;
@@ -312,7 +332,24 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
     }, 140);
   };
 
-  // Listener global para cerrar popovers y Bottom Sheets al hacer clic fuera, redimensionar a móvil o presionar Escape
+  const lifoEstadoRef = useRef({
+    drawerFiltros: false,
+    selectorProyectos: false,
+    algunPopover: false
+  });
+  lifoEstadoRef.current = {
+    drawerFiltros: drawerFiltrosMovilAbierto,
+    selectorProyectos: selectorProyectosMovilAbierto,
+    algunPopover:
+      dropdownTiempoAbierto ||
+      popoverHitoAbierto ||
+      popoverPrioAbierto ||
+      popoverEnergiaAbierto ||
+      popoverPlazoAbierto ||
+      popoverDepAbierto
+  };
+
+  // Listener global para cerrar popovers y Bottom Sheets al hacer clic fuera, redimensionar a móvil o presionar Escape (LIFO)
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
@@ -321,10 +358,20 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        closeAllPopovers();
+      if (e.key !== 'Escape') return;
+      // Despacho LIFO estricto: cerrar únicamente la capa superior abierta por pulsación
+      if (lifoEstadoRef.current.drawerFiltros) {
+        e.preventDefault();
+        e.stopPropagation();
         setDrawerFiltrosMovilAbierto(false);
+      } else if (lifoEstadoRef.current.selectorProyectos) {
+        e.preventDefault();
+        e.stopPropagation();
         setSelectorProyectosMovilAbierto(false);
+      } else if (lifoEstadoRef.current.algunPopover) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeAllPopovers();
       }
     };
     const handleResize = () => {
@@ -382,16 +429,37 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
 
   const { programarEliminacion, estaOculto, hiddenIdsSet } = useUndoDelete();
 
-  // Live queries optimizados con índices Dexie (REQ-PERF-P2-02 / REQ-PERF-FLUIDITY-04)
-  // Gastos acotados a registros vinculados a proyectos/tareas usando el índice id_proyecto
-  // Tareas ordenadas/indexadas por fecha_programada en Dexie para acelerar la hidratación de columnas
-  const rawProyectosLive = useLiveQuery(() => db.proyectos.toArray(), []);
-  const rawTareasLive = useLiveQuery(() => db.tareas.orderBy('fecha_programada').toArray(), []);
-  const rawVinculosMultiProyecto = useLiveQuery(
-    async () =>
-      db.tareas_proyectos_vinculos ? db.tareas_proyectos_vinculos.toArray() : [],
+  // Live query consolidado único en Promise.all (6 -> 1) para eliminar cascadas de re-renders (REQ-KANBAN-16)
+  const datosKanbanLive = useLiveQuery(
+    async () => {
+      const [proyectosRes, tareasRes, vinculosRes, subtareasRes, hitosRes, gastosRes] =
+        await Promise.all([
+          db.proyectos.toArray(),
+          db.tareas.orderBy('fecha_programada').toArray(),
+          db.tareas_proyectos_vinculos ? db.tareas_proyectos_vinculos.toArray() : Promise.resolve([]),
+          db.subtareas_pasos.toArray(),
+          db.hitos_wbs.toArray(),
+          db.gastos.where('id_proyecto').notEqual('').toArray()
+        ]);
+      return {
+        proyectosRes,
+        tareasRes,
+        vinculosRes,
+        subtareasRes,
+        hitosRes,
+        gastosRes
+      };
+    },
     []
-  ) ?? [];
+  );
+
+  const cargandoDatosIniciales = datosKanbanLive === undefined;
+  const rawProyectosLive = datosKanbanLive?.proyectosRes ?? EMPTY_PROYECTOS_KANBAN;
+  const rawTareasLive = datosKanbanLive?.tareasRes ?? EMPTY_TAREAS_KANBAN;
+  const rawVinculosMultiProyecto = datosKanbanLive?.vinculosRes ?? EMPTY_VINCULOS_KANBAN;
+  const rawSubtareasLive = datosKanbanLive?.subtareasRes ?? EMPTY_SUBTAREAS_KANBAN;
+  const rawHitosLive = datosKanbanLive?.hitosRes ?? EMPTY_HITOS_KANBAN;
+  const rawGastosLive = datosKanbanLive?.gastosRes ?? EMPTY_GASTOS_KANBAN;
 
   const tareasVinculadasPorProyecto = useMemo(() => {
     const mapa = new Map<string, Set<string>>();
@@ -404,19 +472,6 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
     }
     return mapa;
   }, [rawVinculosMultiProyecto]);
-  const rawSubtareasLive = useLiveQuery(() => db.subtareas_pasos.toArray(), []);
-  const rawHitosLive = useLiveQuery(() => db.hitos_wbs.toArray(), []);
-  const rawGastosLive = useLiveQuery(
-    () => db.gastos.where('id_proyecto').notEqual('').toArray(),
-    []
-  );
-
-  const cargandoDatosIniciales =
-    rawProyectosLive === undefined ||
-    rawTareasLive === undefined ||
-    rawSubtareasLive === undefined ||
-    rawHitosLive === undefined ||
-    rawGastosLive === undefined;
 
   const rawProyectos = useMemo<ProyectoRecord[]>(
     () =>
@@ -790,11 +845,13 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
     return clean;
   };
 
-  // Progreso temporal del proyecto seleccionado (% transcurrido entre inicio y fin)
+  // Progreso temporal del proyecto seleccionado (% transcurrido entre inicio y fin en hora local)
   const progresoTemporalProyecto = useMemo(() => {
     if (!proyectoActivo?.fecha_inicio || !proyectoActivo?.fecha_fin) return null;
-    const inicio = new Date(proyectoActivo.fecha_inicio).getTime();
-    const fin = new Date(proyectoActivo.fecha_fin).getTime();
+    const inicioStr = proyectoActivo.fecha_inicio.split('T')[0];
+    const finStr = proyectoActivo.fecha_fin.split('T')[0];
+    const inicio = new Date(`${inicioStr}T00:00:00`).getTime();
+    const fin = new Date(`${finStr}T00:00:00`).getTime();
     const hoy = Date.now();
     if (isNaN(inicio) || isNaN(fin) || fin <= inicio) return null;
     return Math.min(100, Math.max(0, Math.round(((hoy - inicio) / (fin - inicio)) * 100)));
@@ -936,9 +993,13 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
       if (depsResueltas.length === 0) continue;
 
       const predecesorasBloqueantes: PredecesoraBloqueanteItem[] = [];
+      const selfIdNorm = String(tar.id || '').trim().toUpperCase();
+      const selfCodNorm = String(tar.codigo_legado || '').trim().toUpperCase();
       for (const dep of depsResueltas) {
-        const pred = tareasPorClave.get(dep.codigo.trim().toUpperCase());
-        if (!pred || pred.estado === '04_Completado') continue;
+        const depCodNorm = dep.codigo.trim().toUpperCase();
+        if (depCodNorm === selfIdNorm || (selfCodNorm && depCodNorm === selfCodNorm)) continue;
+        const pred = tareasPorClave.get(depCodNorm);
+        if (!pred || pred.id === tar.id || pred.estado === '04_Completado') continue;
         const fechaPred = pred.fecha_programada ? pred.fecha_programada.split('T')[0].trim() : '';
         const vencida = Boolean(fechaPred && fechaPred < hoyStr);
         predecesorasBloqueantes.push({
@@ -994,7 +1055,7 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
     const buscarPredecesoras = (targetId: string) => {
       const deps = depMap.get(targetId) || [];
       deps.forEach((pId) => {
-        if (pId && !predSet.has(pId)) {
+        if (pId && pId !== idNorm && !predSet.has(pId)) {
           predSet.add(pId);
           buscarPredecesoras(pId);
         }
@@ -1006,7 +1067,7 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
     const sucSet = new Set<string>();
     const buscarSucesoras = (targetId: string) => {
       depMap.forEach((deps, candidateId) => {
-        if (deps.includes(targetId) && !sucSet.has(candidateId)) {
+        if (candidateId !== idNorm && deps.includes(targetId) && !sucSet.has(candidateId)) {
           sucSet.add(candidateId);
           buscarSucesoras(candidateId);
         }
@@ -1105,7 +1166,7 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
       }
       void syncManager.sincronizarTodo().catch(() => {});
     } catch (err) {
-      console.error('Error al persistir estado de tarea en Dexie:', err);
+      console.error('Error al persistir estado de tarea en Dexie:', formatearErrorLog(err));
       // Revertir optimistic UI en caso de error
       setEstadosOptimistas((prev) => {
         const next = new Map(prev);
@@ -1115,13 +1176,29 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
     }
   };
 
+  // Lock por tarea y refs de lectura estable para preservar React.memo en columnas/tarjetas (REQ-KANBAN-15 / REQ-KANBAN-16)
+  const tareasEnVueloRef = useRef<Set<string>>(new Set());
+  const rawSubtareasRef = useRef(rawSubtareas);
+  rawSubtareasRef.current = rawSubtareas;
+  const tareasRef = useRef(tareas);
+  tareasRef.current = tareas;
+  const rawTareasLiveRef = useRef(rawTareasLive);
+  rawTareasLiveRef.current = rawTareasLive;
+  const draggedTaskIdRef = useRef(draggedTaskId);
+  draggedTaskIdRef.current = draggedTaskId;
+  const onEliminarTareaRef = useRef(onEliminarTarea);
+  onEliminarTareaRef.current = onEliminarTarea;
+  const ejecutarMoverTareaRef = useRef(ejecutarMoverTarea);
+  ejecutarMoverTareaRef.current = ejecutarMoverTarea;
+
   // Transición de estado con validación Definition of Done (DoD) declarativa
-  const moverTareaAEstado = async (tarea: CanonicalTarea, nuevoEstado: string) => {
+  const moverTareaAEstado = useCallback(async (tarea: CanonicalTarea, nuevoEstado: string) => {
     if (tarea.estado === nuevoEstado) return;
+    if (tareasEnVueloRef.current.has(tarea.id)) return;
 
     // Validación Definition of Done (DoD) al intentar mover a '04_Completado'
     if (nuevoEstado === '04_Completado') {
-      const dod = validarDoDSubtareas(tarea.codigo_legado, rawSubtareas);
+      const dod = validarDoDSubtareas(tarea.codigo_legado, rawSubtareasRef.current);
       if (!dod.valido) {
         setDodAdvertencia({
           tarea,
@@ -1133,70 +1210,86 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
       }
     }
 
-    await ejecutarMoverTarea(tarea, nuevoEstado);
-  };
+    tareasEnVueloRef.current.add(tarea.id);
+    try {
+      await ejecutarMoverTareaRef.current(tarea, nuevoEstado);
+    } finally {
+      tareasEnVueloRef.current.delete(tarea.id);
+    }
+  }, []);
 
-  const handleDragOverCol = (e: React.DragEvent, colId: string) => {
+  const handleDragOverCol = useCallback((e: React.DragEvent, colId: string) => {
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-    if (dragOverColId !== colId) {
-      setDragOverColId(colId);
-    }
-  };
+    setDragOverColId((prev) => (prev === colId ? prev : colId));
+  }, []);
 
-  const handleDragLeaveCol = (e: React.DragEvent) => {
+  const handleDragLeaveCol = useCallback((e: React.DragEvent) => {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     if (e.clientX < rect.left || e.clientX >= rect.right || e.clientY < rect.top || e.clientY >= rect.bottom) {
       setDragOverColId(null);
     }
-  };
+  }, []);
 
-  const handleDropCol = async (e: React.DragEvent, colId: string) => {
+  const handleDropCol = useCallback(async (e: React.DragEvent, colId: string) => {
     e.preventDefault();
     setDragOverColId(null);
-    const taskId = e.dataTransfer.getData('text/plain') || draggedTaskId;
+    const taskId = e.dataTransfer.getData('text/plain') || draggedTaskIdRef.current;
     if (!taskId) return;
-    const tareaArrastrada = tareas.find((t) => t.id === taskId);
+    const tareaArrastrada = tareasRef.current.find((t) => t.id === taskId);
     if (tareaArrastrada) {
       await moverTareaAEstado(tareaArrastrada, colId);
     }
-  };
+  }, [moverTareaAEstado]);
 
-  const handleDragStartTask = (e: React.DragEvent, taskId: string) => {
+  const handleDragStartTask = useCallback((e: React.DragEvent, taskId: string) => {
     e.dataTransfer.setData('text/plain', taskId);
     e.dataTransfer.effectAllowed = 'move';
     setDraggedTaskId(taskId);
-  };
+  }, []);
 
-  const handleDragEndTask = () => {
+  const handleDragEndTask = useCallback(() => {
     setDraggedTaskId(null);
     setDragOverColId(null);
-  };
+  }, []);
 
-  const handleArchivarTarea = (tar: CanonicalTarea) => {
+  const handleArchivarTarea = useCallback((tar: CanonicalTarea) => {
     const estadoPrevio = tar.estado;
-    programarEliminacion({
-      tabla: 'tareas',
-      id: tar.id,
-      etiqueta: `Archivar ${tar.codigo_legado} - ${tar.nombre}`,
-      tipo: 'TAREA',
-      commit: async () => {
-        await db.tareas.update(tar.id, {
-          estado_tarea: '05_Archivado',
-          archivado: true,
-          updated_at: new Date().toISOString(),
-          sync_status: 'pending'
-        });
+    void (async () => {
+      try {
+        await actualizarTarea(
+          tar.id,
+          {
+            estado_tarea: '05_Archivado',
+            archivado: true
+          },
+          { omitirSyncCalendar: true }
+        );
         pushUndoKanban({
           tareaId: tar.id,
           etiqueta: `Archivado de ${tar.codigo_legado}`,
           estadoAnterior: estadoPrevio,
           archivadaAnterior: false
         });
-        void syncManager.sincronizarTodo().catch(() => {});
+        mostrarToastCobalt(`Tarea ${tar.codigo_legado} archivada`, 'info', 4000, {
+          etiqueta: 'Deshacer',
+          onClick: () => {
+            void actualizarTarea(
+              tar.id,
+              {
+                estado_tarea: estadoPrevio,
+                archivado: false
+              },
+              { omitirSyncCalendar: true }
+            );
+          }
+        });
+      } catch (err) {
+        console.error('[useKanbanBoard] Error al archivar tarea:', formatearErrorLog(err));
+        mostrarToastCobalt('No se pudo archivar la tarea', 'error', 2800);
       }
-    });
-  };
+    })();
+  }, [pushUndoKanban]);
 
   // Creación rápida inline en una columna respetando Time-Blocking real (hora_inicio: '')
   const crearTareaRapidaEnColumna = useCallback(
@@ -1215,16 +1308,16 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
         void syncManager.sincronizarTodo().catch(() => {});
         return true;
       } catch (err) {
-        console.error('[useKanbanBoard] Error en creación rápida inline de tarea:', err);
+        console.error('[useKanbanBoard] Error en creación rápida inline de tarea:', formatearErrorLog(err));
         return false;
       }
     },
     [proyectoSeleccionadoCodigo, filtroHito]
   );
 
-  const handleEliminarTarea = (id: string, nombre: string) => {
-    if (onEliminarTarea) {
-      onEliminarTarea(id, nombre);
+  const handleEliminarTarea = useCallback((id: string, nombre: string) => {
+    if (onEliminarTareaRef.current) {
+      onEliminarTareaRef.current(id, nombre);
     } else {
       programarEliminacion({
         tabla: 'tareas',
@@ -1232,15 +1325,17 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
         etiqueta: nombre || 'Tarea',
         tipo: 'TAREA',
         commit: async () => {
-          const tar = rawTareasLive?.find((t) => t.id === id);
+          const tar = rawTareasLiveRef.current.find((t) => t.id === id);
           await eliminarTarea(id, tar?.codigo_legado);
         }
       });
     }
-  };
+  }, [programarEliminacion]);
 
   // Conversión canónica Tarea -> Hábito/Actividad (REQ-KANBAN-09)
   const convertirTareaEnHabito = useCallback(async (tarea: CanonicalTarea): Promise<void> => {
+    if (tareasEnVueloRef.current.has(tarea.id)) return;
+    tareasEnVueloRef.current.add(tarea.id);
     try {
       const { codigoLegado } = await convertirTareaAHabito(tarea.id);
       triggerHaptic('medium');
@@ -1250,13 +1345,17 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
         3200
       );
     } catch (err) {
-      console.error('[useKanbanBoard] Error al convertir tarea en hábito:', err);
+      console.error('[useKanbanBoard] Error al convertir tarea en hábito:', formatearErrorLog(err));
       mostrarToastCobalt('No se pudo convertir la tarea a hábito', 'error', 2800);
+    } finally {
+      tareasEnVueloRef.current.delete(tarea.id);
     }
   }, []);
 
   // Conversión canónica Tarea -> Idea en Inbox (REQ-KANBAN-09)
   const convertirTareaEnIdea = useCallback(async (tarea: CanonicalTarea): Promise<void> => {
+    if (tareasEnVueloRef.current.has(tarea.id)) return;
+    tareasEnVueloRef.current.add(tarea.id);
     try {
       const { codigoLegado } = await convertirTareaAIdea(tarea.id);
       triggerHaptic('medium');
@@ -1266,8 +1365,10 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
         3200
       );
     } catch (err) {
-      console.error('[useKanbanBoard] Error al devolver tarea a idea:', err);
+      console.error('[useKanbanBoard] Error al devolver tarea a idea:', formatearErrorLog(err));
       mostrarToastCobalt('No se pudo devolver la tarea a Ideas', 'error', 2800);
+    } finally {
+      tareasEnVueloRef.current.delete(tarea.id);
     }
   }, []);
 
@@ -1338,17 +1439,17 @@ export function useKanbanBoard(options: UseKanbanBoardOptions = {}) {
   const columnaMovilSeleccionada =
     COLUMNAS_KANBAN.find((c) => c.id === columnaMovilActiva) ?? COLUMNAS_KANBAN[0];
 
-  const abrirModalNuevaTarea = (colId: string) => {
+  const abrirModalNuevaTarea = useCallback((colId: string) => {
     setTareaSeleccionadaId(null);
     setColumnaNuevaTarea(colId);
     setModalTareaFlowAbierto(true);
-  };
+  }, []);
 
-  const abrirModalEditarTarea = (id: string, estado: string) => {
+  const abrirModalEditarTarea = useCallback((id: string, estado: string) => {
     setTareaSeleccionadaId(id);
     setColumnaNuevaTarea(estado);
     setModalTareaFlowAbierto(true);
-  };
+  }, []);
 
   return {
     // Sidebar & Selección

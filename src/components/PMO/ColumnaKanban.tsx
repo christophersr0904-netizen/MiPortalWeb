@@ -61,6 +61,9 @@ export interface ColumnaKanbanProps {
   onConvertirAIdea?: (tar: CanonicalTarea) => void;
 }
 
+const EMPTY_SUBTAREAS_COL: SubtareaPaso[] = [];
+const EMPTY_STRINGS_COL: string[] = [];
+
 const ColumnaKanbanComponent: React.FC<ColumnaKanbanProps> = ({
   col,
   isActivaMovil = true,
@@ -446,7 +449,7 @@ const ColumnaKanbanComponent: React.FC<ColumnaKanbanProps> = ({
         ) : (
           <AnimatePresence mode="popLayout" initial={false}>
             {tareasColumna.map((tar) => {
-              const subsTarea = subtareasPorTarea.get(tar.codigo_legado) || [];
+              const subsTarea = subtareasPorTarea.get(tar.codigo_legado) || EMPTY_SUBTAREAS_COL;
               const proyectoIdRaw = typeof tar.raw?.proyecto_id === 'string' ? tar.raw.proyecto_id : undefined;
               const proyAsoc =
                 (tar.proyecto_codigo ? proyectosMap.get(tar.proyecto_codigo) : undefined) ||
@@ -471,8 +474,8 @@ const ColumnaKanbanComponent: React.FC<ColumnaKanbanProps> = ({
               const isRelacionada = isHovered || isPredecesora || isSucesora;
               const atenuar = hoveredTaskId !== null && !isRelacionada;
 
-              const predOcultas = isHovered ? predecesorasOcultas : [];
-              const sucOcultas = isHovered ? sucesorasOcultas : [];
+              const predOcultas = isHovered ? predecesorasOcultas : EMPTY_STRINGS_COL;
+              const sucOcultas = isHovered ? sucesorasOcultas : EMPTY_STRINGS_COL;
 
               const costoGasto = gastosPorTarea.get(tar.codigo_legado.toUpperCase()) || 0;
 

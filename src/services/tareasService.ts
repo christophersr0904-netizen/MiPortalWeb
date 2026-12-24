@@ -34,6 +34,18 @@ export interface ResultadoOperacionTarea {
  * Persiste en Dexie con `sync_status = 'pending'`, vincula subtareas, sincroniza
  * con Google Calendar si está agendada y dispara `syncManager.syncPendingRecords()` instantáneamente.
  */
+const MAX_HORAS_TAREA = 10000;
+const MAX_COSTO_REAL_PEN = 100000000;
+
+function clampFiniteNonNegative(val: unknown, fallback: number, max: number): number {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.min(max, Math.max(0, n)) : fallback;
+}
+
+function formatearErrorLog(err: unknown): unknown {
+  return import.meta.env.DEV ? err : err instanceof Error ? err.message : 'Error interno';
+}
+
 export async function crearTarea(
   datos: OpcionesCrearTarea
 ): Promise<ResultadoOperacionTarea> {
@@ -55,14 +67,17 @@ export async function crearTarea(
     estado_tarea: datos.estado_tarea || '02_Por_Hacer',
     prioridad_eisenhower: datos.prioridad_eisenhower || '02_P2_Media',
     nivel_energia_requerido: datos.nivel_energia_requerido || 'Media_Operativa',
-    horas_estimadas: Math.max(0, Number(datos.horas_estimadas) || 1),
-    horas_reales: Math.max(0, Number(datos.horas_reales) || 0),
+    horas_estimadas:
+      datos.horas_estimadas === undefined || datos.horas_estimadas === null
+        ? 1
+        : clampFiniteNonNegative(datos.horas_estimadas, 1, MAX_HORAS_TAREA),
+    horas_reales: clampFiniteNonNegative(datos.horas_reales, 0, MAX_HORAS_TAREA),
     fecha_programada: datos.fecha_programada || formatFechaIsoLocal(new Date()),
     fecha_completado: fechaCompletadoInicial,
     hora_inicio: datos.hora_inicio?.trim() || undefined,
     agendado_calendar: datos.agendado_calendar === 'No' ? 'No' : 'Sí',
     es_mav: Boolean(datos.es_mav),
-    costo_real_pen: Math.max(0, Number(datos.costo_real_pen) || 0),
+    costo_real_pen: clampFiniteNonNegative(datos.costo_real_pen, 0, MAX_COSTO_REAL_PEN),
     responsable_ejecutor: datos.responsable_ejecutor?.trim() || 'Christopher',
     notas_impedimentos: datos.notas_impedimentos?.trim() || undefined,
     updated_at: nowIso,
@@ -98,14 +113,14 @@ export async function crearTarea(
   let calendarResult: ResultadoCalendarSync | undefined;
   if (tareaPayload.agendado_calendar === 'Sí') {
     calendarResult = await sincronizarTareaCalendar(tareaPayload, 'UPSERT').catch((err) => {
-      console.warn('[tareasService] Error al sincronizar creación en Google Calendar:', err);
+      console.warn('[tareasService] Error al sincronizar creación en Google Calendar:', formatearErrorLog(err));
       return undefined;
     });
   }
 
   // Disparo inmediato de Omni-Sincronización hacia Supabase Realtime
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[tareasService] Error en syncManager.syncPendingRecords tras crear tarea:', err);
+    console.warn('[tareasService] Error en syncManager.syncPendingRecords tras crear tarea:', formatearErrorLog(err));
   });
 
   return { tarea: tareaPayload, calendarResult };
@@ -140,8 +155,31 @@ export async function actualizarTarea(
   const nowIso = new Date().toISOString();
   const versionActual = Math.max(1, Number((tareaActual as (TareaRecord & { version?: number }) | undefined)?.version) || 1);
 
+  const cambiosSanitizados: Partial<TareaRecord> = { ...cambios };
+  if (cambios.horas_estimadas !== undefined) {
+    cambiosSanitizados.horas_estimadas = clampFiniteNonNegative(
+      cambios.horas_estimadas,
+      clampFiniteNonNegative(tareaActual?.horas_estimadas, 1, MAX_HORAS_TAREA),
+      MAX_HORAS_TAREA
+    );
+  }
+  if (cambios.horas_reales !== undefined) {
+    cambiosSanitizados.horas_reales = clampFiniteNonNegative(
+      cambios.horas_reales,
+      clampFiniteNonNegative(tareaActual?.horas_reales, 0, MAX_HORAS_TAREA),
+      MAX_HORAS_TAREA
+    );
+  }
+  if (cambios.costo_real_pen !== undefined) {
+    cambiosSanitizados.costo_real_pen = clampFiniteNonNegative(
+      cambios.costo_real_pen,
+      clampFiniteNonNegative(tareaActual?.costo_real_pen, 0, MAX_COSTO_REAL_PEN),
+      MAX_COSTO_REAL_PEN
+    );
+  }
+
   const updates: Partial<TareaRecord> & { version: number; sync_status: 'pending'; updated_at: string } = {
-    ...cambios,
+    ...cambiosSanitizados,
     version: versionActual + 1,
     sync_status: 'pending',
     updated_at: nowIso
@@ -193,14 +231,14 @@ export async function actualizarTarea(
     (tareaActualizada.agendado_calendar === 'Sí' || Boolean(tareaActual?.id_evento_calendar))
   ) {
     calendarResult = await sincronizarTareaCalendar(tareaActualizada, 'UPSERT').catch((err) => {
-      console.warn('[tareasService] Error al sincronizar actualización en Google Calendar:', err);
+      console.warn('[tareasService] Error al sincronizar actualización en Google Calendar:', formatearErrorLog(err));
       return undefined;
     });
   }
 
   // Disparo inmediato de Omni-Sincronización hacia Supabase Realtime
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[tareasService] Error en syncManager.syncPendingRecords tras actualizar tarea:', err);
+    console.warn('[tareasService] Error en syncManager.syncPendingRecords tras actualizar tarea:', formatearErrorLog(err));
   });
 
   return { tarea: tareaActualizada, calendarResult };
@@ -233,7 +271,7 @@ export async function eliminarTarea(
         await db.subtareas_pasos.delete(sub.id).catch(() => {});
       }
     } catch (err) {
-      console.warn('[tareasService] Error al limpiar subtareas vinculadas:', err);
+      console.warn('[tareasService] Error al limpiar subtareas vinculadas:', formatearErrorLog(err));
     }
   }
 
@@ -260,7 +298,7 @@ export async function eliminarTarea(
         }
       }
     } catch (err) {
-      console.warn('[tareasService] Error al desvincular gastos de tarea eliminada:', err);
+      console.warn('[tareasService] Error al desvincular gastos de tarea eliminada:', formatearErrorLog(err));
     }
   }
 
@@ -279,7 +317,7 @@ export async function eliminarTarea(
         await db.tareas_proyectos_vinculos.delete(vinc.id).catch(() => {});
       }
     } catch (err) {
-      console.warn('[tareasService] Error al limpiar vínculos multi-proyecto de tarea eliminada:', err);
+      console.warn('[tareasService] Error al limpiar vínculos multi-proyecto de tarea eliminada:', formatearErrorLog(err));
     }
   }
 
@@ -295,14 +333,14 @@ export async function eliminarTarea(
     (tareaActual.agendado_calendar === 'Sí' || Boolean(tareaActual.id_evento_calendar))
   ) {
     calendarResult = await sincronizarTareaCalendar(tareaActual, 'DELETE').catch((err) => {
-      console.warn('[tareasService] Error al sincronizar eliminación en Google Calendar:', err);
+      console.warn('[tareasService] Error al sincronizar eliminación en Google Calendar:', formatearErrorLog(err));
       return undefined;
     });
   }
 
   // Disparo inmediato de Omni-Sincronización hacia Supabase Realtime
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[tareasService] Error en syncManager.syncPendingRecords tras eliminar tarea:', err);
+    console.warn('[tareasService] Error en syncManager.syncPendingRecords tras eliminar tarea:', formatearErrorLog(err));
   });
 
   return { success: true, calendarResult };
@@ -347,7 +385,7 @@ async function archivarTareaOrigenTrasConversion(
     try {
       await sincronizarTareaCalendar(tarea, 'DELETE');
     } catch (err) {
-      console.warn('[tareasService] Error no bloqueante al limpiar evento GCal tras conversión:', err);
+      console.warn('[tareasService] Error no bloqueante al limpiar evento GCal tras conversión:', formatearErrorLog(err));
     }
   }
 }
@@ -394,7 +432,7 @@ export async function convertirTareaAHabito(
   await archivarTareaOrigenTrasConversion(tarea, nowIso);
 
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[tareasService] Error en syncPendingRecords tras convertir tarea a hábito:', err);
+    console.warn('[tareasService] Error en syncPendingRecords tras convertir tarea a hábito:', formatearErrorLog(err));
   });
 
   return { actividadId, codigoLegado };
@@ -440,7 +478,7 @@ export async function convertirTareaAIdea(
   await archivarTareaOrigenTrasConversion(tarea, nowIso);
 
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[tareasService] Error en syncPendingRecords tras convertir tarea a idea:', err);
+    console.warn('[tareasService] Error en syncPendingRecords tras convertir tarea a idea:', formatearErrorLog(err));
   });
 
   return { ideaId, codigoLegado };

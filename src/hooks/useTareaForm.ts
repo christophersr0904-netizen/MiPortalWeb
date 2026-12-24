@@ -25,6 +25,10 @@ import {
 } from '../services/calendarSyncService';
 import { mostrarToastCobalt } from '../utils/toastCobalt';
 import {
+  obtenerSucesorasTransitivas,
+  generaCicloDependencia
+} from '../utils/dependenciasKanbanHelpers';
+import {
   convertirStringToHorasDecimal,
   convertirHorasDecimalAString,
   formatFechaIsoLocal
@@ -204,19 +208,36 @@ export function useTareaForm({
     }))
   ], [hitosDelProyecto]);
 
-  const opcionesDependencias = useMemo(() => [
-    { valor: '', etiqueta: 'Sin dependencias', subtitulo: 'Tarea independiente', icono: Lock },
-    ...todasLasTareas
-      .filter((t) => t.id !== tareaId && t.codigo_legado !== codigoLegado)
-      .map((t) => ({
-        valor: t.codigo_legado || t.id,
-        etiqueta: `${t.codigo_legado} · ${t.nombre_tarea_actividad || (t as TareaRecord & { nombre?: string }).nombre || 'Tarea'}`,
-        subtitulo: t.estado_tarea || '',
-        badge: t.codigo_legado,
-        colorBadge: 'bg-amber-950/60 text-amber-300 border-amber-500/40 font-mono font-bold',
-        icono: Lock
-      }))
-  ], [todasLasTareas, tareaId, codigoLegado]);
+  const opcionesDependencias = useMemo(() => {
+    const sucesorasExcluidas =
+      tareaId || codigoLegado
+        ? obtenerSucesorasTransitivas(tareaId || '', todasLasTareas, codigoLegado)
+        : new Set<string>();
+    return [
+      { valor: '', etiqueta: 'Sin dependencias', subtitulo: 'Tarea independiente', icono: Lock },
+      ...todasLasTareas
+        .filter((t) => {
+          if (t.id === tareaId || (codigoLegado && t.codigo_legado === codigoLegado)) return false;
+          const tIdNorm = String(t.id || '').trim().toUpperCase();
+          const tCodNorm = String(t.codigo_legado || '').trim().toUpperCase();
+          if ((tIdNorm && sucesorasExcluidas.has(tIdNorm)) || (tCodNorm && sucesorasExcluidas.has(tCodNorm))) {
+            return false;
+          }
+          return true;
+        })
+        .map((t) => ({
+          valor: t.codigo_legado || t.id,
+          etiqueta: `${t.codigo_legado} · ${t.nombre_tarea_actividad || (t as TareaRecord & { nombre?: string }).nombre || 'Tarea'}`,
+          subtitulo: t.estado_tarea || '',
+          badge: t.codigo_legado,
+          colorBadge: 'bg-amber-950/60 text-amber-300 border-amber-500/40 font-mono font-bold',
+          icono: Lock
+        }))
+    ];
+  }, [todasLasTareas, tareaId, codigoLegado]);
+
+  const agregandoSubtareaRef = useRef<boolean>(false);
+  const archivandoRef = useRef<boolean>(false);
 
   // Copia rápida del código de tarea
   const [copiado, setCopiado] = useState(false);
@@ -424,39 +445,44 @@ export function useTareaForm({
 
   // Acciones sobre subtareas
   const agregarSubtarea = async () => {
-    if (!nuevoPasoTexto.trim()) return;
+    if (!nuevoPasoTexto.trim() || agregandoSubtareaRef.current) return;
+    agregandoSubtareaRef.current = true;
     const texto = nuevoPasoTexto.trim();
     setNuevoPasoTexto('');
     setErrorMsgSubtarea(null);
 
-    if (tareaId && tareaExistente?.codigo_legado) {
-      const count = await db.subtareas_pasos.count();
-      const nuevoCodigo = `SUB-${String(count + 1).padStart(3, '0')}`;
-      const nowIso = new Date().toISOString();
+    try {
+      if (tareaId && tareaExistente?.codigo_legado) {
+        const count = await db.subtareas_pasos.count();
+        const nuevoCodigo = `SUB-${String(count + 1).padStart(3, '0')}`;
+        const nowIso = new Date().toISOString();
 
-      await db.subtareas_pasos.add({
-        id: generateSafeUUID(),
-        user_id: '00000000-0000-0000-0000-000000000001',
-        codigo_legado: nuevoCodigo,
-        id_padre_vinculado: tareaExistente.codigo_legado,
-        tipo_padre: 'TAREA',
-        numero_paso: listaSubtareasActiva.length + 1,
-        descripcion_paso: texto,
-        completado: false,
-        version: 1,
-        updated_at: nowIso,
-        sync_status: 'pending'
-      });
-      void syncManager.syncPendingRecords().catch(() => {});
-    } else {
-      setSubtareasLocal((prev) => [
-        ...prev,
-        {
+        await db.subtareas_pasos.add({
           id: generateSafeUUID(),
+          user_id: '00000000-0000-0000-0000-000000000001',
+          codigo_legado: nuevoCodigo,
+          id_padre_vinculado: tareaExistente.codigo_legado,
+          tipo_padre: 'TAREA',
+          numero_paso: listaSubtareasActiva.length + 1,
           descripcion_paso: texto,
-          completado: false
-        }
-      ]);
+          completado: false,
+          version: 1,
+          updated_at: nowIso,
+          sync_status: 'pending'
+        });
+        void syncManager.syncPendingRecords().catch(() => {});
+      } else {
+        setSubtareasLocal((prev) => [
+          ...prev,
+          {
+            id: generateSafeUUID(),
+            descripcion_paso: texto,
+            completado: false
+          }
+        ]);
+      }
+    } finally {
+      agregandoSubtareaRef.current = false;
     }
   };
 
@@ -512,6 +538,18 @@ export function useTareaForm({
   // Guardar Cambios (con validación Definition of Done al marcar 04_Completado)
   const handleGuardar = async (forzarOverrideDoD: boolean = false) => {
     if (!nombre.trim() || guardandoRef.current) return;
+
+    if (
+      idDependencia.trim() &&
+      generaCicloDependencia(tareaId || '', idDependencia, todasLasTareas, codigoLegado)
+    ) {
+      mostrarToastCobalt(
+        'Dependencia circular detectada: una tarea no puede depender de sí misma ni de una sucesora',
+        'error',
+        3500
+      );
+      return;
+    }
 
     if (!forzarOverrideDoD && estado === '04_Completado') {
       const dod =
@@ -655,7 +693,10 @@ export function useTareaForm({
             syncManager.syncPendingRecords().catch(() => {});
           }
         } catch (errVinc) {
-          console.warn('[useTareaForm] Error al sincronizar vínculos multi-proyecto:', errVinc);
+          console.warn(
+            '[useTareaForm] Error al sincronizar vínculos multi-proyecto:',
+            import.meta.env.DEV ? errVinc : errVinc instanceof Error ? errVinc.message : 'Error interno'
+          );
         }
       }
 
@@ -738,15 +779,22 @@ export function useTareaForm({
   };
 
   const handleArchivar = async () => {
-    if (!tareaId) return;
-    await actualizarTarea(tareaId, {
-      estado_tarea: '05_Archivado',
-      archivado: true,
-      sync_status: 'pending',
-      updated_at: new Date().toISOString()
-    });
-    if (onGuardado) onGuardado();
-    onClose();
+    if (!tareaId || archivandoRef.current || guardandoRef.current) return;
+    archivandoRef.current = true;
+    setIsSaving(true);
+    try {
+      await actualizarTarea(tareaId, {
+        estado_tarea: '05_Archivado',
+        archivado: true,
+        sync_status: 'pending',
+        updated_at: new Date().toISOString()
+      });
+      if (onGuardado) onGuardado();
+      onClose();
+    } finally {
+      archivandoRef.current = false;
+      setIsSaving(false);
+    }
   };
 
   const cerrarDodAdvertenciaModal = () => setDodAdvertenciaModal(null);
