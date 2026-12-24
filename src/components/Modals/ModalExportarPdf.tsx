@@ -10,7 +10,7 @@
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import {
   X,
@@ -67,8 +67,10 @@ interface ResumenProyectoCompilado {
   balanceNeto: number;
   tieneIngresos: boolean;
   hitos: HitoWbsRecord[];
+  hitosOmitidos: number;
   riesgosActivos: RiesgoProyectoRecord[];
   decisiones: DecisionTradeOffRecord[];
+  decisionesOmitidas: number;
 }
 
 interface ReporteCompiladoData {
@@ -198,6 +200,7 @@ export const ModalExportarPdf: React.FC<ModalExportarPdfProps> = ({
     if (!visible) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         cerrar();
@@ -261,8 +264,6 @@ export const ModalExportarPdf: React.FC<ModalExportarPdfProps> = ({
     return [...base, ...items];
   }, [proyectosFiltrados]);
 
-  if (!visible) return null;
-
   const proyectoSeleccionado = proyectos.find(
     (p) => p.id === proyectoId || p.codigo_legado === proyectoId
   );
@@ -318,10 +319,10 @@ export const ModalExportarPdf: React.FC<ModalExportarPdfProps> = ({
             claves.has(String(r.proyecto_id || '').toUpperCase()) &&
             (r.estado === 'ACTIVO' || r.estado === 'MATERIALIZADO')
         );
-        const decisiones = todasDecisiones
+        const decisionesTodas = todasDecisiones
           .filter((d) => claves.has(String(d.proyecto_id || '').toUpperCase()))
-          .sort((a, b) => String(b.fecha_decision).localeCompare(String(a.fecha_decision)))
-          .slice(0, 5);
+          .sort((a, b) => String(b.fecha_decision).localeCompare(String(a.fecha_decision)));
+        const decisiones = decisionesTodas.slice(0, 5);
 
         const moneda = normalizarMonedaProyecto(proy.moneda_base);
         return {
@@ -333,8 +334,10 @@ export const ModalExportarPdf: React.FC<ModalExportarPdfProps> = ({
           balanceNeto: rentabilidad.balanceNetoReal,
           tieneIngresos: rentabilidad.ingresosTotales > 0,
           hitos: hitosProy.slice(0, 12),
+          hitosOmitidos: Math.max(0, hitosProy.length - 12),
           riesgosActivos,
-          decisiones
+          decisiones,
+          decisionesOmitidas: Math.max(0, decisionesTodas.length - 5)
         };
       });
 
@@ -352,18 +355,8 @@ export const ModalExportarPdf: React.FC<ModalExportarPdfProps> = ({
     window.print();
   };
 
-  const modalContent = (
-    <div
-      id="modal-exportar-pdf"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) cerrar();
-      }}
-      className="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 transition-opacity duration-200 no-print"
-    >
-      <div
-        id="modal-exportar-pdf-card"
-        className="portal-surface elevation-3 w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl border border-slate-800/80 shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.15)] relative bg-[#0D1526]/95 backdrop-blur-xl text-slate-100"
-      >
+  const modalBody = (
+    <>
         <div className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-sky-500 via-cyan-400 to-sky-600 shadow-[0_0_12px_rgba(56,189,248,0.5)] z-20 pointer-events-none" />
         <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto my-2.5 block sm:hidden shrink-0" />
 
@@ -529,14 +522,14 @@ export const ModalExportarPdf: React.FC<ModalExportarPdfProps> = ({
                     </div>
                     <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums text-slate-300">
                       <span>
-                        AC/BAC: {item.simbolo} {item.ac.toLocaleString('es-PE')} / {item.bac.toLocaleString('es-PE')}
+                        AC (PEN): S/ {item.ac.toLocaleString('es-PE')} · BAC: {item.simbolo} {item.bac.toLocaleString('es-PE')}
                       </span>
                       {item.tieneIngresos && (
                         <span className="inline-flex items-center gap-1 text-emerald-300">
                           <Wallet className="w-3 h-3" strokeWidth={1.75} />
                           <span>
-                            Neto: {item.balanceNeto >= 0 ? '+' : ''}
-                            {item.simbolo} {item.balanceNeto.toLocaleString('es-PE')}
+                            Neto (PEN): {item.balanceNeto >= 0 ? '+' : ''}
+                            S/ {item.balanceNeto.toLocaleString('es-PE')}
                           </span>
                         </span>
                       )}
@@ -579,8 +572,7 @@ export const ModalExportarPdf: React.FC<ModalExportarPdfProps> = ({
             )}
           </button>
         </div>
-      </div>
-    </div>
+    </>
   );
 
   // Plantilla imprimible real montada como hija directa de body para `@media print`
@@ -638,16 +630,16 @@ export const ModalExportarPdf: React.FC<ModalExportarPdfProps> = ({
                 </div>
               </div>
               <div className="border border-slate-200 rounded p-2">
-                <div className="text-[10px] font-sans uppercase text-slate-500">Ejecutado (AC)</div>
+                <div className="text-[10px] font-sans uppercase text-slate-500">Ejecutado (AC · PEN)</div>
                 <div className="text-sm font-bold">
-                  {item.simbolo} {item.ac.toLocaleString('es-PE', { maximumFractionDigits: 2 })}
+                  S/ {item.ac.toLocaleString('es-PE', { maximumFractionDigits: 2 })}
                 </div>
               </div>
               <div className="border border-slate-200 rounded p-2">
-                <div className="text-[10px] font-sans uppercase text-slate-500">Balance Neto</div>
+                <div className="text-[10px] font-sans uppercase text-slate-500">Balance Neto (PEN)</div>
                 <div className="text-sm font-bold">
                   {item.tieneIngresos
-                    ? `${item.balanceNeto >= 0 ? '+' : ''}${item.simbolo} ${item.balanceNeto.toLocaleString('es-PE', { maximumFractionDigits: 2 })}`
+                    ? `${item.balanceNeto >= 0 ? '+' : ''}S/ ${item.balanceNeto.toLocaleString('es-PE', { maximumFractionDigits: 2 })}`
                     : 'N/A'}
                 </div>
               </div>
@@ -696,6 +688,11 @@ export const ModalExportarPdf: React.FC<ModalExportarPdfProps> = ({
                     })}
                   </tbody>
                 </table>
+                {item.hitosOmitidos > 0 && (
+                  <p className="text-[10px] italic text-slate-500 pt-1">
+                    + {item.hitosOmitidos} {item.hitosOmitidos === 1 ? 'elemento adicional' : 'elementos adicionales'} en el portal
+                  </p>
+                )}
               </div>
             )}
 
@@ -738,6 +735,11 @@ export const ModalExportarPdf: React.FC<ModalExportarPdfProps> = ({
                     </li>
                   ))}
                 </ul>
+                {item.decisionesOmitidas > 0 && (
+                  <p className="text-[10px] italic text-slate-500 pt-1">
+                    + {item.decisionesOmitidas} {item.decisionesOmitidas === 1 ? 'decisión adicional' : 'decisiones adicionales'} en el portal
+                  </p>
+                )}
               </div>
             )}
           </section>
@@ -746,12 +748,18 @@ export const ModalExportarPdf: React.FC<ModalExportarPdfProps> = ({
     </div>
   ) : null;
 
-  if (typeof document === 'undefined') return modalContent;
-
   return (
-    <>
-      {createPortal(modalContent, document.body)}
-      {printSheetNode && createPortal(printSheetNode, document.body)}
-    </>
+    <ModalMotionShell
+      isOpen={visible}
+      onClose={cerrar}
+      id="modal-exportar-pdf"
+      cardId="modal-exportar-pdf-card"
+      ariaLabel="Exportar Informe Ejecutivo PDF"
+      backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 no-print"
+      cardClassName="portal-surface elevation-3 w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl border border-slate-800/80 shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.15)] relative bg-[#0D1526]/95 backdrop-blur-xl text-slate-100"
+      portalSiblings={printSheetNode}
+    >
+      {modalBody}
+    </ModalMotionShell>
   );
 };

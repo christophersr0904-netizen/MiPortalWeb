@@ -52,10 +52,14 @@ export function autoBalancearPesosTradeOff(
   criterios: TradeOffCriterioItem[]
 ): TradeOffCriterioItem[] {
   if (criterios.length === 0) return [];
-  const copia = criterios.map((c) => ({ ...c }));
-  const sumaActual = copia.reduce((acc, c) => acc + Math.max(0, Number(c.peso) || 0), 0);
+  const copia = criterios.map((c) => {
+    const val = Number(c.peso);
+    const pesoFinito = Number.isFinite(val) && val > 0 ? val : 0;
+    return { ...c, peso: pesoFinito };
+  });
+  const sumaActual = copia.reduce((acc, c) => acc + c.peso, 0);
 
-  if (sumaActual <= 0) {
+  if (!Number.isFinite(sumaActual) || sumaActual <= 0) {
     const base = Math.floor(100 / copia.length);
     let resto = 100 - base * copia.length;
     return copia.map((c) => {
@@ -70,7 +74,7 @@ export function autoBalancearPesosTradeOff(
     if (idx === copia.length - 1) {
       return { ...c, peso: Math.max(0, 100 - acumulado) };
     }
-    const escalado = Math.round((Math.max(0, Number(c.peso) || 0) / sumaActual) * 100);
+    const escalado = Math.round((c.peso / sumaActual) * 100);
     const acotado = Math.min(escalado, Math.max(0, 100 - acumulado));
     acumulado += acotado;
     return { ...c, peso: acotado };
@@ -150,15 +154,15 @@ export function sugerirSaludProyecto(ctx: ContextoSaludProyecto): ResultadoSalud
   const motivosCriticos: string[] = [];
   const motivosAlerta: string[] = [];
 
-  if (ctx.spi > 0 && ctx.spi < 0.75) {
+  if (Number.isFinite(ctx.spi) && ctx.spi > 0 && ctx.spi < 0.75) {
     motivosCriticos.push(`SPI crítico (${ctx.spi.toFixed(2)})`);
-  } else if (ctx.spi > 0 && ctx.spi < 0.92) {
+  } else if (Number.isFinite(ctx.spi) && ctx.spi > 0 && ctx.spi < 0.92) {
     motivosAlerta.push(`SPI bajo presión (${ctx.spi.toFixed(2)})`);
   }
 
-  if (ctx.cpi > 0 && ctx.cpi < 0.8) {
+  if (Number.isFinite(ctx.cpi) && ctx.cpi > 0 && ctx.cpi < 0.8) {
     motivosCriticos.push(`CPI en sobrecosto severo (${ctx.cpi.toFixed(2)})`);
-  } else if (ctx.cpi > 0 && ctx.cpi < 0.95) {
+  } else if (Number.isFinite(ctx.cpi) && ctx.cpi > 0 && ctx.cpi < 0.95) {
     motivosAlerta.push(`CPI ajustado (${ctx.cpi.toFixed(2)})`);
   }
 
@@ -174,9 +178,9 @@ export function sugerirSaludProyecto(ctx: ContextoSaludProyecto): ResultadoSalud
     motivosAlerta.push('1 riesgo alto/crítico activo');
   }
 
-  if (typeof ctx.burnPct === 'number' && ctx.burnPct > 105) {
+  if (typeof ctx.burnPct === 'number' && Number.isFinite(ctx.burnPct) && ctx.burnPct > 105) {
     motivosCriticos.push(`Burn Rate excedido (${ctx.burnPct}%)`);
-  } else if (typeof ctx.burnPct === 'number' && ctx.burnPct > 85) {
+  } else if (typeof ctx.burnPct === 'number' && Number.isFinite(ctx.burnPct) && ctx.burnPct > 85) {
     motivosAlerta.push(`Burn Rate elevado (${ctx.burnPct}%)`);
   }
 

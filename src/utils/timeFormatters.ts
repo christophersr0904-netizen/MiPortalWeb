@@ -147,4 +147,48 @@ export function parsearFechaDdMmYyyyAIso(fechaDdMmYyyy?: string | null): string 
   return '';
 }
 
+/**
+ * Parsea un string de fecha 'YYYY-MM-DD' en medianoche LOCAL (evitando deriva UTC-5)
+ * o un timestamp ISO completo, devolviendo epoch en ms (o 0 si es inválido).
+ */
+export function parseFechaIsoLocal(fechaStr?: string | null): number {
+  if (!fechaStr || typeof fechaStr !== 'string') return 0;
+  const clean = fechaStr.trim();
+  if (!clean) return 0;
+  const ms = /^\d{4}-\d{2}-\d{2}$/.test(clean)
+    ? new Date(`${clean}T00:00:00`).getTime()
+    : new Date(clean).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * Calcula porcentaje temporal transcurrido [0..100] usando fechas locales sin deriva UTC.
+ */
+export function calcularProgresoTemporalLocal(
+  fechaInicio?: string | null,
+  fechaFin?: string | null,
+  ahoraMs: number = Date.now()
+): number {
+  const fInicio = parseFechaIsoLocal(fechaInicio);
+  const fFin = parseFechaIsoLocal(fechaFin);
+  if (fFin > 0 && ahoraMs >= fFin) return 100;
+  if (fInicio > 0 && fFin > fInicio) {
+    return Math.min(100, Math.max(0, Math.round(((ahoraMs - fInicio) / (fFin - fInicio)) * 100)));
+  }
+  return 0;
+}
+
+/**
+ * Calcula días enteros transcurridos desde una fecha local (null si no hay fecha válida).
+ */
+export function calcularDiasDesdeFechaLocal(
+  fechaStr?: string | null,
+  ahoraMs: number = Date.now()
+): number | null {
+  const fMs = parseFechaIsoLocal(fechaStr);
+  if (fMs <= 0) return null;
+  return Math.max(0, Math.floor((ahoraMs - fMs) / (1000 * 60 * 60 * 24)));
+}
+
+
 

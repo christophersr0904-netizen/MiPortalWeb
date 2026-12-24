@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ModalMotionShell } from '../../UI/ModalMotionShell';
 import {
   X,
   ClipboardCheck,
@@ -163,6 +163,7 @@ export const ModalRevisionSemanal360: React.FC<ModalRevisionSemanal360Props> = (
     if (!abierto) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onCerrar();
@@ -172,9 +173,11 @@ export const ModalRevisionSemanal360: React.FC<ModalRevisionSemanal360Props> = (
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [abierto, onCerrar]);
 
-  if (!abierto) return null;
+  const submitLockRef = useRef(false);
 
   const handleConfirmarRevision = async () => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setGuardando(true);
     try {
       const nowIso = new Date().toISOString();
@@ -187,6 +190,7 @@ export const ModalRevisionSemanal360: React.FC<ModalRevisionSemanal360Props> = (
         ultima_revision: hoyStr,
         spi: Number(spi.toFixed(2)),
         cpi: Number(cpi.toFixed(2)),
+        version: (proyecto.version || 1) + 1,
         updated_at: nowIso,
         sync_status: 'pending'
       });
@@ -201,19 +205,20 @@ export const ModalRevisionSemanal360: React.FC<ModalRevisionSemanal360Props> = (
       console.error('[ModalRevisionSemanal360] Error al guardar revisión:', err);
       mostrarToastCobalt('No se pudo registrar la revisión semanal', 'error');
     } finally {
+      submitLockRef.current = false;
       setGuardando(false);
     }
   };
 
-  const modalNode = (
-    <div
+  return (
+    <ModalMotionShell
+      isOpen={abierto}
+      onClose={onCerrar}
       id="modal-revision-semanal-360"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onCerrar();
-      }}
-      className="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 no-print"
+      ariaLabel={`Revisión Semanal 360° ${proyecto.codigo_legado}`}
+      backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 no-print"
+      cardClassName="w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border border-slate-800/60 shadow-[0_20px_50px_rgba(2,6,23,0.9)] text-slate-100"
     >
-      <div className="w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border border-slate-800/60 shadow-[0_20px_50px_rgba(2,6,23,0.9)] text-slate-100">
         {/* CABECERA */}
         <div className="shrink-0 px-5 py-4 border-b border-slate-800/70 bg-[#0A101D] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -518,9 +523,6 @@ export const ModalRevisionSemanal360: React.FC<ModalRevisionSemanal360Props> = (
             </button>
           )}
         </div>
-      </div>
-    </div>
+    </ModalMotionShell>
   );
-
-  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 };

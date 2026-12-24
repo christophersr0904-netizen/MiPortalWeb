@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Network,
   Plus,
@@ -145,6 +145,8 @@ export const PanelRelacionesProyecto: React.FC<PanelRelacionesProyectoProps> = (
     todosVinculosTareas
   ]);
 
+  const submitLockRef = useRef(false);
+
   const handleCrearRelacion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!destinoId) {
@@ -180,6 +182,8 @@ export const PanelRelacionesProyecto: React.FC<PanelRelacionesProyectoProps> = (
       return;
     }
 
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setGuardando(true);
     try {
       const nowIso = new Date().toISOString();
@@ -204,11 +208,14 @@ export const PanelRelacionesProyecto: React.FC<PanelRelacionesProyectoProps> = (
       console.error('[PanelRelacionesProyecto] Error al crear relación:', err);
       mostrarToastCobalt('No se pudo guardar el vínculo entre proyectos', 'error');
     } finally {
+      submitLockRef.current = false;
       setGuardando(false);
     }
   };
 
   const handleDesvincular = async (rel: ProyectoRelacionRecord) => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     try {
       await registrarTombstone('proyectos_relaciones', rel.id);
       await db.proyectos_relaciones.delete(rel.id);
@@ -217,6 +224,8 @@ export const PanelRelacionesProyecto: React.FC<PanelRelacionesProyectoProps> = (
     } catch (err) {
       console.error('[PanelRelacionesProyecto] Error al desvincular relación:', err);
       mostrarToastCobalt('Error al desvincular relación', 'error');
+    } finally {
+      submitLockRef.current = false;
     }
   };
 

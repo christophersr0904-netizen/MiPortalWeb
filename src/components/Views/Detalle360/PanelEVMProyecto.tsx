@@ -96,49 +96,49 @@ export const PanelEVMProyecto: React.FC<PanelEVMProyectoProps> = ({
           <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
             <span className="text-[10px] font-sans uppercase font-bold text-slate-400 tracking-wider block">BAC (Presupuesto)</span>
             <div className="text-sm font-bold text-slate-100">
-              PEN {bac.toLocaleString('es-PE')}
+              {simboloMoneda} {bac.toLocaleString('es-PE')}
             </div>
-            <span className="text-[10px] font-sans text-slate-500 block">Línea base total</span>
+            <span className="text-[10px] font-sans text-slate-400 block">Línea base total</span>
           </div>
 
           <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
             <span className="text-[10px] font-sans uppercase font-bold text-slate-400 tracking-wider block">PV (Planificado)</span>
             <div className="text-sm font-bold text-sky-400">
-              PEN {pv.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
+              {simboloMoneda} {pv.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
             </div>
-            <span className="text-[10px] font-sans text-slate-500 block">{pctTiempo}% de cronograma</span>
+            <span className="text-[10px] font-sans text-slate-400 block">{pctTiempo}% de cronograma</span>
           </div>
 
           <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
             <span className="text-[10px] font-sans uppercase font-bold text-slate-400 tracking-wider block">EV (Valor Ganado)</span>
             <div className="text-sm font-bold text-emerald-400">
-              PEN {ev.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
+              {simboloMoneda} {ev.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
             </div>
-            <span className="text-[10px] font-sans text-slate-500 block">% Físico × BAC</span>
+            <span className="text-[10px] font-sans text-slate-400 block">% Físico × BAC</span>
           </div>
 
           <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
             <span className="text-[10px] font-sans uppercase font-bold text-slate-400 tracking-wider block">AC (Costo Real)</span>
             <div className="text-sm font-bold text-rose-400">
-              PEN {ac.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
+              {simboloMoneda} {ac.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
             </div>
-            <span className="text-[10px] font-sans text-slate-500 block">Egresos pagados</span>
+            <span className="text-[10px] font-sans text-slate-400 block">Egresos pagados</span>
           </div>
 
           <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
             <span className="text-[10px] font-sans uppercase font-bold text-slate-400 tracking-wider block">CC (Comprometido)</span>
             <div className="text-sm font-bold text-amber-400">
-              PEN {cc.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
+              {simboloMoneda} {cc.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
             </div>
-            <span className="text-[10px] font-sans text-slate-500 block">Pendiente de pago</span>
+            <span className="text-[10px] font-sans text-slate-400 block">Pendiente de pago</span>
           </div>
 
           <div className="bg-[#040711]/60 p-3 rounded-xl border border-slate-800/80 space-y-1 font-mono tabular-nums">
             <span className="text-[10px] font-sans uppercase font-bold text-slate-400 tracking-wider block">EAC (Proyección)</span>
             <div className="text-sm font-bold text-violet-300">
-              PEN {eac.toLocaleString('es-PE')}
+              {simboloMoneda} {eac.toLocaleString('es-PE')}
             </div>
-            <span className="text-[10px] font-sans text-slate-500 block">BAC / CPI</span>
+            <span className="text-[10px] font-sans text-slate-400 block">BAC / CPI</span>
           </div>
         </div>
 
@@ -147,10 +147,10 @@ export const PanelEVMProyecto: React.FC<PanelEVMProyectoProps> = ({
           <div className="bg-[#040711]/60 p-3 rounded-xl space-y-1.5 border border-slate-800/80 font-mono tabular-nums">
             <div className="flex items-center justify-between text-[11px] font-sans font-bold text-slate-300">
               <span>Variación Costo (CV)</span>
-              <span className="font-mono text-[10px] text-slate-500">EV - AC</span>
+              <span className="font-mono text-[10px] text-slate-400">EV - AC</span>
             </div>
             <div className={`text-base font-bold ${cv >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-              PEN {cv.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
+              {simboloMoneda} {cv.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
             </div>
             <p className="text-[10.5px] font-sans text-slate-400">
               {cv >= 0 ? 'En presupuesto favorable.' : 'Sobrecosto detectado.'}
@@ -160,10 +160,10 @@ export const PanelEVMProyecto: React.FC<PanelEVMProyectoProps> = ({
           <div className="bg-[#040711]/60 p-3 rounded-xl space-y-1.5 border border-slate-800/80 font-mono tabular-nums">
             <div className="flex items-center justify-between text-[11px] font-sans font-bold text-slate-300">
               <span>Variación Plazo (SV)</span>
-              <span className="font-mono text-[10px] text-slate-500">EV - PV</span>
+              <span className="font-mono text-[10px] text-slate-400">EV - PV</span>
             </div>
             <div className={`text-base font-bold ${sv >= 0 ? 'text-sky-400' : 'text-amber-400'}`}>
-              PEN {sv.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
+              {simboloMoneda} {sv.toLocaleString('es-PE', { maximumFractionDigits: 0 })}
             </div>
             <p className="text-[10.5px] font-sans text-slate-400">
               {sv >= 0 ? 'Alineado al cronograma.' : 'Desfase de plazos.'}
@@ -424,7 +424,7 @@ export const PanelEVMProyecto: React.FC<PanelEVMProyectoProps> = ({
 
           {/* Canvas SVG Reactivo Curva S */}
           <div className="w-full h-56 bg-[#040711]/60 rounded-xl p-3 border border-slate-800/80 relative flex items-center justify-center">
-            <svg className="w-full h-full overflow-visible" viewBox="0 0 500 180" preserveAspectRatio="none">
+            <svg className="w-full h-full overflow-visible" viewBox="0 0 500 180" preserveAspectRatio="xMidYMid meet">
               {/* Ejes y líneas guía */}
               <line x1="40" y1="20" x2="40" y2="150" stroke="#334155" strokeWidth="1" strokeDasharray="2,2" />
               <line x1="40" y1="150" x2="480" y2="150" stroke="#475569" strokeWidth="1.5" />
@@ -436,6 +436,7 @@ export const PanelEVMProyecto: React.FC<PanelEVMProyectoProps> = ({
                 stroke="#38bdf8"
                 strokeWidth="2.5"
                 strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
               />
 
               {/* Línea de corte actual */}
@@ -464,6 +465,7 @@ export const PanelEVMProyecto: React.FC<PanelEVMProyectoProps> = ({
                       stroke="#10b981"
                       strokeWidth="2.5"
                       strokeLinecap="round"
+                      vectorEffect="non-scaling-stroke"
                     />
                     {/* Curva AC (Costo Real) hasta fecha de corte */}
                     <path
@@ -472,9 +474,10 @@ export const PanelEVMProyecto: React.FC<PanelEVMProyectoProps> = ({
                       stroke="#f43f5e"
                       strokeWidth="2.5"
                       strokeLinecap="round"
+                      vectorEffect="non-scaling-stroke"
                     />
-                    <circle cx={statusX} cy={targetEvY} r="4" fill="#10b981" />
-                    <circle cx={statusX} cy={targetAcY} r="4" fill="#f43f5e" />
+                    <circle cx={statusX} cy={targetEvY} r="4.5" fill="#10b981" />
+                    <circle cx={statusX} cy={targetAcY} r="4.5" fill="#f43f5e" />
                   </>
                 );
               })()}
@@ -506,7 +509,7 @@ export const PanelEVMProyecto: React.FC<PanelEVMProyectoProps> = ({
             <div className="flex justify-between items-center text-slate-400">
               <span>Varianza a la Conclusión (VAC):</span>
               <b className={vac >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                PEN {vac.toLocaleString('es-PE')}
+                {simboloMoneda} {vac.toLocaleString('es-PE')}
               </b>
             </div>
             <div className="flex justify-between items-center text-slate-400">

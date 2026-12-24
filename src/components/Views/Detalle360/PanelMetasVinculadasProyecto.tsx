@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Target, Plus, Unlink, Check, X } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../../db/db';
@@ -23,6 +23,7 @@ export const PanelMetasVinculadasProyecto: React.FC<PanelMetasVinculadasProyecto
   const [selectorAbierto, setSelectorAbierto] = useState(false);
   const [metaSeleccionadaId, setMetaSeleccionadaId] = useState('');
   const [guardando, setGuardando] = useState(false);
+  const submitLockRef = useRef(false);
 
   const todasLasMetas = useLiveQuery(
     async (): Promise<MetaPlanRecord[]> =>
@@ -43,6 +44,8 @@ export const PanelMetasVinculadasProyecto: React.FC<PanelMetasVinculadasProyecto
       mostrarToastCobalt('Selecciona una meta para vincular', 'error');
       return;
     }
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
 
     setGuardando(true);
     try {
@@ -66,11 +69,14 @@ export const PanelMetasVinculadasProyecto: React.FC<PanelMetasVinculadasProyecto
       console.error('[PanelMetasVinculadasProyecto] Error al vincular meta:', err);
       mostrarToastCobalt('No se pudo vincular la meta', 'error');
     } finally {
+      submitLockRef.current = false;
       setGuardando(false);
     }
   };
 
   const handleDesvincular = async (meta: MetaPlanRecord) => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     try {
       const versionActual = Math.max(1, Number(meta.version) || 1);
       await db.metas_planes.update(meta.id, {
@@ -84,6 +90,8 @@ export const PanelMetasVinculadasProyecto: React.FC<PanelMetasVinculadasProyecto
     } catch (err) {
       console.error('[PanelMetasVinculadasProyecto] Error al desvincular meta:', err);
       mostrarToastCobalt('Error al desvincular meta', 'error');
+    } finally {
+      submitLockRef.current = false;
     }
   };
 

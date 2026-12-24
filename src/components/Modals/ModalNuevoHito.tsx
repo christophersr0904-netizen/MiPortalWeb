@@ -10,7 +10,7 @@
  * ============================================================================
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import {
@@ -28,6 +28,7 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
 import { syncManager } from '../../services/syncManager';
+import { detectarCicloDependenciaHito } from '../../services/cpmService';
 import { sincronizarHitoCalendar } from '../../services/calendarSyncService';
 import { formatFechaIsoLocal } from '../../utils/timeFormatters';
 import { generateSafeUUID } from '../../utils/uuidGenerator';
@@ -220,6 +221,8 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [visible, cerrar]);
 
+  const submitLockRef = useRef(false);
+
   const handleGuardar = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nombre.trim()) {
@@ -227,6 +230,19 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
       return;
     }
 
+    if (
+      dependenciaHitoId &&
+      detectarCicloDependenciaHito(hitoAEditar || null, dependenciaHitoId, hitosExistentes)
+    ) {
+      const msgCiclo =
+        'Dependencia inválida: genera un ciclo o auto-referencia en la red WBS del proyecto.';
+      setErrorValidacion(msgCiclo);
+      mostrarToastCobalt(msgCiclo, 'error', 3500);
+      return;
+    }
+
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setGuardando(true);
     setErrorValidacion(null);
 
@@ -339,6 +355,7 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
       console.error('[ModalNuevoHito] Error al guardar hito:', err);
       setErrorValidacion('Error al guardar el entregable en Dexie: ' + msg);
     } finally {
+      submitLockRef.current = false;
       setGuardando(false);
     }
   };
@@ -402,7 +419,7 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
               <button
                 type="button"
                 onClick={() => setTipoElemento('PAQUETE_TRABAJO')}
-                className={`p-3 rounded-xl border text-left transition-[transform,colors] duration-150 active:scale-[0.98] flex items-start gap-3 cursor-pointer ${
+                className={`p-3 rounded-xl border text-left transition-[transform,color,background-color,border-color] duration-150 active:scale-[0.98] flex items-start gap-3 cursor-pointer ${
                   tipoElemento === 'PAQUETE_TRABAJO'
                     ? 'bg-sky-500/10 border-sky-500/50 shadow-[0_0_15px_rgba(56,189,248,0.15)] ring-1 ring-sky-500/40'
                     : 'bg-slate-900/60 border-slate-800 hover:border-slate-700 text-slate-400'
@@ -438,7 +455,7 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
                   setPresupuesto(0);
                   setDuracionDias(0);
                 }}
-                className={`p-3 rounded-xl border text-left transition-[transform,colors] duration-150 active:scale-[0.98] flex items-start gap-3 cursor-pointer ${
+                className={`p-3 rounded-xl border text-left transition-[transform,color,background-color,border-color] duration-150 active:scale-[0.98] flex items-start gap-3 cursor-pointer ${
                   tipoElemento === 'HITO_MARCADOR'
                     ? 'bg-amber-500/10 border-amber-500/50 shadow-[0_0_15px_rgba(245,158,11,0.15)] ring-1 ring-amber-500/40'
                     : 'bg-slate-900/60 border-slate-800 hover:border-slate-700 text-slate-400'
@@ -543,7 +560,13 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
                     min={1}
                     max={100}
                     value={pesoPct}
-                    onChange={(e) => setPesoPct(Math.max(1, Math.min(100, Number(e.target.value) || 0)))}
+                    onKeyDown={(e) => {
+                      if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                    }}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setPesoPct(Number.isFinite(val) ? Math.max(1, Math.min(100, val)) : 1);
+                    }}
                     className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 pr-7 text-xs text-slate-100 font-mono tabular-nums font-bold focus:outline-none focus:border-sky-500 transition [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
                   <span className="absolute right-2.5 top-2 text-xs text-slate-500 font-mono">%</span>
@@ -563,7 +586,13 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
                     max={365}
                     disabled={tipoElemento === 'HITO_MARCADOR'}
                     value={duracionDias}
-                    onChange={(e) => setDuracionDias(Math.max(0, Number(e.target.value) || 0))}
+                    onKeyDown={(e) => {
+                      if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                    }}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setDuracionDias(Number.isFinite(val) ? Math.max(0, Math.min(365, val)) : 0);
+                    }}
                     className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 pr-10 text-xs text-slate-100 font-mono tabular-nums font-bold disabled:opacity-50 disabled:bg-slate-950 focus:outline-none focus:border-sky-500 transition [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
                   <span className="absolute right-2.5 top-2 text-xs text-slate-500 font-mono">días</span>
@@ -583,7 +612,13 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
                     step={10}
                     disabled={tipoElemento === 'HITO_MARCADOR'}
                     value={presupuesto}
-                    onChange={(e) => setPresupuesto(Math.max(0, Number(e.target.value) || 0))}
+                    onKeyDown={(e) => {
+                      if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                    }}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setPresupuesto(Number.isFinite(val) ? Math.max(0, val) : 0);
+                    }}
                     placeholder="0.00"
                     className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 pr-9 text-xs text-slate-100 font-mono tabular-nums font-bold disabled:opacity-50 disabled:bg-slate-950 focus:outline-none focus:border-sky-500 transition [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />

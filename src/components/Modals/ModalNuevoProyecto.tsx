@@ -486,6 +486,8 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
     setGastosWiz(gastosWiz.filter((g) => g.id !== id));
   };
 
+  const submitLockRef = useRef(false);
+
   const guardarProyecto = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!nombreProyecto.trim()) {
@@ -493,7 +495,8 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
       setTabActiva('datos');
       return;
     }
-
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setGuardando(true);
     setErrorMsg(null);
     try {
@@ -547,6 +550,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
             north_star_okr: northStarOKR.trim() || undefined,
             criterios_aceptacion_dod: criteriosDoD.trim() || undefined,
             entregable_tangible_objeto: entregableTangible.trim() || undefined,
+            version: (proyExistente?.version || 1) + 1,
             updated_at: nowIso,
             sync_status: 'pending'
           });
@@ -558,6 +562,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
           for (const h of hitosWiz) {
             const pesoNorm = h.pesoPct > 1 ? h.pesoPct / 100 : h.pesoPct;
             if (hitosOriginalesIdsRef.current.has(h.id)) {
+              const hitoPrev = await db.hitos_wbs.get(h.id);
               await db.hitos_wbs.update(h.id, {
                 codigo_legado: h.codigo,
                 tipo_elemento_wbs: h.tipo,
@@ -567,6 +572,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
                 peso_pct: pesoNorm,
                 fecha_limite: h.fechaLimite || fechaFinPlan || hoyLocal,
                 presupuesto_asignado: h.presupuesto,
+                version: (hitoPrev?.version || 1) + 1,
                 updated_at: nowIso,
                 sync_status: 'pending'
               });
@@ -598,12 +604,14 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
           }
           for (const t of tareasWiz) {
             if (tareasOriginalesIdsRef.current.has(t.id)) {
+              const tareaPrev = await db.tareas.get(t.id);
               await db.tareas.update(t.id, {
                 codigo_legado: t.codigo,
                 hito_codigo: t.hitoCodigo || undefined,
                 nombre_tarea_actividad: t.nombre,
                 prioridad_eisenhower: t.prioridad,
                 horas_estimadas: t.horasEstimadas,
+                version: (tareaPrev?.version || 1) + 1,
                 updated_at: nowIso,
                 sync_status: 'pending'
               });
@@ -634,6 +642,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
           for (const g of gastosWiz) {
             const { monedaOriginal, tipoCambio, montoPen } = calcularMontoPenPorMoneda(g.monto, monedaBase);
             if (gastosOriginalesIdsRef.current.has(g.id)) {
+              const gastoPrev = await db.gastos.get(g.id);
               await db.gastos.update(g.id, {
                 codigo_legado: g.codigo,
                 categoria_gasto: g.categoria,
@@ -642,6 +651,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
                 tipo_cambio: tipoCambio,
                 monto_pen: montoPen,
                 descripcion_gasto: g.concepto,
+                version: (gastoPrev?.version || 1) + 1,
                 updated_at: nowIso,
                 sync_status: 'pending'
               });
@@ -804,6 +814,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
       console.error('Error al guardar proyecto:', err);
       setErrorMsg('Error al guardar proyecto en base de datos local.');
     } finally {
+      submitLockRef.current = false;
       setGuardando(false);
     }
   };
@@ -813,6 +824,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
     if (!abierto) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onCerrar();
@@ -922,7 +934,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
                   <span>{tab.label}</span>
                   {typeof tab.count === 'number' && (
                     <span
-                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums ${
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums ${
                         esActivo ? 'bg-sky-950/60 text-white border border-sky-300/30' : 'bg-slate-800 text-slate-300'
                       }`}
                     >
@@ -1080,7 +1092,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
                       id="wiz-badge-magnitud-sugerida"
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold bg-teal-500/15 text-teal-300 border border-teal-500/30 shadow-xs"
                     >
-                      <span className="font-mono font-bold text-[10px] px-1.5 py-0.2 rounded bg-teal-950/70 border border-teal-400/40 text-teal-300">
+                      <span className="font-mono font-bold text-[10px] px-1.5 py-0.5 rounded bg-teal-950/70 border border-teal-400/40 text-teal-300">
                         {magnitudInfo?.badge || 'M'}
                       </span>
                       <span>{magnitudInfo?.etiqueta || magnitudComplejidad}</span>
@@ -1204,7 +1216,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
                               key={opt.id}
                               type="button"
                               onClick={() => setEstadoPartida(opt.id)}
-                              className={`p-2 rounded-xl border text-left transition-[transform,colors] duration-150 font-semibold cursor-pointer flex items-center gap-2 active:scale-95 ${
+                              className={`p-2 rounded-xl border text-left transition-[transform,color,background-color,border-color] duration-150 font-semibold cursor-pointer flex items-center gap-2 active:scale-95 ${
                                 esActivo
                                   ? 'border-sky-500 bg-sky-500/10 text-sky-300 ring-1 ring-sky-500/30 shadow-[0_0_12px_rgba(56,189,248,0.15)]'
                                   : 'border-slate-800 bg-[#040711] text-slate-300 hover:border-slate-700 hover:bg-[#070c18]'
@@ -1495,7 +1507,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
                   <button
                     type="button"
                     onClick={() => agregarHito('PAQUETE_TRABAJO')}
-                    className="px-3 py-1.5 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 hover:border-sky-400 rounded-xl font-bold text-xs shadow-sm shadow-sky-950/40 transition-[transform,colors] duration-150 active:scale-95 hover:shadow-[0_0_15px_rgba(56,189,248,0.2)] flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 hover:border-sky-400 rounded-xl font-bold text-xs shadow-sm shadow-sky-950/40 transition-[transform,color,background-color,border-color] duration-150 active:scale-95 hover:shadow-[0_0_15px_rgba(56,189,248,0.2)] flex items-center gap-1.5 cursor-pointer"
                   >
                     <Briefcase className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} />
                     <span>Nuevo Paquete</span>
@@ -1503,7 +1515,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
                   <button
                     type="button"
                     onClick={() => agregarHito('HITO_MARCADOR')}
-                    className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 hover:border-amber-400 rounded-xl font-bold text-xs shadow-sm shadow-amber-950/40 transition-[transform,colors] duration-150 active:scale-95 hover:shadow-[0_0_15px_rgba(245,158,11,0.2)] flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 hover:border-amber-400 rounded-xl font-bold text-xs shadow-sm shadow-amber-950/40 transition-[transform,color,background-color,border-color] duration-150 active:scale-95 hover:shadow-[0_0_15px_rgba(245,158,11,0.2)] flex items-center gap-1.5 cursor-pointer"
                   >
                     <Flag className="w-3.5 h-3.5 text-amber-400 shrink-0" strokeWidth={1.75} />
                     <span>Nuevo Hito</span>
@@ -1585,7 +1597,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
                 <button
                   type="button"
                   onClick={agregarTarea}
-                  className="px-3 py-1.5 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 hover:border-sky-400 rounded-xl font-bold text-xs shadow-sm shadow-sky-950/40 transition-[transform,colors] duration-150 active:scale-95 hover:shadow-[0_0_15px_rgba(56,189,248,0.2)] flex items-center gap-1.5 cursor-pointer"
+                  className="px-3 py-1.5 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 hover:border-sky-400 rounded-xl font-bold text-xs shadow-sm shadow-sky-950/40 transition-[transform,color,background-color,border-color] duration-150 active:scale-95 hover:shadow-[0_0_15px_rgba(56,189,248,0.2)] flex items-center gap-1.5 cursor-pointer"
                 >
                   <CheckSquare className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} />
                   <span>Añadir Tarea</span>
@@ -1665,7 +1677,7 @@ export const ModalNuevoProyecto: React.FC<ModalNuevoProyectoProps> = ({
                 <button
                   type="button"
                   onClick={agregarGasto}
-                  className="px-3 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 hover:border-emerald-400 rounded-xl font-bold text-xs shadow-sm shadow-emerald-950/40 transition-[transform,colors] duration-150 active:scale-95 hover:shadow-[0_0_15px_rgba(16,185,129,0.2)] flex items-center gap-1.5 cursor-pointer"
+                  className="px-3 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 hover:border-emerald-400 rounded-xl font-bold text-xs shadow-sm shadow-emerald-950/40 transition-[transform,color,background-color,border-color] duration-150 active:scale-95 hover:shadow-[0_0_15px_rgba(16,185,129,0.2)] flex items-center gap-1.5 cursor-pointer"
                 >
                   <Receipt className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
                   <span>Añadir Gasto</span>

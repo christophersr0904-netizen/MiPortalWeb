@@ -100,29 +100,36 @@ export function calcularRutaCriticaCPM(hitos: HitoWbsRecord[]): ResultadoCalculo
     gradoEntrada.set(c, 0);
   });
 
-  // 2. Construir aristas de dependencias
+  // 2. Construir aristas de dependencias (detectando self-loops explícitamente)
+  const selfLoops = new Set<string>();
   hitos.forEach((h) => {
     const codigoActual = h.codigo_legado;
     const rawPreds = normalizarPredecesores(h.dependencia_hito_id);
 
     rawPreds.forEach((ref) => {
+      if (ref === h.id || ref === codigoActual) {
+        selfLoops.add(codigoActual);
+        return;
+      }
       const nodoPred = porCodigoOId.get(ref);
       if (nodoPred) {
         const codigoPred = nodoPred.codigo_legado;
-        if (codigoPred !== codigoActual) {
-          // Predecesor -> Actual
-          const succs = grafoSucesores.get(codigoPred) || [];
-          if (!succs.includes(codigoActual)) {
-            succs.push(codigoActual);
-            grafoSucesores.set(codigoPred, succs);
-          }
+        if (codigoPred === codigoActual) {
+          selfLoops.add(codigoActual);
+          return;
+        }
+        // Predecesor -> Actual
+        const succs = grafoSucesores.get(codigoPred) || [];
+        if (!succs.includes(codigoActual)) {
+          succs.push(codigoActual);
+          grafoSucesores.set(codigoPred, succs);
+        }
 
-          const preds = grafoPredecesores.get(codigoActual) || [];
-          if (!preds.includes(codigoPred)) {
-            preds.push(codigoPred);
-            grafoPredecesores.set(codigoActual, preds);
-            gradoEntrada.set(codigoActual, (gradoEntrada.get(codigoActual) || 0) + 1);
-          }
+        const preds = grafoPredecesores.get(codigoActual) || [];
+        if (!preds.includes(codigoPred)) {
+          preds.push(codigoPred);
+          grafoPredecesores.set(codigoActual, preds);
+          gradoEntrada.set(codigoActual, (gradoEntrada.get(codigoActual) || 0) + 1);
         }
       }
     });
@@ -153,13 +160,13 @@ export function calcularRutaCriticaCPM(hitos: HitoWbsRecord[]): ResultadoCalculo
     };
   });
 
-  if (tieneCiclos) {
+  if (tieneCiclos || selfLoops.size > 0) {
     return {
       nodos: new Map(),
       duracionProyecto: 0,
       rutaCritica: [],
       tieneCiclos: true,
-      cicloDetectado: cicloNodos,
+      cicloDetectado: Array.from(new Set([...selfLoops, ...cicloNodos])),
       balancePonderaciones
     };
   }
@@ -280,8 +287,70 @@ export interface ResultadoCPMTareas {
 }
 
 /**
+ * Valida si asignar `nuevaDependenciaId` a `hitoActual` crea un self-loop (A -> A)
+ * o un ciclo transitivo (A -> B -> ... -> A) dentro de los hitos WBS del proyecto.
+ */
+export function detectarCicloDependenciaHito(
+  hitoActual: { id?: string; codigo_legado?: string } | null,
+  nuevaDependenciaId: string | undefined | null,
+  hitosExistentes: HitoWbsRecord[]
+): boolean {
+  const depLimpia = String(nuevaDependenciaId || '').trim();
+  if (!depLimpia) return false;
+  if (!hitoActual) return false;
+
+  const actualRefs = new Set(
+    [hitoActual.id, hitoActual.codigo_legado]
+      .filter((v): v is string => Boolean(v && v.trim()))
+      .map((v) => v.trim().toUpperCase())
+  );
+  if (actualRefs.size === 0) return false;
+
+  // 1. Self-loop directo (A -> A)
+  if (actualRefs.has(depLimpia.toUpperCase())) {
+    return true;
+  }
+
+  // 2. Índice de búsqueda de hitos existentes
+  const porRef = new Map<string, HitoWbsRecord>();
+  for (const h of hitosExistentes) {
+    if (h.id) porRef.set(h.id.trim().toUpperCase(), h);
+    if (h.codigo_legado) porRef.set(h.codigo_legado.trim().toUpperCase(), h);
+  }
+
+  // 3. Recorrido BFS hacia atrás siguiendo la cadena de dependencias desde `depLimpia`
+  const visitados = new Set<string>();
+  const cola: string[] = [depLimpia.toUpperCase()];
+
+  while (cola.length > 0) {
+    const curr = cola.shift()!;
+    if (actualRefs.has(curr)) return true;
+    if (visitados.has(curr)) continue;
+    visitados.add(curr);
+
+    const hito = porRef.get(curr);
+    if (!hito) continue;
+
+    const preds = normalizarPredecesores(hito.dependencia_hito_id);
+    for (const p of preds) {
+      const pUpper = p.trim().toUpperCase();
+      if (actualRefs.has(pUpper)) return true;
+      if (!visitados.has(pUpper)) {
+        cola.push(pUpper);
+      }
+    }
+  }
+
+  return false;
+}
+
+type TareaRecordCpmCompat = TareaRecord & {
+  ID_Dependencia?: string;
+};
+
+/**
  * Motor Canónico de Ruta Crítica (CPM) a nivel de Tareas Operativas
- * (Paridad 1:1 con legacy_gas/JS_GrafoRed.html:L42-159)
+ * (Paridad 1:1 con legacy_gas/JS_GrafoRed.html:L42-159, protegido contra ciclos con Kahn)
  */
 export function calcularCPMCanoicoTareas(tareas: TareaRecord[]): ResultadoCPMTareas {
   const tMap = new Map<string, { tarea: TareaRecord; duracion: number; rawId: string }>();
@@ -299,33 +368,83 @@ export function calcularCPMCanoicoTareas(tareas: TareaRecord[]): ResultadoCPMTar
     };
   }
 
-  // 1. Indexar tareas y normalizar identificadores
-  tareas.forEach((t) => {
-    const rawId = String(t.codigo_legado || t.id || (t as any).ID_Tarea || '').trim();
+  // 1. Indexar tareas y normalizar identificadores (0 `any`)
+  tareas.forEach((tRaw) => {
+    const t: TareaRecordCpmCompat = tRaw;
+    const rawId = String(t.codigo_legado || t.id || t.ID_Tarea || '').trim();
     if (!rawId) return;
     const upperId = rawId.toUpperCase();
-    const dur = Math.max(0.5, parseFloat(String(t.horas_estimadas || (t as any).Horas_Estimadas || 1)) || 1.0);
+    const durParsed = parseFloat(String(t.horas_estimadas ?? t.Horas_Estimadas ?? 1));
+    const dur = Number.isFinite(durParsed) ? Math.max(0.5, durParsed) : 1.0;
 
     tMap.set(upperId, { tarea: t, duracion: dur, rawId });
     if (!depMap.has(upperId)) {
       depMap.set(upperId, { pred: [], succ: [] });
     }
 
-    // Predecesora
-    const rawDep = String(t.id_dependencia || (t as any).ID_Dependencia || '').trim();
+    // Predecesoras (descartando self-loops directos)
+    const rawDep = String(t.id_dependencia || t.ID_Dependencia || '').trim();
     if (rawDep && rawDep !== 'Ninguno' && rawDep !== '0' && rawDep !== '-') {
-      const preds = rawDep.split(/[,;|]/).map((s) => s.trim().toUpperCase()).filter(Boolean);
+      const preds = rawDep
+        .split(/[,;|]/)
+        .map((s) => s.trim().toUpperCase())
+        .filter((s) => Boolean(s) && s !== upperId);
       preds.forEach((predId) => {
-        depMap.get(upperId)!.pred.push(predId);
+        const entry = depMap.get(upperId)!;
+        if (!entry.pred.includes(predId)) {
+          entry.pred.push(predId);
+        }
         if (!depMap.has(predId)) {
           depMap.set(predId, { pred: [], succ: [] });
         }
-        depMap.get(predId)!.succ.push(upperId);
+        const predEntry = depMap.get(predId)!;
+        if (!predEntry.succ.includes(upperId)) {
+          predEntry.succ.push(upperId);
+        }
       });
     }
   });
 
   const ids = Array.from(tMap.keys());
+
+  // 1.5. Validación acíclica con Kahn: si existen ciclos, se cortan las aristas cíclicas
+  //      para evitar que ES/EF diverjan hasta iterLimit * duracion.
+  const grafoSucesoresKahn = new Map<string, string[]>();
+  const gradoEntradaKahn = new Map<string, number>();
+  ids.forEach((id) => {
+    grafoSucesoresKahn.set(id, []);
+    gradoEntradaKahn.set(id, 0);
+  });
+  ids.forEach((id) => {
+    const predsValidos = (depMap.get(id)?.pred || []).filter((pId) => tMap.has(pId) && pId !== id);
+    predsValidos.forEach((pId) => {
+      grafoSucesoresKahn.get(pId)!.push(id);
+      gradoEntradaKahn.set(id, (gradoEntradaKahn.get(id) || 0) + 1);
+    });
+  });
+
+  const { ordenTopologico, cicloNodos } = ordenarTopologicamenteKahn(
+    ids,
+    grafoSucesoresKahn,
+    gradoEntradaKahn
+  );
+
+  const nodosEnCicloSet = new Set(cicloNodos);
+  if (nodosEnCicloSet.size > 0) {
+    // Cortar aristas que involucren nodos en ciclo para aislar la propagación finita
+    ids.forEach((id) => {
+      const entry = depMap.get(id);
+      if (!entry) return;
+      if (nodosEnCicloSet.has(id)) {
+        entry.pred = entry.pred.filter((pId) => !nodosEnCicloSet.has(pId));
+        entry.succ = entry.succ.filter((sId) => !nodosEnCicloSet.has(sId));
+      } else {
+        entry.pred = entry.pred.filter((pId) => !nodosEnCicloSet.has(pId));
+        entry.succ = entry.succ.filter((sId) => !nodosEnCicloSet.has(sId));
+      }
+    });
+  }
+
   const esMap = new Map<string, number>();
   const efMap = new Map<string, number>();
 
@@ -334,30 +453,18 @@ export function calcularCPMCanoicoTareas(tareas: TareaRecord[]): ResultadoCPMTar
     efMap.set(id, tMap.get(id)!.duracion);
   });
 
-  // 2. Forward Pass: Calcular Early Start (ES) y Early Finish (EF)
-  const iterLimit = Math.max(20, ids.length * 3);
-  let changed = true;
-  let iter = 0;
-  while (changed && iter < iterLimit) {
-    changed = false;
-    iter++;
-    ids.forEach((id) => {
-      const preds = depMap.get(id)?.pred || [];
-      if (preds.length > 0) {
-        let maxPredEF = 0;
-        preds.forEach((pId) => {
-          if (efMap.has(pId) && efMap.get(pId)! > maxPredEF) {
-            maxPredEF = efMap.get(pId)!;
-          }
-        });
-        if (maxPredEF > (esMap.get(id) || 0)) {
-          esMap.set(id, maxPredEF);
-          efMap.set(id, maxPredEF + tMap.get(id)!.duracion);
-          changed = true;
-        }
-      }
+  // 2. Forward Pass en orden topológico (garantiza O(V+E) sin inflación cíclica)
+  const ordenForward = [...ordenTopologico, ...cicloNodos];
+  ordenForward.forEach((id) => {
+    const preds = (depMap.get(id)?.pred || []).filter((pId) => efMap.has(pId));
+    let maxPredEF = 0;
+    preds.forEach((pId) => {
+      const pEf = efMap.get(pId) || 0;
+      if (pEf > maxPredEF) maxPredEF = pEf;
     });
-  }
+    esMap.set(id, maxPredEF);
+    efMap.set(id, maxPredEF + tMap.get(id)!.duracion);
+  });
 
   // 3. Duración total del proyecto en horas
   let duracionProyectoHoras = 0;
@@ -368,7 +475,7 @@ export function calcularCPMCanoicoTareas(tareas: TareaRecord[]): ResultadoCPMTar
     }
   });
 
-  // 4. Backward Pass: Calcular Late Finish (LF) y Late Start (LS)
+  // 4. Backward Pass en orden topológico inverso (O(V+E))
   const lfMap = new Map<string, number>();
   const lsMap = new Map<string, number>();
 
@@ -377,28 +484,19 @@ export function calcularCPMCanoicoTareas(tareas: TareaRecord[]): ResultadoCPMTar
     lsMap.set(id, duracionProyectoHoras - tMap.get(id)!.duracion);
   });
 
-  changed = true;
-  iter = 0;
-  while (changed && iter < iterLimit) {
-    changed = false;
-    iter++;
-    ids.forEach((id) => {
-      const succs = depMap.get(id)?.succ || [];
-      if (succs.length > 0) {
-        let minSuccLS = duracionProyectoHoras;
-        succs.forEach((sId) => {
-          if (lsMap.has(sId) && lsMap.get(sId)! < minSuccLS) {
-            minSuccLS = lsMap.get(sId)!;
-          }
-        });
-        if (minSuccLS < (lfMap.get(id) ?? duracionProyectoHoras)) {
-          lfMap.set(id, minSuccLS);
-          lsMap.set(id, minSuccLS - tMap.get(id)!.duracion);
-          changed = true;
-        }
-      }
-    });
-  }
+  const ordenBackward = [...ordenForward].reverse();
+  ordenBackward.forEach((id) => {
+    const succs = (depMap.get(id)?.succ || []).filter((sId) => lsMap.has(sId));
+    if (succs.length > 0) {
+      let minSuccLS = duracionProyectoHoras;
+      succs.forEach((sId) => {
+        const sLs = lsMap.get(sId) ?? duracionProyectoHoras;
+        if (sLs < minSuccLS) minSuccLS = sLs;
+      });
+      lfMap.set(id, minSuccLS);
+      lsMap.set(id, minSuccLS - tMap.get(id)!.duracion);
+    }
+  });
 
   // 5. Holgura Total (Total Float = LS - ES) y Extracción de Ruta Crítica
   ids.forEach((id) => {

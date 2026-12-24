@@ -27,10 +27,17 @@ import type {
 
 type HorizonteRoadmap = 'MES' | 'TRIMESTRE' | 'ANIO';
 
+const EMPTY_HITOS: HitoWbsRecord[] = [];
+const EMPTY_TAREAS: TareaRecord[] = [];
+const EMPTY_RELACIONES: ProyectoRelacionRecord[] = [];
+const EMPTY_VINCULOS: TareaProyectoVinculoRecord[] = [];
+
 interface VistaRoadmapPortafolioProps {
   proyectos: CanonicalProyecto[];
+  tareasPreloaded?: TareaRecord[];
   onSeleccionarProyecto: (proyectoId: string) => void;
   onAbrirTarea: (tareaId: string) => void;
+  onLimpiarFiltros?: () => void;
 }
 
 function sumarDiasIso(fechaIso: string, dias: number): string {
@@ -58,8 +65,10 @@ function obtenerDotSalud(healthRaw?: string): string {
 
 export const VistaRoadmapPortafolio: React.FC<VistaRoadmapPortafolioProps> = ({
   proyectos,
+  tareasPreloaded,
   onSeleccionarProyecto,
-  onAbrirTarea
+  onAbrirTarea,
+  onLimpiarFiltros
 }) => {
   const hoyIso = useMemo(() => formatFechaIsoLocal(new Date()), []);
   const [horizonte, setHorizonte] = useState<HorizonteRoadmap>('TRIMESTRE');
@@ -69,31 +78,42 @@ export const VistaRoadmapPortafolio: React.FC<VistaRoadmapPortafolioProps> = ({
   const [mostrarTareas, setMostrarTareas] = useState(true);
   const [tareaCompartidaActivaId, setTareaCompartidaActivaId] = useState<string | null>(null);
 
-  const todosHitos = useLiveQuery(
-    async (): Promise<HitoWbsRecord[]> => (db.hitos_wbs ? db.hitos_wbs.toArray() : []),
-    []
-  ) ?? [];
+  const usarTareasPreloaded = tareasPreloaded !== undefined;
 
-  const todasTareas = useLiveQuery(
-    async (): Promise<TareaRecord[]> => {
-      if (!db.tareas) return [];
-      const all = await db.tareas.toArray();
-      return all.filter((t) => t.estado_tarea !== '05_Archivado' && !t.archivado);
+  const roadmapLive = useLiveQuery(
+    async () => {
+      const [hitosArr, tareasRaw, relacionesArr, vinculosArr] = await Promise.all([
+        db.hitos_wbs ? db.hitos_wbs.toArray() : Promise.resolve(EMPTY_HITOS),
+        usarTareasPreloaded
+          ? Promise.resolve(EMPTY_TAREAS)
+          : db.tareas
+            ? db.tareas.toArray()
+            : Promise.resolve(EMPTY_TAREAS),
+        db.proyectos_relaciones ? db.proyectos_relaciones.toArray() : Promise.resolve(EMPTY_RELACIONES),
+        db.tareas_proyectos_vinculos ? db.tareas_proyectos_vinculos.toArray() : Promise.resolve(EMPTY_VINCULOS)
+      ]);
+      return {
+        hitosArr,
+        tareasArr: usarTareasPreloaded
+          ? EMPTY_TAREAS
+          : tareasRaw.filter((t) => t.estado_tarea !== '05_Archivado' && !t.archivado),
+        relacionesArr,
+        vinculosArr
+      };
     },
-    []
-  ) ?? [];
+    [usarTareasPreloaded]
+  );
 
-  const todasRelaciones = useLiveQuery(
-    async (): Promise<ProyectoRelacionRecord[]> =>
-      db.proyectos_relaciones ? db.proyectos_relaciones.toArray() : [],
-    []
-  ) ?? [];
-
-  const todosVinculosTareas = useLiveQuery(
-    async (): Promise<TareaProyectoVinculoRecord[]> =>
-      db.tareas_proyectos_vinculos ? db.tareas_proyectos_vinculos.toArray() : [],
-    []
-  ) ?? [];
+  const todosHitos = roadmapLive?.hitosArr ?? EMPTY_HITOS;
+  const todasTareas = useMemo(
+    () =>
+      tareasPreloaded !== undefined
+        ? tareasPreloaded.filter((t) => t.estado_tarea !== '05_Archivado' && !t.archivado)
+        : (roadmapLive?.tareasArr ?? EMPTY_TAREAS),
+    [tareasPreloaded, roadmapLive?.tareasArr]
+  );
+  const todasRelaciones = roadmapLive?.relacionesArr ?? EMPTY_RELACIONES;
+  const todosVinculosTareas = roadmapLive?.vinculosArr ?? EMPTY_VINCULOS;
 
   // Calcular ventana temporal [inicioRango, finRango] y marcas de escala
   const { inicioRango, finRango, marcasEscala, pasoDiasNav } = useMemo(() => {
@@ -385,7 +405,8 @@ export const VistaRoadmapPortafolio: React.FC<VistaRoadmapPortafolioProps> = ({
             <button
               type="button"
               onClick={() => setTareaCompartidaActivaId(null)}
-              className="min-h-[34px] min-w-[34px] rounded-lg border border-sky-500/35 text-sky-300 hover:bg-sky-500/15 inline-flex items-center justify-center cursor-pointer"
+              aria-label="Limpiar selección de tarea compartida"
+              className="min-h-[36px] min-w-[36px] rounded-lg border border-sky-500/35 text-sky-300 hover:bg-sky-500/15 inline-flex items-center justify-center cursor-pointer"
               title="Limpiar selección"
             >
               <X className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -396,8 +417,8 @@ export const VistaRoadmapPortafolio: React.FC<VistaRoadmapPortafolioProps> = ({
 
       {/* GRILLA TEMPORAL RESPONSIVA */}
       {filasRoadmap.length === 0 ? (
-        <div className="portal-surface bg-[#0D1526] border border-slate-800/40 rounded-2xl p-8 text-center space-y-2">
-          <CalendarRange className="w-6 h-6 text-slate-500 mx-auto" strokeWidth={1.75} />
+        <div className="portal-surface bg-[#0D1526] border border-slate-800/40 rounded-2xl p-8 text-center space-y-3">
+          <CalendarRange className="w-6 h-6 text-slate-400 mx-auto" strokeWidth={1.75} />
           <p className="text-xs font-bold text-slate-200">
             {soloInterrelacionados
               ? 'No hay proyectos con vínculos o tareas compartidas en el filtro actual'
@@ -406,6 +427,18 @@ export const VistaRoadmapPortafolio: React.FC<VistaRoadmapPortafolioProps> = ({
           <p className="text-[11px] text-slate-400">
             Vincula proyectos desde la pestaña Gobernanza en Detalle 360° o comparte tareas desde ModalTareaFlow.
           </p>
+          {(soloInterrelacionados || onLimpiarFiltros) && (
+            <button
+              type="button"
+              onClick={() => {
+                setSoloInterrelacionados(false);
+                onLimpiarFiltros?.();
+              }}
+              className="min-h-[40px] px-4 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>Limpiar filtros</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="portal-surface bg-[#0D1526] border border-slate-800/40 rounded-2xl overflow-hidden">
@@ -429,7 +462,7 @@ export const VistaRoadmapPortafolio: React.FC<VistaRoadmapPortafolioProps> = ({
                   {posicionHoyPct !== null && (
                     <div
                       style={{ left: `${posicionHoyPct}%` }}
-                      className="absolute top-1 -translate-x-1/2 px-1.5 py-0.2 rounded bg-sky-500/20 border border-sky-400/50 text-[9px] font-bold text-sky-300 pointer-events-none"
+                      className="absolute top-1 -translate-x-1/2 px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/50 text-[9px] font-bold text-sky-300 pointer-events-none"
                     >
                       HOY
                     </div>

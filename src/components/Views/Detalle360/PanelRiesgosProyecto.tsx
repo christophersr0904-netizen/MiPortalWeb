@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ShieldAlert,
   Plus,
@@ -70,6 +70,23 @@ export const PanelRiesgosProyecto: React.FC<PanelRiesgosProyectoProps> = ({
   const [planMitigacion, setPlanMitigacion] = useState('');
   const [estado, setEstado] = useState<EstadoRiesgoProyecto>('ACTIVO');
   const [guardando, setGuardando] = useState(false);
+  const submitLockRef = useRef(false);
+  const [confirmandoEliminarId, setConfirmandoEliminarId] = useState<string | null>(null);
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    };
+  }, []);
+
+  const solicitarConfirmacionEliminar = (id: string) => {
+    setConfirmandoEliminarId(id);
+    if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    confirmTimerRef.current = setTimeout(() => {
+      setConfirmandoEliminarId((prev) => (prev === id ? null : prev));
+    }, 4000);
+  };
 
   const riesgos = useLiveQuery(async () => {
     if (!db.riesgos_proyecto) return [] as RiesgoProyectoRecord[];
@@ -133,11 +150,13 @@ export const PanelRiesgosProyecto: React.FC<PanelRiesgosProyectoProps> = ({
       mostrarToastCobalt('Ingresa el título del riesgo o impedimento', 'error');
       return;
     }
-
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setGuardando(true);
     try {
       const nowIso = new Date().toISOString();
       if (editandoId) {
+        const previo = await db.riesgos_proyecto.get(editandoId);
         await db.riesgos_proyecto.update(editandoId, {
           titulo: titulo.trim(),
           descripcion: descripcion.trim() || undefined,
@@ -146,6 +165,7 @@ export const PanelRiesgosProyecto: React.FC<PanelRiesgosProyectoProps> = ({
           impacto,
           plan_mitigacion: planMitigacion.trim() || undefined,
           estado,
+          version: (previo?.version || 1) + 1,
           updated_at: nowIso,
           sync_status: 'pending'
         });
@@ -168,6 +188,7 @@ export const PanelRiesgosProyecto: React.FC<PanelRiesgosProyectoProps> = ({
           impacto,
           plan_mitigacion: planMitigacion.trim() || undefined,
           estado,
+          version: 1,
           created_at: nowIso,
           updated_at: nowIso,
           sync_status: 'pending'
@@ -183,15 +204,19 @@ export const PanelRiesgosProyecto: React.FC<PanelRiesgosProyectoProps> = ({
       console.error('[PanelRiesgosProyecto] Error al guardar riesgo:', err);
       mostrarToastCobalt('No se pudo guardar el riesgo', 'error');
     } finally {
+      submitLockRef.current = false;
       setGuardando(false);
     }
   };
 
   const cambiarEstadoRapido = async (r: RiesgoProyectoRecord, nuevoEstado: EstadoRiesgoProyecto) => {
     if (r.estado === nuevoEstado) return;
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     try {
       await db.riesgos_proyecto.update(r.id, {
         estado: nuevoEstado,
+        version: (r.version || 1) + 1,
         updated_at: new Date().toISOString(),
         sync_status: 'pending'
       });
@@ -199,10 +224,14 @@ export const PanelRiesgosProyecto: React.FC<PanelRiesgosProyectoProps> = ({
       mostrarToastCobalt(`Riesgo "${r.titulo}" marcado como ${nuevoEstado}`, 'info');
     } catch (err) {
       console.error('[PanelRiesgosProyecto] Error al cambiar estado de riesgo:', err);
+    } finally {
+      submitLockRef.current = false;
     }
   };
 
   const handleEliminar = async (r: RiesgoProyectoRecord) => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     try {
       await registrarTombstone('riesgos_proyecto', r.id);
       await db.riesgos_proyecto.delete(r.id);
@@ -211,6 +240,8 @@ export const PanelRiesgosProyecto: React.FC<PanelRiesgosProyectoProps> = ({
     } catch (err) {
       console.error('[PanelRiesgosProyecto] Error al eliminar riesgo:', err);
       mostrarToastCobalt('No se pudo eliminar el riesgo', 'error');
+    } finally {
+      submitLockRef.current = false;
     }
   };
 
@@ -494,19 +525,44 @@ export const PanelRiesgosProyecto: React.FC<PanelRiesgosProyectoProps> = ({
                     <button
                       type="button"
                       onClick={() => abrirEdicion(r)}
-                      className="min-h-[32px] min-w-[32px] rounded-lg border border-slate-800 bg-[#0D1526] text-slate-300 hover:text-sky-300 inline-flex items-center justify-center cursor-pointer"
+                      aria-label={`Editar riesgo ${r.titulo}`}
+                      className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-800 bg-[#0D1526] text-slate-300 hover:text-sky-300 inline-flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                       title="Editar riesgo"
                     >
                       <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleEliminar(r)}
-                      className="min-h-[32px] min-w-[32px] rounded-lg border border-rose-500/25 bg-rose-500/10 text-rose-400 hover:text-rose-300 inline-flex items-center justify-center cursor-pointer"
-                      title="Eliminar riesgo"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    </button>
+                    {confirmandoEliminarId === r.id ? (
+                      <div className="inline-flex items-center gap-1 bg-rose-950/50 border border-rose-500/40 rounded-lg px-2 py-0.5">
+                        <span className="text-[10px] font-bold text-rose-200">¿Eliminar?</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmandoEliminarId(null);
+                            void handleEliminar(r);
+                          }}
+                          className="min-h-[32px] px-2 rounded bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          Sí
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmandoEliminarId(null)}
+                          className="min-h-[32px] px-2 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-semibold cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => solicitarConfirmacionEliminar(r.id)}
+                        aria-label={`Eliminar riesgo ${r.titulo}`}
+                        className="min-h-[36px] min-w-[36px] rounded-lg border border-rose-500/25 bg-rose-500/10 text-rose-400 hover:text-rose-300 inline-flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                        title="Eliminar riesgo"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

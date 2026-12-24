@@ -56,9 +56,23 @@ import { eliminarProyecto } from '../../services/proyectosService';
 import { ModalExportarPdf } from '../Modals/ModalExportarPdf';
 import { ModalNuevoProyecto } from '../Modals/ModalNuevoProyecto';
 import { ModalTareaFlow } from '../Modals/ModalTareaFlow';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { TarjetaProyecto } from '../PMO/TarjetaProyecto';
 import { VistaRoadmapPortafolio } from '../PMO/VistaRoadmapPortafolio';
 import CountUp from '../CountUp';
+import {
+  calcularProgresoTemporalLocal,
+  parseFechaIsoLocal
+} from '../../utils/timeFormatters';
+
+const EMPTY_PROYECTOS: ProyectoRecord[] = [];
+const EMPTY_TAREAS: TareaRecord[] = [];
+const EMPTY_GASTOS: GastoRecord[] = [];
+const EMPTY_INGRESOS: IngresoRecord[] = [];
+const EMPTY_TAREAS_RESUMEN: { total: number; completadas: number } = {
+  total: 0,
+  completadas: 0
+};
 
 const TIPOS_CARTERA_CANONICOS = [
   'Hogar / Construcción',
@@ -72,14 +86,7 @@ const TIPOS_CARTERA_CANONICOS = [
 ] as const;
 
 function calcularProgresoTemporalProyecto(fechaInicio?: string, fechaFin?: string): number {
-  const fInicio = fechaInicio ? new Date(fechaInicio).getTime() : 0;
-  const fFin = fechaFin ? new Date(fechaFin).getTime() : 0;
-  const fHoy = Date.now();
-  if (fFin > 0 && fHoy >= fFin) return 100;
-  if (fInicio > 0 && fFin > fInicio) {
-    return Math.min(100, Math.max(0, Math.round(((fHoy - fInicio) / (fFin - fInicio)) * 100)));
-  }
-  return 0;
+  return calcularProgresoTemporalLocal(fechaInicio, fechaFin);
 }
 
 function leerCampoTextoExtra(obj: unknown, key: string): string {
@@ -182,11 +189,23 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({
   });
   const [proyectoAEliminar, setProyectoAEliminar] = useState<CanonicalProyecto | null>(null);
 
-  // Consultas reactivas Dexie filtradas con el búfer de deshacer
-  const rawProyectosLive = useLiveQuery(() => db.proyectos.toArray(), []) ?? [];
-  const rawTareasLive = useLiveQuery(() => db.tareas.toArray(), []) ?? [];
-  const rawGastosLive = useLiveQuery(() => db.gastos.toArray(), []) ?? [];
-  const rawIngresosLive = useLiveQuery(() => db.ingresos.toArray(), []) ?? [];
+  // Consulta reactiva consolidada Dexie (1 único useLiveQuery con Promise.all síncrono)
+  const datosPortafolioLive = useLiveQuery(
+    async () => {
+      const [proyectosArr, tareasArr, gastosArr, ingresosArr] = await Promise.all([
+        db.proyectos.toArray(),
+        db.tareas.toArray(),
+        db.gastos.toArray(),
+        db.ingresos.toArray()
+      ]);
+      return { proyectosArr, tareasArr, gastosArr, ingresosArr };
+    },
+    []
+  );
+  const rawProyectosLive = datosPortafolioLive?.proyectosArr ?? EMPTY_PROYECTOS;
+  const rawTareasLive = datosPortafolioLive?.tareasArr ?? EMPTY_TAREAS;
+  const rawGastosLive = datosPortafolioLive?.gastosArr ?? EMPTY_GASTOS;
+  const rawIngresosLive = datosPortafolioLive?.ingresosArr ?? EMPTY_INGRESOS;
 
   const rawProyectos = useMemo(
     () =>
@@ -491,8 +510,8 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({
       if (filtroOrden === 'presupuesto_desc') return bacB - bacA;
       if (filtroOrden === 'gasto_desc') return acB - acA;
       if (filtroOrden === 'fecha_asc') {
-        const fA = a.fecha_fin ? new Date(a.fecha_fin).getTime() : 9999999999999;
-        const fB = b.fecha_fin ? new Date(b.fecha_fin).getTime() : 9999999999999;
+        const fA = parseFechaIsoLocal(a.fecha_fin) || 9999999999999;
+        const fB = parseFechaIsoLocal(b.fecha_fin) || 9999999999999;
         return fA - fB;
       }
       if (filtroOrden === 'nombre_asc') {
@@ -739,8 +758,8 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({
                     onClick={(e) => e.stopPropagation()}
                     className={
                       esPantallaMovil
-                        ? 'motion-ios-sheet w-full bg-[#0D1526] border-t border-slate-800/60 rounded-t-2xl max-h-[85dvh] overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-slate-200 select-none shadow-2xl'
-                        : 'motion-ios-popover absolute right-0 top-full mt-1.5 z-[9990] w-[356px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none'
+                        ? 'motion-ios-sheet w-full bg-[#0D1526] border-t border-slate-800/60 rounded-t-2xl max-h-[85dvh] overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-slate-200 select-none shadow-cobalt-3'
+                        : 'motion-ios-popover absolute right-0 top-full mt-1.5 z-[9990] w-[356px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-cobalt-3 shadow-black/50 p-3.5 text-slate-200 select-none'
                     }
                   >
                     {esPantallaMovil && (
@@ -1350,10 +1369,12 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({
       {vistaModo === 'roadmap' ? (
         <VistaRoadmapPortafolio
           proyectos={proyectosFiltrados}
+          tareasPreloaded={rawTareas}
           onSeleccionarProyecto={onSeleccionarProyecto}
           onAbrirTarea={(tareaId) =>
             setModalTareaProps({ abierto: true, proyectoCodigo: null, tareaId })
           }
+          onLimpiarFiltros={hayFiltrosActivos ? limpiarFiltros : undefined}
         />
       ) : vistaModo === 'grid' ? (
         proyectosFiltrados.length === 0 ? (
@@ -1406,9 +1427,10 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({
         ) : (
           <div id="grid-proyectos-cards" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 auto-rows-auto items-stretch gap-3 md:gap-5 shrink-0 min-h-[420px]">
             {proyectosFiltrados.map((p) => {
-              const resumen = resumenTareasPorProyecto.get(p.codigo_legado) ||
-                              resumenTareasPorProyecto.get(p.id) ||
-                              { total: 0, completadas: 0 };
+              const resumen =
+                resumenTareasPorProyecto.get(p.codigo_legado) ||
+                resumenTareasPorProyecto.get(p.id) ||
+                EMPTY_TAREAS_RESUMEN;
               const rent = rentabilidadPorProyecto.get(p.id);
               return (
                 <TarjetaProyecto
@@ -1446,10 +1468,36 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({
               </tr>
             </thead>
             <tbody className="font-medium">
-              {proyectosFiltrados.map((p) => {
-                const resumen = resumenTareasPorProyecto.get(p.codigo_legado) ||
-                                resumenTareasPorProyecto.get(p.id) ||
-                                { total: 0, completadas: 0 };
+              {proyectosFiltrados.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-12 px-6 text-center">
+                    <div className="max-w-sm mx-auto space-y-2.5">
+                      <SearchX className="w-6 h-6 text-slate-400 mx-auto" strokeWidth={1.75} aria-hidden="true" />
+                      <p className="text-sm font-semibold text-slate-100">
+                        Sin coincidencias en el Portafolio
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        Ajusta o limpia los filtros activos para volver a ver tus iniciativas.
+                      </p>
+                      {hayFiltrosActivos && (
+                        <button
+                          type="button"
+                          onClick={limpiarFiltros}
+                          className="min-h-[40px] px-4 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Limpiar filtros</span>
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+              proyectosFiltrados.map((p) => {
+                const resumen =
+                  resumenTareasPorProyecto.get(p.codigo_legado) ||
+                  resumenTareasPorProyecto.get(p.id) ||
+                  EMPTY_TAREAS_RESUMEN;
                 const tTotal = resumen.total;
                 const tComp = resumen.completadas;
 
@@ -1466,8 +1514,17 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({
                 return (
                   <tr
                     key={p.id ? 'proy_row_' + p.id : 'proy_cod_row_' + p.codigo_legado}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => onSeleccionarProyecto(p.codigo_legado || p.id)}
-                    className="hover:bg-white/[0.03] border-b border-white/[0.05] last:border-b-0 transition-colors cursor-pointer"
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSeleccionarProyecto(p.codigo_legado || p.id);
+                      }
+                    }}
+                    className="hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 border-b border-white/[0.05] last:border-b-0 transition-colors cursor-pointer"
                   >
                     <td className="py-3 px-4 sticky left-0 z-10 bg-[#0D1526] border-r border-white/[0.05] sm:static sm:bg-transparent sm:border-r-0">
                       <div className="flex items-center gap-2.5">
@@ -1550,7 +1607,7 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({
                     </td>
                   </tr>
                 );
-              })}
+              }))}
             </tbody>
           </table>
         </div>
@@ -1580,24 +1637,17 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({
         initialProyectoCodigo={modalTareaProps.proyectoCodigo}
       />
 
-      {/* Modal Declarativo Bento de Confirmación de Eliminación */}
-      {proyectoAEliminar && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm select-none"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setProyectoAEliminar(null);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.stopPropagation();
-              setProyectoAEliminar(null);
-            }
-          }}
-        >
-          <div className="w-full max-w-md max-h-[92dvh] bg-[#0D1526] border-t sm:border border-rose-500/40 rounded-t-3xl sm:rounded-2xl shadow-[0_10px_25px_-5px_rgba(2,6,23,0.85)] p-5 text-slate-100 flex flex-col gap-4 relative overflow-hidden">
-            <div className="w-12 h-1.5 bg-slate-700/80 rounded-full mx-auto -mt-2 sm:hidden flex-shrink-0" />
+      {/* Modal Declarativo Bento de Confirmación de Eliminación con ModalMotionShell */}
+      <ModalMotionShell
+        isOpen={Boolean(proyectoAEliminar)}
+        onClose={() => setProyectoAEliminar(null)}
+        id="modal-confirmar-eliminar-proyecto"
+        ariaLabel="Confirmar eliminación de proyecto en cascada"
+        backdropClassName="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm select-none"
+        cardClassName="w-full max-w-md max-h-[92dvh] bg-[#0D1526] border-t sm:border border-rose-500/40 rounded-t-3xl sm:rounded-2xl shadow-cobalt-3 p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] text-slate-100 flex flex-col gap-4 relative overflow-hidden"
+      >
+        {proyectoAEliminar && (
+          <>
             <div className="flex items-start gap-3">
               <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 shrink-0">
                 <AlertTriangle className="w-5 h-5" strokeWidth={1.75} />
@@ -1622,21 +1672,21 @@ export const ViewPortafolio: React.FC<ViewPortafolioProps> = ({
               <button
                 type="button"
                 onClick={() => setProyectoAEliminar(null)}
-                className="min-h-[44px] sm:min-h-0 px-4 py-2 sm:py-1.5 rounded-xl border border-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 text-xs font-semibold transition cursor-pointer"
+                className="min-h-[44px] sm:min-h-[36px] px-4 py-2 sm:py-1.5 rounded-xl border border-slate-800 text-slate-300 hover:text-slate-100 hover:bg-slate-800/50 text-xs font-semibold transition cursor-pointer"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={() => ejecutarEliminacionCascada(proyectoAEliminar)}
-                className="min-h-[44px] sm:min-h-0 px-4 py-2 sm:py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition cursor-pointer shadow-sm shadow-rose-900/30"
+                className="min-h-[44px] sm:min-h-[36px] px-4 py-2 sm:py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition cursor-pointer shadow-sm shadow-rose-900/30"
               >
                 Sí, eliminar en cascada
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalMotionShell>
     </div>
   );
 };

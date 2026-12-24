@@ -11,7 +11,7 @@
  */
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import {
   Bot,
   Sparkles,
@@ -145,7 +145,7 @@ export const PildoraPrioridadNeon: React.FC<PildoraPrioridadNeonProps> = ({
         type="button"
         disabled={disabled}
         onClick={handlePillClick}
-        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-mono tabular-nums font-extrabold transition-[transform,colors] duration-150 select-none cursor-pointer active:scale-95 ${cfg.clases} ${className}`}
+        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-mono tabular-nums font-extrabold transition-[transform,color,background-color,border-color] duration-150 select-none cursor-pointer active:scale-95 ${cfg.clases} ${className}`}
         title="Cambiar prioridad (P1/P2/P3)"
       >
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${cfg.dot}`} />
@@ -352,17 +352,22 @@ export const ModalDesgloseTareasIA: React.FC<ModalDesgloseTareasIAProps> = ({
     setTareasPropuestas((prev) => [...prev, nueva]);
   };
 
+  const submitLockRef = useRef(false);
+
   const handleAprobar = async () => {
     const seleccionadas = tareasPropuestas.filter(
       (t) => t.seleccionada && t.nombre.trim().length > 0
     );
     if (seleccionadas.length === 0) return;
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
 
     setEstaAprobando(true);
     try {
       await onAprobarTareas(seleccionadas);
       onClose();
     } finally {
+      submitLockRef.current = false;
       setEstaAprobando(false);
     }
   };
@@ -382,6 +387,7 @@ export const ModalDesgloseTareasIA: React.FC<ModalDesgloseTareasIAProps> = ({
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         abortStream();
@@ -392,19 +398,20 @@ export const ModalDesgloseTareasIA: React.FC<ModalDesgloseTareasIAProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose, abortStream]);
 
-  if (!isOpen) return null;
+  const handleCerrarModal = () => {
+    abortStream();
+    onClose();
+  };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          abortStream();
-          onClose();
-        }
-      }}
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={handleCerrarModal}
+      id="modal-desglose-tareas-ia"
+      ariaLabel={`Desglose Inteligente WBS IA ${codigoPaquete}`}
+      backdropClassName="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm"
+      cardClassName="w-full max-w-3xl max-h-[92dvh] sm:max-h-[88dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526]/95 border border-slate-800/80 shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.12)] flex flex-col overflow-hidden"
     >
-      <div className="w-full max-w-3xl max-h-[92dvh] sm:max-h-[88dvh] rounded-2xl bg-[#0D1526]/95 border border-slate-800/80 shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.12)] flex flex-col overflow-hidden">
         {/* Cabecera Bento con Contexto del Paquete */}
         <div className="px-5 py-3.5 sm:py-4 border-b border-slate-800/80 flex items-center justify-between bg-slate-950/60 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -523,7 +530,7 @@ export const ModalDesgloseTareasIA: React.FC<ModalDesgloseTareasIAProps> = ({
                   <button
                     type="button"
                     onClick={() => toggleSeleccion(t.id)}
-                    className={`w-5 h-5 rounded-md flex items-center justify-center border transition-[transform,colors] duration-150 cursor-pointer shrink-0 ${
+                    className={`w-5 h-5 rounded-md flex items-center justify-center border transition-[transform,color,background-color,border-color] duration-150 cursor-pointer shrink-0 ${
                       t.seleccionada
                         ? 'bg-sky-500 border-sky-400 text-slate-950 shadow-[0_0_10px_rgba(56,189,248,0.3)]'
                         : 'border-slate-700 hover:border-slate-500 bg-slate-900/60'
@@ -558,17 +565,20 @@ export const ModalDesgloseTareasIA: React.FC<ModalDesgloseTareasIAProps> = ({
                     <Clock className="w-3.5 h-3.5 text-slate-400" />
                     <input
                       type="number"
-                      min="0.5"
+                      min="0"
                       max="120"
                       step="0.5"
                       value={t.horasEstimadas}
-                      onChange={(e) =>
-                        actualizarCampo(
-                          t.id,
-                          'horasEstimadas',
-                          parseFloat(e.target.value) || 0
-                        )
-                      }
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
+                      onChange={(e) => {
+                        const parsed = parseFloat(e.target.value);
+                        const safe = Number.isFinite(parsed)
+                          ? Math.max(0, Math.min(120, parsed))
+                          : 0;
+                        actualizarCampo(t.id, 'horasEstimadas', safe);
+                      }}
                       className="w-10 bg-transparent text-center font-mono tabular-nums text-xs font-bold text-sky-300 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
                     <span className="text-[10px] font-mono text-slate-500">h</span>
@@ -618,7 +628,7 @@ export const ModalDesgloseTareasIA: React.FC<ModalDesgloseTareasIAProps> = ({
               type="button"
               disabled={status === 'streaming'}
               onClick={handleGenerar}
-              className="h-9 px-3.5 rounded-xl border border-slate-800 bg-[#040711] hover:border-sky-500/40 text-slate-300 hover:text-sky-300 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer active:scale-95 disabled:opacity-50"
+              className="min-h-[44px] sm:min-h-[36px] px-3.5 rounded-xl border border-slate-800 bg-[#040711] hover:border-sky-500/40 text-slate-300 hover:text-sky-300 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer active:scale-95 disabled:opacity-50"
             >
               <RotateCw
                 className={`w-3.5 h-3.5 ${status === 'streaming' ? 'animate-spin' : ''}`}
@@ -630,7 +640,7 @@ export const ModalDesgloseTareasIA: React.FC<ModalDesgloseTareasIAProps> = ({
               type="button"
               disabled={tareasSeleccionadas.length === 0 || estaAprobando}
               onClick={handleAprobar}
-              className="h-9 px-4 rounded-xl bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 hover:from-sky-500 hover:to-cyan-400 text-slate-950 text-xs font-bold flex items-center gap-2 shadow-[0_0_20px_rgba(56,189,248,0.25)] hover:shadow-[0_0_25px_rgba(56,189,248,0.4)] transition-[transform,box-shadow] duration-150 active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              className="min-h-[44px] sm:min-h-[36px] px-4 rounded-xl bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 hover:from-sky-500 hover:to-cyan-400 text-slate-950 text-xs font-bold flex items-center gap-2 shadow-[0_0_20px_rgba(56,189,248,0.25)] hover:shadow-[0_0_25px_rgba(56,189,248,0.4)] transition-[transform,box-shadow] duration-150 active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {estaAprobando ? (
                 <RotateCw className="w-4 h-4 animate-spin text-slate-950" />
@@ -645,8 +655,6 @@ export const ModalDesgloseTareasIA: React.FC<ModalDesgloseTareasIAProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>,
-    document.body
+    </ModalMotionShell>
   );
 };

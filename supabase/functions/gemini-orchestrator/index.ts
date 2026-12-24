@@ -35,10 +35,18 @@ interface RequestPayload {
   payload: Record<string, unknown>;
 }
 
+const MAX_BODY_BYTES = 32_768;
+const MAX_CAMPO_TEXTO_LEN = 4000;
+const MAX_INSTRUCCION_LEN = 2000;
+
 function leerCampoTexto(p: Record<string, unknown>, ...claves: string[]): string {
   for (const clave of claves) {
     const val = p[clave];
-    if (typeof val === 'string' && val.trim().length > 0) return val.trim();
+    const maxLen = clave === 'instruccion_refinamiento' ? MAX_INSTRUCCION_LEN : MAX_CAMPO_TEXTO_LEN;
+    if (typeof val === 'string' && val.trim().length > 0) {
+      const limpio = val.trim();
+      return limpio.length > maxLen ? limpio.slice(0, maxLen) : limpio;
+    }
     if (typeof val === 'number' && Number.isFinite(val)) return String(val);
   }
   return '';
@@ -236,7 +244,26 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const { action, payload } = (await req.json()) as RequestPayload;
+    const rawBody = await req.text();
+    const bodyBytes = new TextEncoder().encode(rawBody).length;
+    if (bodyBytes > MAX_BODY_BYTES) {
+      return new Response(
+        JSON.stringify({ error: 'El payload excede el tamaño máximo permitido (32 KB).' }),
+        { status: 413, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    let parsedBody: RequestPayload;
+    try {
+      parsedBody = JSON.parse(rawBody) as RequestPayload;
+    } catch {
+      return new Response(
+        JSON.stringify({ error: 'JSON inválido en el cuerpo de la solicitud.' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const { action, payload } = parsedBody || ({} as RequestPayload);
     if (!action || !PROMPTS[action]) {
       return new Response(
         JSON.stringify({ error: `Acción '${action}' no soportada.` }),
@@ -246,13 +273,16 @@ Deno.serve(async (req: Request) => {
 
     const promptText = PROMPTS[action](payload || {});
 
-    // Invocación al endpoint de Streaming de Gemini
+    // Invocación al endpoint de Streaming de Gemini (API key exclusivamente en header HTTP)
     const model = 'gemini-2.5-flash';
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${geminiApiKey}`;
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`;
 
     const geminiResponse = await fetch(geminiUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': geminiApiKey
+      },
       body: JSON.stringify({
         contents: [
           {
@@ -268,16 +298,37 @@ Deno.serve(async (req: Request) => {
     });
 
     if (!geminiResponse.ok) {
-      const errText = await geminiResponse.text();
+      const statusSalida = geminiResponse.status === 429 ? 429 : 502;
       return new Response(
-        JSON.stringify({ error: `Error desde Gemini API (${geminiResponse.status}): ${errText}` }),
-        { status: geminiResponse.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'Error al procesar solicitud con el motor IA.' }),
+        { status: statusSalida, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
     // TransformStream para retransmitir SSE de Gemini hacia el cliente
     const textEncoder = new TextEncoder();
     const textDecoder = new TextDecoder();
+
+    const procesarLineaSse = (
+      line: string,
+      controller: ReadableStreamDefaultController<Uint8Array>
+    ) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data: ')) return;
+      const jsonStr = trimmed.slice(6).trim();
+      if (!jsonStr || jsonStr === '[DONE]') return;
+      try {
+        const parsed = JSON.parse(jsonStr);
+        const textPart = parsed.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        if (textPart) {
+          controller.enqueue(
+            textEncoder.encode(`data: ${JSON.stringify({ text: textPart, done: false })}\n\n`)
+          );
+        }
+      } catch (_e) {
+        // Fragmento parcial en streaming
+      }
+    };
 
     const stream = new ReadableStream({
       async start(controller) {
@@ -298,23 +349,15 @@ Deno.serve(async (req: Request) => {
             buffer = lines.pop() || '';
 
             for (const line of lines) {
-              const trimmed = line.trim();
-              if (trimmed.startsWith('data: ')) {
-                const jsonStr = trimmed.slice(6).trim();
-                if (jsonStr === '[DONE]') continue;
-                try {
-                  const parsed = JSON.parse(jsonStr);
-                  const textPart =
-                    parsed.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                  if (textPart) {
-                    controller.enqueue(
-                      textEncoder.encode(`data: ${JSON.stringify({ text: textPart, done: false })}\n\n`)
-                    );
-                  }
-                } catch (_e) {
-                  // Fragmento parcial en streaming
-                }
-              }
+              procesarLineaSse(line, controller);
+            }
+          }
+
+          // Vaciar cualquier remanente pendiente en buffer tras EOF
+          buffer += textDecoder.decode();
+          if (buffer.trim()) {
+            for (const line of buffer.split('\n')) {
+              procesarLineaSse(line, controller);
             }
           }
 

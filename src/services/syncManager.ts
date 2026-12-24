@@ -10,6 +10,7 @@ import {
 } from '../db/db';
 export { esIdSemillaSintetico };
 import { extraerCodigoCanonico, fusionarRegistrosDuplicados } from '../utils/entityNormalizer';
+import { formatFechaIsoLocal } from '../utils/timeFormatters';
 import {
   DEFAULT_USER_ID,
   isUuid,
@@ -38,7 +39,11 @@ import {
   sanitizarTransferenciaFinancieraPayload,
   sanitizarReglaRecurrenciaFinancieraPayload,
   sanitizarRegistroSuenoPayload,
-  sanitizarRegistroSuenoInbound
+  sanitizarRegistroSuenoInbound,
+  sanitizarDecisionTradeOffPayload,
+  sanitizarRiesgoProyectoPayload,
+  sanitizarProyectoRelacionPayload,
+  sanitizarTareaProyectoVinculoPayload
 } from './syncPayloadSanitizer';
 import type {
   TombstoneRecord,
@@ -63,6 +68,10 @@ import type {
 } from '../types';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function formatearErrorSync(err: unknown): unknown {
+  return import.meta.env.DEV ? err : err instanceof Error ? err.message : 'Error de sincronización';
+}
 
 /**
  * Valida estrictamente si una cadena tiene formato UUID (RFC 4122 / PostgreSQL `uuid`)
@@ -1374,7 +1383,7 @@ class SyncManager {
           if (this.esErrorFkNoRecuperable(error)) {
             await this.gestionarFkError('proyectos', proy.id, proy.codigo_legado, error);
           } else {
-            console.error('[SyncManager] Error al sincronizar proyecto:', proy.codigo_legado, error);
+            console.error('[SyncManager] Error al sincronizar proyecto:', proy.codigo_legado, formatearErrorSync(error));
             await db.proyectos.update(proy.id, { sync_status: 'error' });
           }
           this.registrarFalloRegistro(proy.id, 'proyectos', error);
@@ -1383,6 +1392,7 @@ class SyncManager {
           this.registrarExitoRegistro(proy.id);
           await db.proyectos.update(proy.id, {
             sync_status: 'synced',
+            user_id: String(payload.user_id || this.currentUserId),
             updated_at: new Date().toISOString()
           });
           result.success++;
@@ -1391,7 +1401,7 @@ class SyncManager {
         if (this.esErrorFkNoRecuperable(err)) {
           await this.gestionarFkError('proyectos', proy.id, proy.codigo_legado, err);
         } else {
-          console.error('[SyncManager] Excepción al sincronizar proyecto:', proy.codigo_legado, err);
+          console.error('[SyncManager] Excepción al sincronizar proyecto:', proy.codigo_legado, formatearErrorSync(err));
           await db.proyectos.update(proy.id, { sync_status: 'error' });
         }
         this.registrarFalloRegistro(proy.id, 'proyectos', err);
@@ -1443,7 +1453,7 @@ class SyncManager {
           if (this.esErrorFkNoRecuperable(error)) {
             await this.gestionarFkError('hitos_wbs', hito.id, hito.codigo_legado, error);
           } else {
-            console.error('[SyncManager] Error al sincronizar hito:', hito.codigo_legado, error);
+            console.error('[SyncManager] Error al sincronizar hito:', hito.codigo_legado, formatearErrorSync(error));
             await db.hitos_wbs.update(hito.id, { sync_status: 'error' });
           }
           this.registrarFalloRegistro(hito.id, 'hitos_wbs', error);
@@ -1452,6 +1462,7 @@ class SyncManager {
           this.registrarExitoRegistro(hito.id);
           await db.hitos_wbs.update(hito.id, {
             sync_status: 'synced',
+            user_id: String(payload.user_id || this.currentUserId),
             updated_at: new Date().toISOString()
           });
           result.success++;
@@ -1460,7 +1471,7 @@ class SyncManager {
         if (this.esErrorFkNoRecuperable(err)) {
           await this.gestionarFkError('hitos_wbs', hito.id, hito.codigo_legado, err);
         } else {
-          console.error('[SyncManager] Excepción al sincronizar hito:', hito.codigo_legado, err);
+          console.error('[SyncManager] Excepción al sincronizar hito:', hito.codigo_legado, formatearErrorSync(err));
           await db.hitos_wbs.update(hito.id, { sync_status: 'error' });
         }
         this.registrarFalloRegistro(hito.id, 'hitos_wbs', err);
@@ -2344,35 +2355,7 @@ class SyncManager {
           continue;
         }
 
-        const matrizBase =
-          dec.matriz_evaluacion_json && typeof dec.matriz_evaluacion_json === 'object'
-            ? { ...dec.matriz_evaluacion_json }
-            : {};
-        if (dec.justificacion) {
-          matrizBase.justificacion = dec.justificacion;
-        }
-
-        const rawPayload: Record<string, unknown> = {
-          id: isUuid(dec.id) ? dec.id : undefined,
-          user_id: isUuid(this.currentUserId) ? this.currentUserId : DEFAULT_USER_ID,
-          codigo_legado: dec.codigo_legado,
-          proyecto_id: proyectoUuid,
-          titulo_decision: dec.titulo_decision,
-          arquetipo_activo: dec.arquetipo_activo || null,
-          criterios_json: dec.criterios_json || [],
-          alternativas_json: dec.alternativas_json || dec.opciones_json || [],
-          matriz_evaluacion_json: matrizBase,
-          alternativa_recomendada: dec.alternativa_recomendada || dec.opcion_ganadora || null,
-          score_ganador:
-            typeof dec.score_ganador === 'number'
-              ? dec.score_ganador
-              : typeof dec.puntaje_ganador === 'number'
-                ? dec.puntaje_ganador
-                : null,
-          estado_decision: dec.estado_decision || 'Aprobada',
-          fecha_registro: dec.fecha_registro || dec.created_at || new Date().toISOString(),
-          updated_at: dec.updated_at || new Date().toISOString()
-        };
+        const rawPayload = sanitizarDecisionTradeOffPayload(dec, proyectoUuid, this.currentUserId);
 
         const payload = await this.reconciliarPayloadIdRemoto(tabla, rawPayload);
         this.registrarPushedId(dec.id);
@@ -2390,7 +2373,7 @@ class SyncManager {
           if (this.esErrorFkNoRecuperable(error)) {
             await this.gestionarFkError(tabla, dec.id, dec.codigo_legado, error);
           } else {
-            console.error('[SyncManager] Error al sincronizar decisión Trade-Off:', dec.codigo_legado, error);
+            console.error('[SyncManager] Error al sincronizar decisión Trade-Off:', dec.codigo_legado, formatearErrorSync(error));
             await db.decisiones_tradeoff.update(dec.id, { sync_status: 'error' });
           }
           this.registrarFalloRegistro(dec.id, tabla, error);
@@ -2399,6 +2382,7 @@ class SyncManager {
           this.registrarExitoRegistro(dec.id);
           await db.decisiones_tradeoff.update(dec.id, {
             sync_status: 'synced',
+            user_id: String(payload.user_id || this.currentUserId),
             updated_at: new Date().toISOString()
           });
           result.success++;
@@ -2411,7 +2395,7 @@ class SyncManager {
         if (this.esErrorFkNoRecuperable(err)) {
           await this.gestionarFkError(tabla, dec.id, dec.codigo_legado, err);
         } else {
-          console.error('[SyncManager] Excepción al sincronizar decisión Trade-Off:', dec.codigo_legado, err);
+          console.error('[SyncManager] Excepción al sincronizar decisión Trade-Off:', dec.codigo_legado, formatearErrorSync(err));
           await db.decisiones_tradeoff.update(dec.id, { sync_status: 'error' });
         }
         this.registrarFalloRegistro(dec.id, tabla, err);
@@ -2455,21 +2439,7 @@ class SyncManager {
           continue;
         }
 
-        const rawPayload: Record<string, unknown> = {
-          id: isUuid(riesgo.id) ? riesgo.id : undefined,
-          user_id: isUuid(this.currentUserId) ? this.currentUserId : DEFAULT_USER_ID,
-          codigo_legado: riesgo.codigo_legado,
-          proyecto_id: proyectoUuid,
-          titulo: riesgo.titulo,
-          descripcion: riesgo.descripcion || null,
-          categoria: riesgo.categoria || 'TECNICO',
-          probabilidad: riesgo.probabilidad,
-          impacto: riesgo.impacto,
-          plan_mitigacion: riesgo.plan_mitigacion || null,
-          estado: riesgo.estado,
-          created_at: riesgo.created_at || new Date().toISOString(),
-          updated_at: riesgo.updated_at || new Date().toISOString()
-        };
+        const rawPayload = sanitizarRiesgoProyectoPayload(riesgo, proyectoUuid, this.currentUserId);
 
         const payload = await this.reconciliarPayloadIdRemoto(tabla, rawPayload);
         this.registrarPushedId(riesgo.id);
@@ -2487,7 +2457,7 @@ class SyncManager {
           if (this.esErrorFkNoRecuperable(error)) {
             await this.gestionarFkError(tabla, riesgo.id, riesgo.codigo_legado, error);
           } else {
-            console.error('[SyncManager] Error al sincronizar riesgo_proyecto:', riesgo.codigo_legado, error);
+            console.error('[SyncManager] Error al sincronizar riesgo_proyecto:', riesgo.codigo_legado, formatearErrorSync(error));
             await db.riesgos_proyecto.update(riesgo.id, { sync_status: 'error' });
           }
           this.registrarFalloRegistro(riesgo.id, tabla, error);
@@ -2496,6 +2466,7 @@ class SyncManager {
           this.registrarExitoRegistro(riesgo.id);
           await db.riesgos_proyecto.update(riesgo.id, {
             sync_status: 'synced',
+            user_id: String(payload.user_id || this.currentUserId),
             updated_at: new Date().toISOString()
           });
           result.success++;
@@ -2508,7 +2479,7 @@ class SyncManager {
         if (this.esErrorFkNoRecuperable(err)) {
           await this.gestionarFkError(tabla, riesgo.id, riesgo.codigo_legado, err);
         } else {
-          console.error('[SyncManager] Excepción al sincronizar riesgo_proyecto:', riesgo.codigo_legado, err);
+          console.error('[SyncManager] Excepción al sincronizar riesgo_proyecto:', riesgo.codigo_legado, formatearErrorSync(err));
           await db.riesgos_proyecto.update(riesgo.id, { sync_status: 'error' });
         }
         this.registrarFalloRegistro(riesgo.id, tabla, err);
@@ -2555,16 +2526,7 @@ class SyncManager {
           continue;
         }
 
-        const payload: Record<string, unknown> = {
-          id: isUuid(rel.id) ? rel.id : undefined,
-          user_id: isUuid(this.currentUserId) ? this.currentUserId : DEFAULT_USER_ID,
-          proyecto_origen_id: origenUuid,
-          proyecto_destino_id: destinoUuid,
-          tipo_relacion: rel.tipo_relacion,
-          nota: rel.nota || null,
-          created_at: rel.created_at || new Date().toISOString(),
-          updated_at: rel.updated_at || new Date().toISOString()
-        };
+        const payload = sanitizarProyectoRelacionPayload(rel, origenUuid, destinoUuid, this.currentUserId);
 
         this.registrarPushedId(rel.id);
         const { error } = await this.supabase
@@ -2579,7 +2541,7 @@ class SyncManager {
           if (this.esErrorFkNoRecuperable(error)) {
             await this.gestionarFkError(tabla, rel.id, rel.id, error);
           } else {
-            console.error('[SyncManager] Error al sincronizar proyectos_relaciones:', rel.id, error);
+            console.error('[SyncManager] Error al sincronizar proyectos_relaciones:', rel.id, formatearErrorSync(error));
             await db.proyectos_relaciones.update(rel.id, { sync_status: 'error' });
           }
           this.registrarFalloRegistro(rel.id, tabla, error);
@@ -2588,6 +2550,7 @@ class SyncManager {
           this.registrarExitoRegistro(rel.id);
           await db.proyectos_relaciones.update(rel.id, {
             sync_status: 'synced',
+            user_id: String(payload.user_id || this.currentUserId),
             updated_at: new Date().toISOString()
           });
           result.success++;
@@ -2597,7 +2560,7 @@ class SyncManager {
           this.registrarTablaInexistente(tabla);
           break;
         }
-        console.error('[SyncManager] Excepción al sincronizar proyectos_relaciones:', rel.id, err);
+        console.error('[SyncManager] Excepción al sincronizar proyectos_relaciones:', rel.id, formatearErrorSync(err));
         await db.proyectos_relaciones.update(rel.id, { sync_status: 'error' });
         this.registrarFalloRegistro(rel.id, tabla, err);
         result.failed++;
@@ -2651,15 +2614,7 @@ class SyncManager {
           continue;
         }
 
-        const payload: Record<string, unknown> = {
-          id: isUuid(vinc.id) ? vinc.id : undefined,
-          user_id: isUuid(this.currentUserId) ? this.currentUserId : DEFAULT_USER_ID,
-          tarea_id: tareaUuid,
-          proyecto_id: proyectoUuid,
-          proyecto_codigo: vinc.proyecto_codigo,
-          created_at: vinc.created_at || new Date().toISOString(),
-          updated_at: vinc.updated_at || new Date().toISOString()
-        };
+        const payload = sanitizarTareaProyectoVinculoPayload(vinc, tareaUuid, proyectoUuid, this.currentUserId);
 
         this.registrarPushedId(vinc.id);
         const { error } = await this.supabase
@@ -2674,7 +2629,7 @@ class SyncManager {
           if (this.esErrorFkNoRecuperable(error)) {
             await this.gestionarFkError(tabla, vinc.id, vinc.id, error);
           } else {
-            console.error('[SyncManager] Error al sincronizar tareas_proyectos_vinculos:', vinc.id, error);
+            console.error('[SyncManager] Error al sincronizar tareas_proyectos_vinculos:', vinc.id, formatearErrorSync(error));
             await db.tareas_proyectos_vinculos.update(vinc.id, { sync_status: 'error' });
           }
           this.registrarFalloRegistro(vinc.id, tabla, error);
@@ -2683,6 +2638,7 @@ class SyncManager {
           this.registrarExitoRegistro(vinc.id);
           await db.tareas_proyectos_vinculos.update(vinc.id, {
             sync_status: 'synced',
+            user_id: String(payload.user_id || this.currentUserId),
             updated_at: new Date().toISOString()
           });
           result.success++;
@@ -2692,7 +2648,7 @@ class SyncManager {
           this.registrarTablaInexistente(tabla);
           break;
         }
-        console.error('[SyncManager] Excepción al sincronizar tareas_proyectos_vinculos:', vinc.id, err);
+        console.error('[SyncManager] Excepción al sincronizar tareas_proyectos_vinculos:', vinc.id, formatearErrorSync(err));
         await db.tareas_proyectos_vinculos.update(vinc.id, { sync_status: 'error' });
         this.registrarFalloRegistro(vinc.id, tabla, err);
         result.failed++;
@@ -3826,6 +3782,10 @@ class SyncManager {
                 ? (item.matriz_evaluacion_json as Record<string, unknown>)
                 : {};
             const fechaReg = String(item.fecha_registro || item.created_at || new Date().toISOString());
+            const fechaRegDate = new Date(fechaReg);
+            const fechaDecisionLocal = Number.isNaN(fechaRegDate.getTime())
+              ? fechaReg.slice(0, 10)
+              : formatFechaIsoLocal(fechaRegDate);
             const alts = Array.isArray(item.alternativas_json) ? item.alternativas_json : [];
             registroFinal = {
               ...item,
@@ -3834,7 +3794,7 @@ class SyncManager {
               opcion_ganadora: typeof item.alternativa_recomendada === 'string' ? item.alternativa_recomendada : '',
               puntaje_ganador: typeof item.score_ganador === 'number' ? item.score_ganador : Number(item.score_ganador) || 0,
               justificacion: typeof matrizObj.justificacion === 'string' ? matrizObj.justificacion : undefined,
-              fecha_decision: fechaReg.slice(0, 10),
+              fecha_decision: fechaDecisionLocal,
               sync_status: 'synced' as const
             };
           } else if (tabla === 'notas') {

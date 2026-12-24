@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Scale,
   RotateCcw,
@@ -203,6 +203,24 @@ export const PanelTradeOffProyecto: React.FC<PanelTradeOffProyectoProps> = ({
     setJustificacion('');
   };
 
+  const submitLockRef = useRef(false);
+  const [confirmandoEliminarId, setConfirmandoEliminarId] = useState<string | null>(null);
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    };
+  }, []);
+
+  const solicitarConfirmacionEliminar = (id: string) => {
+    setConfirmandoEliminarId(id);
+    if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    confirmTimerRef.current = setTimeout(() => {
+      setConfirmandoEliminarId((prev) => (prev === id ? null : prev));
+    }, 4000);
+  };
+
   const handleGuardarDecision = async () => {
     if (!titulo.trim()) {
       mostrarToastCobalt('Ingresa un título para la decisión antes de guardar', 'error');
@@ -212,6 +230,8 @@ export const PanelTradeOffProyecto: React.FC<PanelTradeOffProyectoProps> = ({
       mostrarToastCobalt('La suma de pesos debe ser exactamente 100% para guardar', 'error');
       return;
     }
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
 
     setGuardando(true);
     try {
@@ -270,6 +290,7 @@ export const PanelTradeOffProyecto: React.FC<PanelTradeOffProyectoProps> = ({
       console.error('[PanelTradeOffProyecto] Error al persistir decisión:', err);
       mostrarToastCobalt('No se pudo guardar la decisión en Dexie', 'error');
     } finally {
+      submitLockRef.current = false;
       setGuardando(false);
     }
   };
@@ -294,6 +315,8 @@ export const PanelTradeOffProyecto: React.FC<PanelTradeOffProyectoProps> = ({
   };
 
   const handleEliminarDecision = async (dec: DecisionTradeOffRecord) => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     try {
       await registrarTombstone('decisiones_tradeoff', dec.id);
       await db.decisiones_tradeoff.delete(dec.id);
@@ -302,6 +325,8 @@ export const PanelTradeOffProyecto: React.FC<PanelTradeOffProyectoProps> = ({
     } catch (err) {
       console.error('[PanelTradeOffProyecto] Error al eliminar decisión:', err);
       mostrarToastCobalt('Error al eliminar la decisión', 'error');
+    } finally {
+      submitLockRef.current = false;
     }
   };
 
@@ -482,6 +507,9 @@ export const PanelTradeOffProyecto: React.FC<PanelTradeOffProyectoProps> = ({
                         min={0}
                         max={100}
                         value={c.peso}
+                        onKeyDown={(e) => {
+                          if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                        }}
                         onChange={(e) => actualizarCriterio(c.id, 'peso', e.target.value)}
                         aria-label={`Peso de ${c.nombre}`}
                         className="w-16 h-8 bg-[#0D1526] rounded-lg text-center text-xs font-mono tabular-nums font-bold text-slate-100 border border-slate-800/80 focus:border-sky-500/60 outline-none"
@@ -495,6 +523,9 @@ export const PanelTradeOffProyecto: React.FC<PanelTradeOffProyectoProps> = ({
                           max={5}
                           step={0.5}
                           value={op.puntajes[c.id] ?? 0}
+                          onKeyDown={(e) => {
+                            if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                          }}
                           onChange={(e) => actualizarPuntaje(op.id, c.id, e.target.value)}
                           aria-label={`Puntaje ${op.nombre} en ${c.nombre}`}
                           className="w-16 h-8 bg-[#0D1526] rounded-lg text-center text-xs font-mono tabular-nums font-bold text-sky-300 border border-slate-800/80 focus:border-sky-500/60 outline-none"
@@ -659,19 +690,44 @@ export const PanelTradeOffProyecto: React.FC<PanelTradeOffProyectoProps> = ({
                     <button
                       type="button"
                       onClick={() => handleCargarDecision(dec)}
-                      className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-800 bg-[#0D1526] text-slate-300 hover:text-sky-300 hover:border-sky-500/40 inline-flex items-center justify-center transition-colors cursor-pointer"
+                      aria-label={`Cargar decisión ${dec.titulo_decision} en el evaluador`}
+                      className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-800 bg-[#0D1526] text-slate-300 hover:text-sky-300 hover:border-sky-500/40 inline-flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                       title="Cargar esta decisión en el evaluador"
                     >
                       <Eye className="w-3.5 h-3.5" strokeWidth={1.75} />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleEliminarDecision(dec)}
-                      className="min-h-[36px] min-w-[36px] rounded-lg border border-rose-500/25 bg-rose-500/10 text-rose-400 hover:text-rose-300 hover:border-rose-500/40 inline-flex items-center justify-center transition-colors cursor-pointer"
-                      title="Eliminar decisión"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    </button>
+                    {confirmandoEliminarId === dec.id ? (
+                      <div className="inline-flex items-center gap-1 bg-rose-950/50 border border-rose-500/40 rounded-lg px-2 py-0.5">
+                        <span className="text-[10px] font-bold text-rose-200">¿Eliminar?</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmandoEliminarId(null);
+                            void handleEliminarDecision(dec);
+                          }}
+                          className="min-h-[32px] px-2 rounded bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          Sí
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmandoEliminarId(null)}
+                          className="min-h-[32px] px-2 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-semibold cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => solicitarConfirmacionEliminar(dec.id)}
+                        aria-label={`Eliminar decisión ${dec.titulo_decision}`}
+                        className="min-h-[36px] min-w-[36px] rounded-lg border border-rose-500/25 bg-rose-500/10 text-rose-400 hover:text-rose-300 hover:border-rose-500/40 inline-flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                        title="Eliminar decisión"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </button>
+                    )}
                   </div>
                 </div>
               );

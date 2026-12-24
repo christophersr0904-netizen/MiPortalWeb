@@ -31,7 +31,11 @@ import type {
   RegistroSuenoRecord,
   SiestaRecord,
   EtiquetaContextoSueno,
-  TipoSiesta
+  TipoSiesta,
+  DecisionTradeOffRecord,
+  RiesgoProyectoRecord,
+  ProyectoRelacionRecord,
+  TareaProyectoVinculoRecord
 } from '../types';
 
 export type RemoteRow = Record<string, unknown>;
@@ -151,18 +155,30 @@ export function normalizarEstadoTarea(estadoRaw?: unknown): string {
   return '01_Backlog';
 }
 
+/**
+ * Acota valores numéricos a un rango finito no negativo `[0, max]`, evitando `NaN` o `Infinity`.
+ */
+function clampFiniteNonNegative(val: unknown, fallback: number, max: number): number {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.min(max, Math.max(0, n)) : fallback;
+}
+
 // ============================================================================
 // 1. SANITIZADOR DE PROYECTOS
 // ============================================================================
 
 export function sanitizarProyectoPayload(raw: ProyectoRecord, userId: string = DEFAULT_USER_ID) {
-  const rawAvance = Number(raw.avance_real_pct ?? 0);
-  const avance_real_pct = rawAvance > 0 && rawAvance <= 1.0 ? Math.round(rawAvance * 100) : Math.round(rawAvance);
+  const rawAvanceNum = Number(raw.avance_real_pct ?? 0);
+  const rawAvanceSeguro = Number.isFinite(rawAvanceNum) ? Math.max(0, rawAvanceNum) : 0;
+  const avance_real_pct =
+    rawAvanceSeguro > 0 && rawAvanceSeguro <= 1.0
+      ? Math.round(rawAvanceSeguro * 100)
+      : Math.round(rawAvanceSeguro);
   const clampedAvance = Math.min(Math.max(avance_real_pct, 0), 100);
 
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: isUuid(raw.user_id) ? raw.user_id : userId,
+    user_id: resolverUserIdSeguro(raw.user_id, userId),
     codigo_legado: raw.codigo_legado,
     nombre_proyecto: raw.nombre_proyecto || 'Proyecto sin nombre',
     tipo_iniciativa: normalizarTipoIniciativa(raw.tipo_iniciativa),
@@ -180,9 +196,9 @@ export function sanitizarProyectoPayload(raw: ProyectoRecord, userId: string = D
     fecha_inicio_plan: sanitizeDate(raw.fecha_inicio_plan),
     fecha_fin_plan: sanitizeDate(raw.fecha_fin_plan),
     moneda_base: raw.moneda_base === 'USD' || raw.moneda_base === 'EUR' ? raw.moneda_base : 'PEN',
-    presupuesto_tope: Math.max(0, Number(raw.presupuesto_tope) || 0),
-    costo_ejecutado_real_pen: Math.max(0, Number(raw.costo_ejecutado_real_pen) || 0),
-    costo_ejecutado_real_usd: Math.max(0, Number(raw.costo_ejecutado_real_usd) || 0),
+    presupuesto_tope: clampFiniteNonNegative(raw.presupuesto_tope, 0, 1000000000),
+    costo_ejecutado_real_pen: clampFiniteNonNegative(raw.costo_ejecutado_real_pen, 0, 1000000000),
+    costo_ejecutado_real_usd: clampFiniteNonNegative(raw.costo_ejecutado_real_usd, 0, 1000000000),
     terceros_involucrados: raw.terceros_involucrados?.trim() || null,
     alcance_detallado_url_drive: raw.alcance_detallado_url_drive?.trim() || null,
     sync_status: 'synced',
@@ -209,16 +225,22 @@ export function sanitizarHitoPayload(
     }
   }
 
-  const rawPeso = Number(raw.peso_pct ?? 0);
-  const peso_ponderado_pct = rawPeso > 0 && rawPeso <= 1.0 ? Number((rawPeso * 100).toFixed(2)) : Number(rawPeso.toFixed(2));
+  const rawPesoNum = Number(raw.peso_pct ?? 0);
+  const rawPesoSeguro = Number.isFinite(rawPesoNum) ? Math.max(0, rawPesoNum) : 0;
+  const peso_ponderado_pct =
+    rawPesoSeguro > 0 && rawPesoSeguro <= 1.0
+      ? Number((rawPesoSeguro * 100).toFixed(2))
+      : Number(rawPesoSeguro.toFixed(2));
   const clampedPeso = Math.min(Math.max(peso_ponderado_pct, 0), 100);
 
   const esMarcador = raw.tipo_elemento_wbs === 'HITO_MARCADOR';
-  const presupuesto_asignado = esMarcador ? 0.00 : Math.max(0, Number(raw.presupuesto_asignado) || 0);
+  const presupuesto_asignado = esMarcador
+    ? 0.0
+    : clampFiniteNonNegative(raw.presupuesto_asignado, 0, 1000000000);
 
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: isUuid(raw.user_id) ? raw.user_id : userId,
+    user_id: resolverUserIdSeguro(raw.user_id, userId),
     codigo_legado: raw.codigo_legado,
     proyecto_id: resolvedProyectoUuid,
     tipo_elemento_wbs: esMarcador ? 'HITO_MARCADOR' : 'PAQUETE_TRABAJO',
@@ -266,12 +288,13 @@ export function sanitizarHitoInbound(
     }
   }
 
-  const rawPeso =
+  const rawPesoRaw =
     remoto.peso_pct !== undefined
-      ? Number(remoto.peso_pct)
+      ? remoto.peso_pct
       : remoto.peso_ponderado_pct !== undefined
-        ? Number(remoto.peso_ponderado_pct)
-        : Number(localPrevio?.peso_pct ?? localPrevio?.peso_ponderado_pct ?? 0);
+        ? remoto.peso_ponderado_pct
+        : (localPrevio?.peso_pct ?? localPrevio?.peso_ponderado_pct ?? 0);
+  const rawPeso = clampFiniteNonNegative(rawPesoRaw, 0, 100);
   const peso_pct = rawPeso > 1 ? Number((rawPeso / 100).toFixed(4)) : Number(rawPeso.toFixed(4));
 
   const esMarcador = (remoto.tipo_elemento_wbs || localPrevio?.tipo_elemento_wbs) === 'HITO_MARCADOR';
@@ -319,7 +342,10 @@ export function sanitizarHitoInbound(
     ),
     estado: String(remoto.estado || localPrevio?.estado || '01_Pendiente'),
     peso_pct,
-    peso_ponderado_pct: remoto.peso_ponderado_pct !== undefined ? Number(remoto.peso_ponderado_pct) : (peso_pct > 0 && peso_pct <= 1 ? peso_pct * 100 : peso_pct),
+    peso_ponderado_pct:
+      remoto.peso_ponderado_pct !== undefined
+        ? clampFiniteNonNegative(remoto.peso_ponderado_pct, 0, 100)
+        : (peso_pct > 0 && peso_pct <= 1 ? Number((peso_pct * 100).toFixed(2)) : peso_pct),
     fecha_limite:
       sanitizeDate(remoto.fecha_limite) ||
       sanitizeDate(remoto.fecha_limite_plan) ||
@@ -332,29 +358,124 @@ export function sanitizarHitoInbound(
       null,
     fecha_real_fin: sanitizeDate(remoto.fecha_real_fin) || sanitizeDate(localPrevio?.fecha_real_fin) || null,
     presupuesto_asignado: esMarcador
-      ? 0.00
-      : Math.max(0, Number(remoto.presupuesto_asignado ?? localPrevio?.presupuesto_asignado ?? 0)),
+      ? 0.0
+      : clampFiniteNonNegative(remoto.presupuesto_asignado ?? localPrevio?.presupuesto_asignado, 0, 1000000000),
     criterio_dod: criterioDodStr,
     dependencia_hito_id: (remoto.dependencia_hito_id ? String(remoto.dependencia_hito_id) : (localPrevio?.dependencia_hito_id ? String(localPrevio.dependencia_hito_id) : null)),
     entregable_link: entregableLinkStr,
-    duracion_estimada_dias: Math.max(0, Number(remoto.duracion_estimada_dias ?? localPrevio?.duracion_estimada_dias ?? 0)),
-    version: Math.max(1, Number(remoto.version ?? localPrevio?.version ?? 1)),
+    duracion_estimada_dias: clampFiniteNonNegative(remoto.duracion_estimada_dias ?? localPrevio?.duracion_estimada_dias, 0, 36500),
+    version: Math.max(1, Math.round(clampFiniteNonNegative(remoto.version ?? localPrevio?.version, 1, 1000000))),
     sync_status: 'synced',
     updated_at: sanitizeTimestamp(remoto.updated_at) || sanitizeTimestamp(localPrevio?.updated_at) || new Date().toISOString()
   } as unknown as HitoWbsRecord;
 }
 
 // ============================================================================
-// 3. SANITIZADOR DE TAREAS WBS
+// 2B. SANITIZADORES OUTBOUND DE TABLAS HIJAS DE PORTAFOLIO (REQ-PORTAFOLIO-13)
 // ============================================================================
 
-/**
- * Acota valores numéricos a un rango finito no negativo `[0, max]`, evitando `NaN` o `Infinity`.
- */
-function clampFiniteNonNegative(val: unknown, fallback: number, max: number): number {
-  const n = Number(val);
-  return Number.isFinite(n) ? Math.min(max, Math.max(0, n)) : fallback;
+export function sanitizarDecisionTradeOffPayload(
+  raw: DecisionTradeOffRecord,
+  proyectoUuid: string,
+  userId: string = DEFAULT_USER_ID
+): Record<string, unknown> {
+  const matrizBase =
+    raw.matriz_evaluacion_json && typeof raw.matriz_evaluacion_json === 'object'
+      ? { ...raw.matriz_evaluacion_json }
+      : {};
+  if (raw.justificacion) {
+    matrizBase.justificacion = truncar(raw.justificacion, 4000);
+  }
+
+  const rawScore = raw.score_ganador ?? raw.puntaje_ganador;
+  const scoreGanadorNum = Number(rawScore);
+  const score_ganador =
+    rawScore !== undefined && rawScore !== null && Number.isFinite(scoreGanadorNum)
+      ? Number(Math.min(99.99, Math.max(0, scoreGanadorNum)).toFixed(2))
+      : null;
+
+  return {
+    id: isUuid(raw.id) ? raw.id : undefined,
+    user_id: resolverUserIdSeguro(raw.user_id, userId),
+    codigo_legado: raw.codigo_legado,
+    proyecto_id: proyectoUuid,
+    titulo_decision: truncar(raw.titulo_decision, 255) || 'Decisión sin título',
+    arquetipo_activo: raw.arquetipo_activo ? truncar(raw.arquetipo_activo, 120) : null,
+    criterios_json: Array.isArray(raw.criterios_json) ? raw.criterios_json : [],
+    alternativas_json: Array.isArray(raw.alternativas_json)
+      ? raw.alternativas_json
+      : Array.isArray(raw.opciones_json)
+        ? raw.opciones_json
+        : [],
+    matriz_evaluacion_json: matrizBase,
+    alternativa_recomendada: raw.alternativa_recomendada || raw.opcion_ganadora || null,
+    score_ganador,
+    estado_decision: raw.estado_decision || 'Aprobada',
+    fecha_registro: sanitizeTimestamp(raw.fecha_registro || raw.created_at) || new Date().toISOString(),
+    updated_at: sanitizeTimestamp(raw.updated_at) || new Date().toISOString()
+  };
 }
+
+export function sanitizarRiesgoProyectoPayload(
+  raw: RiesgoProyectoRecord,
+  proyectoUuid: string,
+  userId: string = DEFAULT_USER_ID
+): Record<string, unknown> {
+  return {
+    id: isUuid(raw.id) ? raw.id : undefined,
+    user_id: resolverUserIdSeguro(raw.user_id, userId),
+    codigo_legado: raw.codigo_legado,
+    proyecto_id: proyectoUuid,
+    titulo: truncar(raw.titulo, 255) || 'Riesgo sin título',
+    descripcion: raw.descripcion ? truncar(raw.descripcion, 4000) : null,
+    categoria: raw.categoria || 'TECNICO',
+    probabilidad: raw.probabilidad,
+    impacto: raw.impacto,
+    plan_mitigacion: raw.plan_mitigacion ? truncar(raw.plan_mitigacion, 4000) : null,
+    estado: raw.estado,
+    created_at: sanitizeTimestamp(raw.created_at) || new Date().toISOString(),
+    updated_at: sanitizeTimestamp(raw.updated_at) || new Date().toISOString()
+  };
+}
+
+export function sanitizarProyectoRelacionPayload(
+  raw: ProyectoRelacionRecord,
+  origenUuid: string,
+  destinoUuid: string,
+  userId: string = DEFAULT_USER_ID
+): Record<string, unknown> {
+  return {
+    id: isUuid(raw.id) ? raw.id : undefined,
+    user_id: resolverUserIdSeguro(raw.user_id, userId),
+    proyecto_origen_id: origenUuid,
+    proyecto_destino_id: destinoUuid,
+    tipo_relacion: raw.tipo_relacion,
+    nota: raw.nota ? truncar(raw.nota, 1000) : null,
+    created_at: sanitizeTimestamp(raw.created_at) || new Date().toISOString(),
+    updated_at: sanitizeTimestamp(raw.updated_at) || new Date().toISOString()
+  };
+}
+
+export function sanitizarTareaProyectoVinculoPayload(
+  raw: TareaProyectoVinculoRecord,
+  tareaUuid: string,
+  proyectoUuid: string,
+  userId: string = DEFAULT_USER_ID
+): Record<string, unknown> {
+  return {
+    id: isUuid(raw.id) ? raw.id : undefined,
+    user_id: resolverUserIdSeguro(raw.user_id, userId),
+    tarea_id: tareaUuid,
+    proyecto_id: proyectoUuid,
+    proyecto_codigo: truncar(raw.proyecto_codigo, 32),
+    created_at: sanitizeTimestamp(raw.created_at) || new Date().toISOString(),
+    updated_at: sanitizeTimestamp(raw.updated_at) || new Date().toISOString()
+  };
+}
+
+// ============================================================================
+// 3. SANITIZADOR DE TAREAS WBS
+// ============================================================================
 
 export function sanitizarTareaPayload(
   raw: TareaRecord,

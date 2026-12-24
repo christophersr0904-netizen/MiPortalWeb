@@ -54,7 +54,11 @@ import { usePomodoroMeta } from '../../context/PomodoroGlobalContext';
 import { normalizarHealthStatusASalud360, type SaludSugerida360 } from '../../utils/revisionSemanalHelpers';
 import { combinarTareasDeProyecto } from '../../utils/multiProyectoHelpers';
 import { calcularDesfaseDias, calcularDesviacionEsfuerzo } from '../../utils/metricasEjecucionHelpers';
-import { formatFechaIsoLocal } from '../../utils/timeFormatters';
+import {
+  formatFechaIsoLocal,
+  parseFechaIsoLocal,
+  calcularDiasDesdeFechaLocal
+} from '../../utils/timeFormatters';
 import { normalizarMonedaProyecto, obtenerSimboloMoneda } from '../../utils/monedaHelpers';
 import {
   esIngresoDeProyecto,
@@ -62,7 +66,17 @@ import {
   calcularRentabilidadProyecto
 } from '../../utils/finanzasProyectoHelpers';
 import { triggerHaptic } from '../../utils/haptics';
-import type { ProyectoRecord, GastoRecord, IngresoRecord, TareaRecord, HitoWbsRecord, SubtareaPaso, DecisionTradeOffRecord, TareaProyectoVinculoRecord } from '../../types';
+import type { ProyectoRecord, GastoRecord, IngresoRecord, TareaRecord, HitoWbsRecord, SubtareaPaso, DecisionTradeOffRecord, TareaProyectoVinculoRecord, NotaRecord } from '../../types';
+
+const EMPTY_PROYECTOS_360: ProyectoRecord[] = [];
+const EMPTY_HITOS_360: HitoWbsRecord[] = [];
+const EMPTY_TAREAS_360: TareaRecord[] = [];
+const EMPTY_GASTOS_360: GastoRecord[] = [];
+const EMPTY_INGRESOS_360: IngresoRecord[] = [];
+const EMPTY_SUBTAREAS_360: SubtareaPaso[] = [];
+const EMPTY_DECISIONES_360: DecisionTradeOffRecord[] = [];
+const EMPTY_VINCULOS_360: TareaProyectoVinculoRecord[] = [];
+const EMPTY_NOTAS_360: NotaRecord[] = [];
 
 type AnyRecord = Record<string, unknown>;
 
@@ -197,23 +211,60 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
 
   const { programarEliminacion, estaOculto } = useUndoDelete();
 
-  // Consultas reactivas en Dexie filtradas con el búfer reactivo de deshacer
-  const rawProyectos = useLiveQuery(() => db.proyectos.toArray(), []) ?? [];
-  const rawHitos = useLiveQuery(() => db.hitos_wbs.toArray(), []) ?? [];
-  const rawTareas = useLiveQuery(() => db.tareas.toArray(), []) ?? [];
-  const rawGastos = useLiveQuery(() => db.gastos.toArray(), []) ?? [];
-  const rawIngresos = useLiveQuery(() => db.ingresos.toArray(), []) ?? [];
-  const rawSubtareas = useLiveQuery(() => db.subtareas_pasos.toArray(), []) ?? [];
-  const rawDecisionesTradeOff = useLiveQuery(
-    async (): Promise<DecisionTradeOffRecord[]> =>
-      db.decisiones_tradeoff ? db.decisiones_tradeoff.toArray() : [],
+  // Consultas reactivas consolidadas en 2 bloques Dexie (Promise.all síncrono)
+  const nucleoLive = useLiveQuery(
+    async () => {
+      const [proyectosArr, hitosArr, tareasArr, subtareasArr, vinculosArr] = await Promise.all([
+        db.proyectos.toArray(),
+        db.hitos_wbs.toArray(),
+        db.tareas.toArray(),
+        db.subtareas_pasos.toArray(),
+        db.tareas_proyectos_vinculos
+          ? db.tareas_proyectos_vinculos.toArray()
+          : Promise.resolve(EMPTY_VINCULOS_360)
+      ]);
+      return { proyectosArr, hitosArr, tareasArr, subtareasArr, vinculosArr };
+    },
     []
-  ) ?? [];
-  const rawVinculosTareasProyecto = useLiveQuery(
-    async (): Promise<TareaProyectoVinculoRecord[]> =>
-      db.tareas_proyectos_vinculos ? db.tareas_proyectos_vinculos.toArray() : [],
+  );
+
+  const finanzasGobernanzaLive = useLiveQuery(
+    async () => {
+      const [gastosArr, ingresosArr, decisionesArr, notasArr] = await Promise.all([
+        db.gastos.toArray(),
+        db.ingresos.toArray(),
+        db.decisiones_tradeoff
+          ? db.decisiones_tradeoff.toArray()
+          : Promise.resolve(EMPTY_DECISIONES_360),
+        db.notas ? db.notas.toArray() : Promise.resolve(EMPTY_NOTAS_360)
+      ]);
+      return { gastosArr, ingresosArr, decisionesArr, notasArr };
+    },
     []
-  ) ?? [];
+  );
+
+  const rawProyectos = nucleoLive?.proyectosArr ?? EMPTY_PROYECTOS_360;
+  const rawHitos = nucleoLive?.hitosArr ?? EMPTY_HITOS_360;
+  const rawTareas = nucleoLive?.tareasArr ?? EMPTY_TAREAS_360;
+  const rawSubtareas = nucleoLive?.subtareasArr ?? EMPTY_SUBTAREAS_360;
+  const rawVinculosTareasProyecto = nucleoLive?.vinculosArr ?? EMPTY_VINCULOS_360;
+
+  const rawGastos = finanzasGobernanzaLive?.gastosArr ?? EMPTY_GASTOS_360;
+  const rawIngresos = finanzasGobernanzaLive?.ingresosArr ?? EMPTY_INGRESOS_360;
+  const rawDecisionesTradeOff = finanzasGobernanzaLive?.decisionesArr ?? EMPTY_DECISIONES_360;
+  const rawNotas360 = finanzasGobernanzaLive?.notasArr ?? EMPTY_NOTAS_360;
+
+  const datosGrafoPreloaded = useMemo(
+    () => ({
+      proyectos: rawProyectos,
+      hitos: rawHitos,
+      tareas: rawTareas,
+      gastos: rawGastos,
+      ingresos: rawIngresos,
+      notas: rawNotas360
+    }),
+    [rawProyectos, rawHitos, rawTareas, rawGastos, rawIngresos, rawNotas360]
+  );
 
   const proyectos = useMemo(
     () => deduplicarPorCodigoCanonico(rawProyectos.filter((item) => !estaOculto(item.id) && !estaOculto(item.codigo_legado))),
@@ -617,9 +668,9 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
   const burnPct = bac > 0 ? Math.round((ac / bac) * 100) : 0;
   const saldoRestante = Math.max(0, bac - ac);
 
-  // Progreso temporal determinista para PV
-  const fInicio = proyectoActivo.fecha_inicio_plan ? new Date(proyectoActivo.fecha_inicio_plan).getTime() : 0;
-  const fFin = proyectoActivo.fecha_fin_plan ? new Date(proyectoActivo.fecha_fin_plan).getTime() : 0;
+  // Progreso temporal determinista para PV (en hora local sin deriva UTC)
+  const fInicio = parseFechaIsoLocal(proyectoActivo.fecha_inicio_plan);
+  const fFin = parseFechaIsoLocal(proyectoActivo.fecha_fin_plan);
   const fHoy = Date.now();
   let pctTiempo = 50;
   if (fInicio > 0 && fFin > fInicio) {
@@ -648,11 +699,9 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
   const codigoMoneda = normalizarMonedaProyecto(proyectoActivo.moneda_base);
   const simboloMoneda = obtenerSimboloMoneda(codigoMoneda);
 
-  // Días sin revisión de gobernanza (null si nunca se revisó)
+  // Días sin revisión de gobernanza (null si nunca se revisó, usando fecha local)
   const revDate = proyectoActivo.ultima_revision || getPropStr(proyectoActivo, 'Ultima_Revision');
-  const diasSinRevision: number | null = revDate
-    ? Math.max(0, Math.floor((fHoy - new Date(revDate).getTime()) / (1000 * 60 * 60 * 24)))
-    : null;
+  const diasSinRevision: number | null = calcularDiasDesdeFechaLocal(revDate, fHoy);
 
   // Dictamen Ejecutivo PMO
   let dictamenPmo = '';
@@ -1266,6 +1315,7 @@ export const ViewDetalle360: React.FC<ViewDetalle360Props> = ({
           tareasGenerales={tareasGenerales}
           gastosGenerales={gastosGenerales}
           tareasCompartidasMap={tareasCompartidasMap}
+          datosGrafoPreloaded={datosGrafoPreloaded}
           onIniciarPomodoro={(t) => void handleIniciarPomodoroTarea360(t)}
           pomodoroTareaActivaId={pomodoroTareaActivaId}
           pomodoroEnEjecucion={pomodoroEnEjecucion}

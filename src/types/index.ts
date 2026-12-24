@@ -448,6 +448,7 @@ export interface ProyectoRecord {
   cpi?: number;
   terceros_involucrados?: string;
   alcance_detallado_url_drive?: string;
+  version?: number;
   updated_at: string;
   sync_status: SyncStatus;
   // Compatibilidad polimórfica heredada (GAS / Sheets / Vistas Legacy)
@@ -484,6 +485,7 @@ export interface TareaRecord {
   es_mav?: boolean;
   costo_real_pen?: number;
   archivado?: boolean;
+  version?: number;
   updated_at: string;
   sync_status: SyncStatus;
   // Compatibilidad polimórfica heredada (GAS / Sheets / Vistas Legacy)
@@ -529,6 +531,7 @@ export interface GastoRecord {
   agendar_calendar?: boolean;
   agendado_calendar?: 'Sí' | 'No' | string;
   id_evento_calendar?: string;
+  version?: number;
   updated_at: string;
   sync_status: SyncStatus;
   // Compatibilidad polimórfica heredada (GAS / Sheets / Vistas Legacy)
@@ -584,6 +587,7 @@ export interface IngresoRecord {
   agendar_calendar?: boolean;
   agendado_calendar?: 'Sí' | 'No' | string;
   id_evento_calendar?: string;
+  version?: number;
   updated_at: string;
   sync_status: SyncStatus;
   // Compatibilidad polimórfica heredada (GAS / Sheets / Vistas Legacy)
@@ -715,6 +719,7 @@ export interface RiesgoProyectoRecord {
   impacto: NivelImpactoRiesgo;
   plan_mitigacion?: string;
   estado: EstadoRiesgoProyecto;
+  version?: number;
   created_at: string;
   updated_at: string;
   sync_status?: SyncStatus;

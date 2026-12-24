@@ -14,16 +14,10 @@ import type { CanonicalProyecto } from '../../utils/entityNormalizer';
 import { obtenerSimboloMoneda } from '../../utils/monedaHelpers';
 import { BadgeNotasVinculadas } from '../Notas/BadgeNotasVinculadas';
 import { IconoCategoriaIniciativa } from './IconoCategoriaIniciativa';
+import { calcularProgresoTemporalLocal } from '../../utils/timeFormatters';
 
 function calcularProgresoTemporalTarjeta(fechaInicio?: string, fechaFin?: string): number {
-  const fInicio = fechaInicio ? new Date(fechaInicio).getTime() : 0;
-  const fFin = fechaFin ? new Date(fechaFin).getTime() : 0;
-  const fHoy = Date.now();
-  if (fFin > 0 && fHoy >= fFin) return 100;
-  if (fInicio > 0 && fFin > fInicio) {
-    return Math.min(100, Math.max(0, Math.round(((fHoy - fInicio) / (fFin - fInicio)) * 100)));
-  }
-  return 0;
+  return calcularProgresoTemporalLocal(fechaInicio, fechaFin);
 }
 
 export interface TarjetaProyectoProps {
@@ -89,8 +83,17 @@ export const TarjetaProyecto: React.FC<TarjetaProyectoProps> = React.memo(
 
     return (
       <div
+        role="button"
+        tabIndex={0}
         onClick={() => onSeleccionarProyecto(p.codigo_legado || p.id)}
-        className="portfolio-card shrink-0 h-auto portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-3.5 sm:p-4 pl-4 sm:pl-4.5 transition-colors duration-200 flex flex-col justify-between relative group select-none cursor-pointer"
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSeleccionarProyecto(p.codigo_legado || p.id);
+          }
+        }}
+        className="portfolio-card shrink-0 h-auto portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 rounded-xl p-3.5 sm:p-4 pl-4 sm:pl-4 transition-colors duration-200 flex flex-col justify-between relative group select-none cursor-pointer"
       >
         {/* Barra lateral de salud dinámica */}
         <div

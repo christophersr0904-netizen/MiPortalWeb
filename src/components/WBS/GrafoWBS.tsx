@@ -140,20 +140,43 @@ function formatFecha(f: unknown): string {
   }
 }
 
+const EMPTY_PROYECTOS_GRAFO: ProyectoRecord[] = [];
+const EMPTY_HITOS_GRAFO: HitoWbsRecord[] = [];
+const EMPTY_TAREAS_GRAFO: TareaRecord[] = [];
+const EMPTY_GASTOS_GRAFO: GastoRecord[] = [];
+const EMPTY_INGRESOS_GRAFO: IngresoRecord[] = [];
+const EMPTY_NOTAS_GRAFO: NotaRecord[] = [];
+const REACTFLOW_PRO_OPTIONS = { hideAttribution: true } as const;
+
+export interface GrafoWBSPreloadedData {
+  proyectos?: ProyectoRecord[];
+  hitos?: HitoWbsRecord[];
+  tareas?: TareaRecord[];
+  gastos?: GastoRecord[];
+  ingresos?: IngresoRecord[];
+  notas?: NotaRecord[];
+}
+
 export interface GrafoWBSProps {
   proyectoId?: string | null;
   hitosExternos?: HitoWbsRecord[];
+  datosPreloaded?: GrafoWBSPreloadedData;
   onNodoClick?: (tipo: string, id: string, hitoPadreId?: string) => void;
 }
 
-export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, onNodoClick }) => {
+export const GrafoWBS: React.FC<GrafoWBSProps> = ({
+  proyectoId,
+  hitosExternos,
+  datosPreloaded,
+  onNodoClick
+}) => {
   const [soloRutaCritica, setSoloRutaCritica] = useState(false);
   const [soloHitos, setSoloHitos] = useState(false);
   const [verTareas, setVerTareas] = useState(true);
   const [verGastos, setVerGastos] = useState(false);
   const [verIngresos, setVerIngresos] = useState(true);
   const [tooltipInfo, setTooltipInfo] = useState<TooltipInfo | null>(null);
-  const hideTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [rfInstance, setRfInstance] = useState<ReactFlowInstance | null>(null);
 
@@ -162,13 +185,46 @@ export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, o
 
   const { estaOculto } = useUndoDelete();
 
-  // Consultas Dexie en tiempo real para todas las entidades requeridas
-  const rawTodosLosProyectos = useLiveQuery(() => db.proyectos.toArray(), []);
-  const rawTodosLosHitos = useLiveQuery(() => db.hitos_wbs.toArray(), []);
-  const rawTodasLasTareas = useLiveQuery(() => db.tareas.toArray(), []);
-  const rawTodosLosGastos = useLiveQuery(() => db.gastos.toArray(), []);
-  const rawTodosLosIngresos = useLiveQuery(() => db.ingresos.toArray(), []);
-  const rawTodasLasNotas = useLiveQuery(() => db.notas.toArray(), []);
+  const tieneDatosPreloaded = Boolean(datosPreloaded);
+
+  // Fallback único consolidado (1 useLiveQuery con Promise.all síncrono) solo si se monta aislado
+  const grafoLiveFallback = useLiveQuery(
+    async () => {
+      if (tieneDatosPreloaded) return null;
+      const [proyectosArr, hitosArr, tareasArr, gastosArr, ingresosArr, notasArr] = await Promise.all([
+        db.proyectos.toArray(),
+        db.hitos_wbs.toArray(),
+        db.tareas.toArray(),
+        db.gastos.toArray(),
+        db.ingresos.toArray(),
+        db.notas.toArray()
+      ]);
+      return { proyectosArr, hitosArr, tareasArr, gastosArr, ingresosArr, notasArr };
+    },
+    [tieneDatosPreloaded]
+  );
+
+  const rawTodosLosProyectos = datosPreloaded?.proyectos ?? grafoLiveFallback?.proyectosArr ?? EMPTY_PROYECTOS_GRAFO;
+  const rawTodosLosHitos = datosPreloaded?.hitos ?? grafoLiveFallback?.hitosArr ?? EMPTY_HITOS_GRAFO;
+  const rawTodasLasTareas = datosPreloaded?.tareas ?? grafoLiveFallback?.tareasArr ?? EMPTY_TAREAS_GRAFO;
+  const rawTodosLosGastos = datosPreloaded?.gastos ?? grafoLiveFallback?.gastosArr ?? EMPTY_GASTOS_GRAFO;
+  const rawTodosLosIngresos = datosPreloaded?.ingresos ?? grafoLiveFallback?.ingresosArr ?? EMPTY_INGRESOS_GRAFO;
+  const rawTodasLasNotas = datosPreloaded?.notas ?? grafoLiveFallback?.notasArr ?? EMPTY_NOTAS_GRAFO;
+
+  // Limpieza de timers y sincronización real del estado fullscreen (Escape)
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      if (hideTimerRef.current) {
+        clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const todosLosProyectos = useMemo(
     () => deduplicarPorCodigoCanonico((rawTodosLosProyectos ?? []).filter((p) => !estaOculto(p.id) && !estaOculto(p.codigo_legado))),
@@ -1331,7 +1387,7 @@ export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, o
     <div
       ref={containerRef}
       className={`flex flex-col w-full rounded-2xl overflow-hidden border border-slate-800 bg-[#040711] shadow-cobalt-3 transition-colors duration-150 relative ${
-        isFullscreen ? 'h-screen fixed inset-0 z-[10000]' : 'h-full min-h-[460px]'
+        isFullscreen ? 'h-dvh fixed inset-0 z-[10000]' : 'h-full min-h-[460px]'
       }`}
     >
       {/* Barra de Control y Métricas Superiores */}
@@ -1693,7 +1749,7 @@ export const GrafoWBS: React.FC<GrafoWBSProps> = ({ proyectoId, hitosExternos, o
           fitView
           minZoom={0.15}
           maxZoom={1.8}
-          proOptions={{ hideAttribution: true }}
+          proOptions={REACTFLOW_PRO_OPTIONS}
           className="bg-[#040711]"
         >
           <Background color="#1e293b" gap={24} size={1.5} />

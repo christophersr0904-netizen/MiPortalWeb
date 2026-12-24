@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Sparkles,
   WifiOff,
@@ -173,12 +173,20 @@ export const PanelValidacionArquitectoIA: React.FC<PanelValidacionArquitectoIAPr
     onChangePropuesta({ ...propuesta, gastos_estimados: gastosActualizados });
   };
 
+  const applyLockRef = useRef(false);
+
   const handleAplicar = () => {
-    const hitosNormalizados = normalizarPesosPaquetesWP(propuesta.hitos, true);
-    onAplicar({
-      ...propuesta,
-      hitos: hitosNormalizados
-    });
+    if (applyLockRef.current) return;
+    applyLockRef.current = true;
+    try {
+      const hitosNormalizados = normalizarPesosPaquetesWP(propuesta.hitos, true);
+      onAplicar({
+        ...propuesta,
+        hitos: hitosNormalizados
+      });
+    } finally {
+      applyLockRef.current = false;
+    }
   };
 
   return (
@@ -350,13 +358,17 @@ export const PanelValidacionArquitectoIA: React.FC<PanelValidacionArquitectoIAPr
                                 min={0}
                                 step="any"
                                 value={hito.presupuesto_asignado}
-                                onChange={(e) =>
+                                onKeyDown={(e) => {
+                                  if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                                }}
+                                onChange={(e) => {
+                                  const parsed = Number(e.target.value);
                                   actualizarCampoHito(
                                     hito.id_temp,
                                     'presupuesto_asignado',
-                                    Number(e.target.value)
-                                  )
-                                }
+                                    Number.isFinite(parsed) ? Math.max(0, parsed) : 0
+                                  );
+                                }}
                                 aria-label={`Presupuesto para ${hito.nombre_elemento}`}
                                 className="w-20 bg-transparent text-right text-slate-100 focus:outline-none"
                               />

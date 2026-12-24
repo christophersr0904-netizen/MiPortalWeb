@@ -17,6 +17,8 @@ import type {
   TareaRecord,
   SubtareaPaso,
   GastoRecord,
+  IngresoRecord,
+  MetaPlanRecord,
   DecisionTradeOffRecord,
   RiesgoProyectoRecord,
   ProyectoRelacionRecord,
@@ -41,6 +43,15 @@ export interface ResultadoEliminacionCascadaProyecto {
   };
 }
 
+function clampFiniteNonNegative(val: unknown, fallback: number, max: number): number {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.min(max, Math.max(0, n)) : fallback;
+}
+
+function formatearErrorLog(err: unknown): unknown {
+  return import.meta.env.DEV ? err : err instanceof Error ? err.message : 'Error interno';
+}
+
 /**
  * Crea un nuevo proyecto en Dexie y programa su sincronización.
  */
@@ -58,11 +69,11 @@ export async function crearProyecto(datos: Partial<ProyectoRecord>): Promise<Pro
     arquetipo_proyecto: datos.arquetipo_proyecto || '1_Infraestructura',
     estado_proyecto: datos.estado_proyecto || '01_Ideacion',
     health_status: datos.health_status || 'Verde',
-    avance_real_pct: datos.avance_real_pct ?? 0,
+    avance_real_pct: clampFiniteNonNegative(datos.avance_real_pct, 0, 100),
     moneda_base: datos.moneda_base || 'PEN',
-    presupuesto_tope: Number(datos.presupuesto_tope) || 0,
-    costo_ejecutado_real_pen: Number(datos.costo_ejecutado_real_pen) || 0,
-    costo_ejecutado_real_usd: Number(datos.costo_ejecutado_real_usd) || 0,
+    presupuesto_tope: clampFiniteNonNegative(datos.presupuesto_tope, 0, 1000000000),
+    costo_ejecutado_real_pen: clampFiniteNonNegative(datos.costo_ejecutado_real_pen, 0, 1000000000),
+    costo_ejecutado_real_usd: clampFiniteNonNegative(datos.costo_ejecutado_real_usd, 0, 1000000000),
     north_star_okr: datos.north_star_okr || '',
     criterios_aceptacion_dod: datos.criterios_aceptacion_dod || '',
     updated_at: nowIso,
@@ -72,7 +83,7 @@ export async function crearProyecto(datos: Partial<ProyectoRecord>): Promise<Pro
   await db.proyectos.put(payload);
 
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[proyectosService] Error en syncManager.syncPendingRecords tras crear proyecto:', err);
+    console.warn('[proyectosService] Error en syncManager.syncPendingRecords tras crear proyecto:', formatearErrorLog(err));
   });
 
   return payload;
@@ -95,7 +106,7 @@ export async function actualizarProyecto(id: string, cambios: Partial<ProyectoRe
   await db.proyectos.update(id, updates);
 
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[proyectosService] Error en syncManager.syncPendingRecords tras actualizar proyecto:', err);
+    console.warn('[proyectosService] Error en syncManager.syncPendingRecords tras actualizar proyecto:', formatearErrorLog(err));
   });
 
   return { ...actual, ...updates };
@@ -156,7 +167,7 @@ export async function eliminarProyecto(
     const gastosProy = await db.gastos.where('id_proyecto').anyOf(proyRefs).toArray();
     gastosProy.forEach((g) => mapaGastos.set(g.id, g));
   } catch (err) {
-    console.warn('[proyectosService] Error al consultar gastos por id_proyecto en eliminación:', err);
+    console.warn('[proyectosService] Error al consultar gastos por id_proyecto en eliminación:', formatearErrorLog(err));
   }
 
   if (proyRefs.length > 0 || tareaRefs.length > 0 || hitoRefs.length > 0) {
@@ -167,7 +178,7 @@ export async function eliminarProyecto(
         .toArray();
       gastosOrigen.forEach((g) => mapaGastos.set(g.id, g));
     } catch (err) {
-      console.warn('[proyectosService] Error al consultar gastos por id_origen_vinculado en eliminación:', err);
+      console.warn('[proyectosService] Error al consultar gastos por id_origen_vinculado en eliminación:', formatearErrorLog(err));
     }
   }
   const gastosAEliminar = Array.from(mapaGastos.values());
@@ -216,6 +227,35 @@ export async function eliminarProyecto(
     vinculosTareasAEliminar = [];
   }
 
+  // 4.3 Obtener metas/planes e ingresos vinculados para desvincular sin borrar (REQ-PORTAFOLIO-14)
+  let metasADesvincular: MetaPlanRecord[] = [];
+  try {
+    if (db.metas_planes && typeof db.metas_planes.toArray === 'function') {
+      const todasMetas = await db.metas_planes.toArray();
+      metasADesvincular = todasMetas.filter(
+        (m) => Boolean(m.proyecto_id) && proyRefs.includes(String(m.proyecto_id))
+      );
+    }
+  } catch {
+    metasADesvincular = [];
+  }
+
+  let ingresosADesvincular: IngresoRecord[] = [];
+  try {
+    if (db.ingresos && typeof db.ingresos.toArray === 'function') {
+      const todosIngresos = await db.ingresos.toArray();
+      ingresosADesvincular = todosIngresos.filter(
+        (i) =>
+          (Boolean(i.id_proyecto) && proyRefs.includes(String(i.id_proyecto))) ||
+          (Boolean(i.id_origen_vinculado) && proyRefs.includes(String(i.id_origen_vinculado)))
+      );
+    }
+  } catch {
+    ingresosADesvincular = [];
+  }
+
+  const nowIso = new Date().toISOString();
+
   // 5. Ejecutar eliminación atómica en Dexie con registro exhaustivo de lápidas
   const tablasTransaccion: Array<Table<unknown, string>> = [
     db.proyectos as unknown as Table<unknown, string>,
@@ -230,8 +270,29 @@ export async function eliminarProyecto(
   if (db.riesgos_proyecto) tablasTransaccion.push(db.riesgos_proyecto as unknown as Table<unknown, string>);
   if (db.proyectos_relaciones) tablasTransaccion.push(db.proyectos_relaciones as unknown as Table<unknown, string>);
   if (db.tareas_proyectos_vinculos) tablasTransaccion.push(db.tareas_proyectos_vinculos as unknown as Table<unknown, string>);
+  if (db.metas_planes) tablasTransaccion.push(db.metas_planes as unknown as Table<unknown, string>);
+  if (db.ingresos) tablasTransaccion.push(db.ingresos as unknown as Table<unknown, string>);
 
   await db.transaction('rw', tablasTransaccion, async () => {
+    // 5.0. Desvincular metas_planes e ingresos sin borrarlos (ON DELETE SET NULL local)
+    for (const meta of metasADesvincular) {
+      await db.metas_planes.update(meta.id, {
+        proyecto_id: undefined,
+        updated_at: nowIso,
+        version: (meta.version || 1) + 1,
+        sync_status: 'pending'
+      });
+    }
+    for (const ing of ingresosADesvincular) {
+      await db.ingresos.update(ing.id, {
+        id_proyecto: undefined,
+        id_origen_vinculado: undefined,
+        updated_at: nowIso,
+        version: (ing.version || 1) + 1,
+        sync_status: 'pending'
+      });
+    }
+
     // 5.1. Subtareas
     for (const sub of subtareas) {
       await registrarTombstone('subtareas_pasos', sub.id);
@@ -292,7 +353,7 @@ export async function eliminarProyecto(
 
   // 6. Propagar inmediatamente hacia Supabase
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[proyectosService] Error en syncPendingRecords tras eliminación en cascada:', err);
+    console.warn('[proyectosService] Error en syncPendingRecords tras eliminación en cascada:', formatearErrorLog(err));
   });
 
   return {
@@ -342,13 +403,40 @@ export async function eliminarHitoWBS(hitoId: string): Promise<ResultadoEliminac
     tareasAsociadas = [];
   }
 
+  // 1.1 Obtener hitos dependientes y gastos vinculados por origen al hito (REQ-PORTAFOLIO-14)
+  let hitosDependientes: HitoWbsRecord[] = [];
+  try {
+    const allHitos = await db.hitos_wbs.toArray();
+    hitosDependientes = allHitos.filter(
+      (h) =>
+        h.id !== hitoId &&
+        Boolean(h.dependencia_hito_id) &&
+        hitoRefs.includes(String(h.dependencia_hito_id))
+    );
+  } catch {
+    hitosDependientes = [];
+  }
+
+  let gastosConOrigenHito: GastoRecord[] = [];
+  try {
+    if (db.gastos && typeof db.gastos.toArray === 'function') {
+      const allGastos = await db.gastos.toArray();
+      gastosConOrigenHito = allGastos.filter(
+        (g) => Boolean(g.id_origen_vinculado) && hitoRefs.includes(String(g.id_origen_vinculado))
+      );
+    }
+  } catch {
+    gastosConOrigenHito = [];
+  }
+
   // 2. Transacción atómica
-  const tablasTransaccion = [
-    db.hitos_wbs,
-    db.tareas,
-    db.tombstones
+  const tablasTransaccion: Array<Table<unknown, string>> = [
+    db.hitos_wbs as unknown as Table<unknown, string>,
+    db.tareas as unknown as Table<unknown, string>,
+    db.tombstones as unknown as Table<unknown, string>
   ];
-  if (db.sync_deletions) tablasTransaccion.push(db.sync_deletions);
+  if (db.sync_deletions) tablasTransaccion.push(db.sync_deletions as unknown as Table<unknown, string>);
+  if (db.gastos) tablasTransaccion.push(db.gastos as unknown as Table<unknown, string>);
 
   const nowIso = new Date().toISOString();
 
@@ -358,6 +446,27 @@ export async function eliminarHitoWBS(hitoId: string): Promise<ResultadoEliminac
       await db.tareas.update(tarea.id, {
         hito_codigo: undefined,
         hito_id: undefined,
+        version: (tarea.version || 1) + 1,
+        updated_at: nowIso,
+        sync_status: 'pending'
+      });
+    }
+
+    // 2.1b Limpiar dependencias huérfanas en otros hitos WBS
+    for (const hDep of hitosDependientes) {
+      await db.hitos_wbs.update(hDep.id, {
+        dependencia_hito_id: undefined,
+        version: (hDep.version || 1) + 1,
+        updated_at: nowIso,
+        sync_status: 'pending'
+      });
+    }
+
+    // 2.1c Limpiar id_origen_vinculado en gastos que apuntaban a este hito
+    for (const g of gastosConOrigenHito) {
+      await db.gastos.update(g.id, {
+        id_origen_vinculado: undefined,
+        version: (g.version || 1) + 1,
         updated_at: nowIso,
         sync_status: 'pending'
       });
@@ -377,7 +486,7 @@ export async function eliminarHitoWBS(hitoId: string): Promise<ResultadoEliminac
 
   // 3. Propagar inmediatamente hacia Supabase
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[proyectosService] Error en syncPendingRecords tras eliminar hito WBS:', err);
+    console.warn('[proyectosService] Error en syncPendingRecords tras eliminar hito WBS:', formatearErrorLog(err));
   });
 
   return {

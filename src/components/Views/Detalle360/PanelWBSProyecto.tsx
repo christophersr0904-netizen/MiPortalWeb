@@ -9,7 +9,7 @@
  * ============================================================================
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { CollapsibleMotion } from '../../UI/CollapsibleMotion';
 import {
   Layers,
@@ -48,7 +48,7 @@ import type {
   GastoRecord,
   SubtareaPaso
 } from '../../../types';
-import { GrafoWBS } from '../../WBS/GrafoWBS';
+import { GrafoWBS, type GrafoWBSPreloadedData } from '../../WBS/GrafoWBS';
 import { ModalDoDAdvertencia } from '../../Modals/ModalDoDAdvertencia';
 import { calcularDesfaseDias, clasificarDesfase } from '../../../utils/metricasEjecucionHelpers';
 import { validarDoDSubtareas } from '../../../utils/entityNormalizer';
@@ -82,6 +82,7 @@ export interface PanelWBSProyectoProps {
   tareasGenerales: TareaRecord[];
   gastosGenerales: GastoRecord[];
   tareasCompartidasMap?: Map<string, string>;
+  datosGrafoPreloaded?: GrafoWBSPreloadedData;
   onIniciarPomodoro?: (tarea: TareaRecord) => void;
   pomodoroTareaActivaId?: string | null;
   pomodoroEnEjecucion?: boolean;
@@ -114,6 +115,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
   tareasGenerales,
   gastosGenerales,
   tareasCompartidasMap,
+  datosGrafoPreloaded,
   onIniciarPomodoro,
   pomodoroTareaActivaId,
   pomodoroEnEjecucion,
@@ -209,6 +211,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
     await db.hitos_wbs.update(hito.id, {
       estado: nuevoEstado,
       fecha_real_fin: nuevoEstado === '03_Completado' ? hoyLocal : undefined,
+      version: (hito.version || 1) + 1,
       updated_at: nowIso,
       sync_status: 'pending'
     });
@@ -226,6 +229,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
     await db.tareas.update(t.id, {
       estado_tarea: nuevoEstado,
       fecha_completado: esCompletar ? formatFechaIsoLocal(new Date()) : '',
+      version: (t.version || 1) + 1,
       updated_at: nowIso,
       sync_status: 'pending'
     });
@@ -272,12 +276,25 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
     }
   });
 
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
   const handleNodoGrafoClick = (tipo: string, id: string, hitoPadreId?: string) => {
     if (hitoPadreId) {
       setHitosExpandidos((prev) => ({ ...prev, [hitoPadreId]: true }));
     }
 
-    setTimeout(() => {
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+
+    scrollTimerRef.current = setTimeout(() => {
       const targetId = tipo.includes('tarea') ? `wbs-tarea-${id}` : `wbs-nodo-${id}`;
       let elem = document.getElementById(targetId);
       if (!elem) {
@@ -286,7 +303,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
       if (elem) {
         elem.scrollIntoView({ behavior: 'smooth', block: 'center' });
         setElementoResaltadoId(id);
-        setTimeout(() => setElementoResaltadoId(null), 1800);
+        highlightTimerRef.current = setTimeout(() => setElementoResaltadoId(null), 1800);
       }
     }, 60);
   };
@@ -330,6 +347,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
         <GrafoWBS
           proyectoId={proyectoActivo.codigo_legado || proyectoActivo.id}
           hitosExternos={hitosProyecto}
+          datosPreloaded={datosGrafoPreloaded}
           onNodoClick={handleNodoGrafoClick}
         />
       </div>
@@ -362,7 +380,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
           <button
             type="button"
             onClick={() => onAbrirModalCrearHitoFase('Fase General')}
-            className="h-9 px-3.5 rounded-xl border border-sky-500/40 bg-[#0D1526] hover:bg-sky-500/15 text-sky-300 text-xs font-semibold flex items-center gap-2 shadow-[0_0_12px_rgba(56,189,248,0.12)] transition-[transform,colors] duration-150 active:scale-95 cursor-pointer"
+            className="h-9 min-h-[44px] sm:min-h-[36px] px-3.5 rounded-xl border border-sky-500/40 bg-[#0D1526] hover:bg-sky-500/15 text-sky-300 text-xs font-semibold flex items-center gap-2 shadow-[0_0_12px_rgba(56,189,248,0.12)] transition-[transform,color,background-color,border-color] duration-150 active:scale-95 cursor-pointer"
           >
             <Milestone className="w-3.5 h-3.5 text-sky-300" strokeWidth={1.75} />
             <span>Nuevo Hito / Entregable</span>
@@ -438,7 +456,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                       <button
                         type="button"
                         onClick={() => onAbrirModalCrearHitoFase(fase.nombre)}
-                        className="h-8 px-3 rounded-lg border border-sky-500/35 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 text-xs font-semibold flex items-center gap-1.5 transition-[transform,colors] duration-150 active:scale-95 cursor-pointer"
+                        className="min-h-[36px] sm:min-h-[32px] h-8 px-3 rounded-lg border border-sky-500/35 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 text-xs font-semibold flex items-center gap-1.5 transition-[transform,color,background-color,border-color] duration-150 active:scale-95 cursor-pointer"
                         title={`Añadir Hito o Paquete de Trabajo en ${fase.nombre}`}
                       >
                         <Plus className="w-3.5 h-3.5 text-sky-300" strokeWidth={2} />
@@ -631,7 +649,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => onCrearTareaHito(hitoIdKey)}
-                                    className="h-8 px-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-[11px] font-bold flex items-center gap-1 transition-[transform,colors] duration-150 active:scale-95 cursor-pointer"
+                                    className="min-h-[36px] sm:min-h-[32px] h-8 px-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-[11px] font-bold flex items-center gap-1 transition-[transform,color,background-color,border-color] duration-150 active:scale-95 cursor-pointer"
                                     title="Crear tarea en este paquete"
                                   >
                                     <Plus className="w-3.5 h-3.5 text-slate-950" strokeWidth={2.2} />
@@ -970,7 +988,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                         {gastosPopoverTareaId === t.id && (
                                                           <div
                                                             onClick={(e) => e.stopPropagation()}
-                                                            className="motion-ios-popover absolute left-0 bottom-full mb-1.5 z-40 w-56 max-w-[calc(100vw-48px)] p-2.5 rounded-xl bg-[#0D1526] border border-slate-700/80 shadow-2xl space-y-1 text-left"
+                                                            className="motion-ios-popover absolute left-0 bottom-full mb-1.5 z-40 w-56 max-w-[calc(100vw-48px)] p-2.5 rounded-xl bg-[#0D1526] border border-slate-700/80 shadow-cobalt-3 space-y-1 text-left"
                                                           >
                                                             <div className="text-[9.5px] font-bold text-slate-400 uppercase tracking-wider pb-1 border-b border-slate-800 flex items-center justify-between">
                                                               <span>Gastos ({gastosDeEstaTarea.length})</span>
@@ -1055,6 +1073,7 @@ export const PanelWBSProyecto: React.FC<PanelWBSProyectoProps> = ({
                                                               e.stopPropagation();
                                                               await db.subtareas_pasos.update(paso.id, {
                                                                 completado: !paso.completado,
+                                                                version: (paso.version || 1) + 1,
                                                                 updated_at: new Date().toISOString(),
                                                                 sync_status: 'pending'
                                                               });
