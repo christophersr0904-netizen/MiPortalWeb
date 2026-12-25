@@ -161,3 +161,42 @@ export function generarClaveOcurrencia(recurrenciaId: string, fechaIso: string):
   const fechaNorm = (fechaIso || '').trim().split('T')[0];
   return `${recNorm}::${fechaNorm}`;
 }
+
+/**
+ * REQ-FINANZAS-12: Deriva un UUID v5 sintácticamente válido y 100% determinístico
+ * a partir de `(recurrenciaId, fechaOcurrenciaIso)` sin depender de `crypto.subtle`
+ * ni `crypto.randomUUID()` (compatible con HTTP móvil y entornos offline).
+ */
+export function generarUuidDeterministicoRecurrencia(
+  recurrenciaId: string,
+  fechaOcurrenciaIso: string
+): string {
+  const clave = generarClaveOcurrencia(recurrenciaId, fechaOcurrenciaIso);
+  const seeds = [0x811c9dc5, 0x9e3779b1, 0x85ebca77, 0xc2b2ae3d];
+  const bytes = new Uint8Array(16);
+
+  for (let s = 0; s < 4; s++) {
+    let h = seeds[s] >>> 0;
+    for (let i = 0; i < clave.length; i++) {
+      h ^= clave.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    h ^= h >>> 16;
+    h = Math.imul(h, 0x85ebca6b) >>> 0;
+    h ^= h >>> 13;
+    h = Math.imul(h, 0xc2b2ae35) >>> 0;
+    h ^= h >>> 16;
+
+    bytes[s * 4 + 0] = (h >>> 24) & 0xff;
+    bytes[s * 4 + 1] = (h >>> 16) & 0xff;
+    bytes[s * 4 + 2] = (h >>> 8) & 0xff;
+    bytes[s * 4 + 3] = h & 0xff;
+  }
+
+  // Versión 5 (0101xxxx) y variante RFC 4122 (10xxxxxx)
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}

@@ -127,7 +127,8 @@ export function generarEventosTarjetasEnRango({
         cicloInicio,
         fechaCorte,
         tcUsd,
-        tcEur
+        tcEur,
+        fechaPago
       );
       const montoEst = estadoCiclo.totalAPagar;
       const montoTexto = montoEst > 0 ? ` · ${simbolo} ${montoEst.toFixed(2)}` : '';

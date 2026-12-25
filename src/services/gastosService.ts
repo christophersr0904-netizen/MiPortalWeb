@@ -24,14 +24,23 @@ export interface ResultadoOperacionGasto {
 }
 
 export async function crearGastoDetallado(
-  datos: Partial<GastoRecord> & { hora_inicio?: string }
+  datos: Partial<GastoRecord> & { hora_inicio?: string; idOverride?: string }
 ): Promise<ResultadoOperacionGasto> {
   const nowIso = new Date().toISOString();
   const codigoLegado = datos.codigo_legado || (await generarCodigoCorrelativoSeguro(db.gastos, 'GAS', 3));
-  const idFinal = datos.id || generateSafeUUID();
+  const idFinal = datos.idOverride || datos.id || generateSafeUUID();
   const estadoPagoNorm = (datos.estado_pago || 'PAGADO').toUpperCase();
   const esPagado = estadoPagoNorm === 'PAGADO';
   const fechaReal = datos.fecha_ejecucion_real || (esPagado ? (datos.fecha_gasto || formatFechaIsoLocal(new Date())) : undefined);
+
+  const montoOrigRaw = Number(datos.monto_original);
+  const montoOrigSeguro = Number.isFinite(montoOrigRaw) && montoOrigRaw >= 0 ? Math.min(999_999_999_999.99, montoOrigRaw) : 0;
+  const tcRaw = Number(datos.tipo_cambio);
+  const tcSeguro = Number.isFinite(tcRaw) && tcRaw > 0 ? Math.min(999_999.9999, tcRaw) : 1.0;
+  const montoPenRaw = Number(datos.monto_pen);
+  const montoPenSeguro = Number.isFinite(montoPenRaw) && montoPenRaw >= 0
+    ? Math.min(999_999_999_999.99, montoPenRaw)
+    : Number((montoOrigSeguro * ((datos.moneda_original || 'PEN') === 'PEN' ? 1 : tcSeguro)).toFixed(2));
 
   const payload: GastoRecord = {
     id: idFinal,
@@ -50,13 +59,14 @@ export async function crearGastoDetallado(
     fecha_ejecucion_real: fechaReal,
     descripcion_gasto: (datos.descripcion_gasto || 'Gasto').trim(),
     moneda_original: datos.moneda_original || 'PEN',
-    monto_original: Math.max(0, Number(datos.monto_original) || 0),
-    tipo_cambio: Number(datos.tipo_cambio) || 1.0,
-    monto_pen: Math.max(0, Number(datos.monto_pen) || 0),
+    monto_original: montoOrigSeguro,
+    tipo_cambio: tcSeguro,
+    monto_pen: montoPenSeguro,
     metodo_pago: datos.metodo_pago || 'Efectivo',
     estado_pago: datos.estado_pago || 'PAGADO',
     agendar_calendar: datos.agendar_calendar,
     agendado_calendar: datos.agendado_calendar || (datos.agendar_calendar !== false ? 'Sí' : 'No'),
+    version: Math.max(1, Number(datos.version) || 1),
     updated_at: nowIso,
     sync_status: 'pending'
   };
@@ -73,7 +83,7 @@ export async function crearGastoDetallado(
       },
       'UPSERT'
     ).catch((err) => {
-      console.warn('[gastosService] Error al sincronizar gasto con Google Calendar:', err);
+      if (import.meta.env.DEV) console.warn('[gastosService] Error al sincronizar gasto con Google Calendar:', err);
       return undefined;
     });
     if (calendarResult?.eventId) {
@@ -82,7 +92,7 @@ export async function crearGastoDetallado(
   }
 
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[gastosService] Error en syncManager.syncPendingRecords tras crear gasto:', err);
+    if (import.meta.env.DEV) console.warn('[gastosService] Error en syncManager.syncPendingRecords tras crear gasto:', err);
   });
 
   return { gasto: payload, calendarResult };
@@ -104,6 +114,7 @@ export async function actualizarGasto(
 
   const updates: Partial<GastoRecord> = {
     ...cambios,
+    version: (actual?.version || 1) + 1,
     updated_at: nowIso,
     sync_status: 'pending'
   };
@@ -141,12 +152,12 @@ export async function actualizarGasto(
       },
       'UPSERT'
     ).catch((err) => {
-      console.warn('[gastosService] Error al sincronizar actualización de gasto con Google Calendar:', err);
+      if (import.meta.env.DEV) console.warn('[gastosService] Error al sincronizar actualización de gasto con Google Calendar:', err);
     });
   }
 
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[gastosService] Error en syncManager.syncPendingRecords tras actualizar gasto:', err);
+    if (import.meta.env.DEV) console.warn('[gastosService] Error en syncManager.syncPendingRecords tras actualizar gasto:', err);
   });
 
   return actualizado;
@@ -159,12 +170,12 @@ export async function eliminarGasto(id: string): Promise<boolean> {
 
   if (actual) {
     sincronizarGastoCalendar(actual, 'DELETE').catch((err) => {
-      console.warn('[gastosService] Error al eliminar gasto en Google Calendar:', err);
+      if (import.meta.env.DEV) console.warn('[gastosService] Error al eliminar gasto en Google Calendar:', err);
     });
   }
 
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[gastosService] Error en syncManager.syncPendingRecords tras eliminar gasto:', err);
+    if (import.meta.env.DEV) console.warn('[gastosService] Error en syncManager.syncPendingRecords tras eliminar gasto:', err);
   });
 
   return true;

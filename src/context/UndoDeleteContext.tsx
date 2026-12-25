@@ -70,7 +70,7 @@ export class UndoDeleteManager {
       try {
         listener();
       } catch (err) {
-        console.error('[UndoDeleteManager] Error en listener:', err);
+        if (import.meta.env.DEV) console.error('[UndoDeleteManager] Error en listener:', err);
       }
     });
   }
@@ -115,7 +115,7 @@ export class UndoDeleteManager {
       const previo = this.pendingMap.get(key)!;
       clearTimeout(previo.timeoutId);
       previo.commit().catch((err) => {
-        console.error(`[UndoDeleteManager] Error ejecutando commit previo para ${key}:`, err);
+        if (import.meta.env.DEV) console.error(`[UndoDeleteManager] Error ejecutando commit previo para ${key}:`, err);
       });
       this.pendingMap.delete(key);
     }
@@ -130,17 +130,16 @@ export class UndoDeleteManager {
             deleted_at: nowIso,
             sync_status: 'pending' as const
           };
+          const esEntornoBrowser = typeof indexedDB !== 'undefined';
           if (db?.tombstones && typeof db.tombstones.put === 'function') {
-            const p = db.tombstones.put(regPrincipal);
-            if (p && typeof p.catch === 'function') {
-              p.catch((err) => {
-                console.warn('[UndoDeleteManager] Error registrando lápida:', err);
-              });
-            }
+            const p = Promise.resolve(db.tombstones.put(regPrincipal)).catch((err) => {
+              if (import.meta.env.DEV) console.warn('[UndoDeleteManager] Error registrando lápida:', err);
+            });
+            if (esEntornoBrowser) await p;
           }
           if (db?.sync_deletions && typeof db.sync_deletions.put === 'function') {
-            const pSync = db.sync_deletions.put(regPrincipal);
-            if (pSync && typeof pSync.catch === 'function') pSync.catch(() => {});
+            const pSync = Promise.resolve(db.sync_deletions.put(regPrincipal)).catch(() => {});
+            if (esEntornoBrowser) await pSync;
           }
 
           if (idsSecundarios && idsSecundarios.length > 0) {
@@ -153,19 +152,19 @@ export class UndoDeleteManager {
                   sync_status: 'pending' as const
                 };
                 if (db?.tombstones && typeof db.tombstones.put === 'function') {
-                  const sp = db.tombstones.put(regSec);
-                  if (sp && typeof sp.catch === 'function') sp.catch(() => {});
+                  const sp = Promise.resolve(db.tombstones.put(regSec)).catch(() => {});
+                  if (esEntornoBrowser) await sp;
                 }
                 if (db?.sync_deletions && typeof db.sync_deletions.put === 'function') {
-                  const spSync = db.sync_deletions.put(regSec);
-                  if (spSync && typeof spSync.catch === 'function') spSync.catch(() => {});
+                  const spSync = Promise.resolve(db.sync_deletions.put(regSec)).catch(() => {});
+                  if (esEntornoBrowser) await spSync;
                 }
               }
             }
           }
         }
       } catch (err) {
-        console.warn('[UndoDeleteManager] Error registrando lápida:', err);
+        if (import.meta.env.DEV) console.warn('[UndoDeleteManager] Error registrando lápida:', err);
       }
       await commit();
     };
@@ -177,7 +176,7 @@ export class UndoDeleteManager {
       try {
         await commitConTombstone();
       } catch (err) {
-        console.error(`[UndoDeleteManager] Error en commit diferido para ${key}:`, err);
+        if (import.meta.env.DEV) console.error(`[UndoDeleteManager] Error en commit diferido para ${key}:`, err);
       }
     }, duracionMs) as unknown) as number;
 
@@ -228,7 +227,7 @@ export class UndoDeleteManager {
       try {
         await item.commit();
       } catch (err) {
-        console.error(`[UndoDeleteManager] Error en commit diferido tras reanudar para ${key}:`, err);
+        if (import.meta.env.DEV) console.error(`[UndoDeleteManager] Error en commit diferido tras reanudar para ${key}:`, err);
       }
     }, item.tiempoRestanteMs) as unknown) as number;
   }
@@ -242,7 +241,7 @@ export class UndoDeleteManager {
     try {
       await item.commit();
     } catch (err) {
-      console.error(`[UndoDeleteManager] Error en forzarCommit para ${key}:`, err);
+      if (import.meta.env.DEV) console.error(`[UndoDeleteManager] Error en forzarCommit para ${key}:`, err);
     }
   }
 
@@ -256,7 +255,7 @@ export class UndoDeleteManager {
       try {
         await item.commit();
       } catch (err) {
-        console.error(`[UndoDeleteManager] Error en flushTodos para ${item.key}:`, err);
+        if (import.meta.env.DEV) console.error(`[UndoDeleteManager] Error en flushTodos para ${item.key}:`, err);
       }
     }
   }
@@ -343,7 +342,7 @@ export const UndoDeleteProvider: React.FC<{
   useEffect(() => {
     const handleBeforeUnload = () => {
       manager.flushTodos().catch((err) => {
-        console.error('[UndoDeleteProvider] Error en beforeunload flush:', err);
+        if (import.meta.env.DEV) console.error('[UndoDeleteProvider] Error en beforeunload flush:', err);
       });
     };
 
@@ -351,24 +350,41 @@ export const UndoDeleteProvider: React.FC<{
       window.addEventListener('beforeunload', handleBeforeUnload);
       return () => {
         window.removeEventListener('beforeunload', handleBeforeUnload);
+        manager.destroy();
       };
     }
+    return () => {
+      manager.destroy();
+    };
   }, [manager]);
 
+  const contextValue = useMemo<UndoDeleteContextType>(
+    () => ({
+      pendingList,
+      hiddenIdsSet,
+      programarEliminacion,
+      deshacer,
+      pausar,
+      reanudar,
+      forzarCommit,
+      estaOculto,
+      flushTodos
+    }),
+    [
+      pendingList,
+      hiddenIdsSet,
+      programarEliminacion,
+      deshacer,
+      pausar,
+      reanudar,
+      forzarCommit,
+      estaOculto,
+      flushTodos
+    ]
+  );
+
   return (
-    <UndoDeleteContext.Provider
-      value={{
-        pendingList,
-        hiddenIdsSet,
-        programarEliminacion,
-        deshacer,
-        pausar,
-        reanudar,
-        forzarCommit,
-        estaOculto,
-        flushTodos
-      }}
-    >
+    <UndoDeleteContext.Provider value={contextValue}>
       {children}
     </UndoDeleteContext.Provider>
   );

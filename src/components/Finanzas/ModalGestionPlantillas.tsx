@@ -8,9 +8,10 @@
  * ============================================================================
  */
 
-import React, { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, Plus, Trash2, Pencil, Save, RotateCcw, Zap } from 'lucide-react';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
+import { generateSafeUUID } from '../../utils/uuidGenerator';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import {
   DEFAULT_PLANTILLAS_GASTO,
@@ -58,6 +59,29 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
   const [montoStr, setMontoStr] = useState('');
   const [icono, setIcono] = useState('Zap');
   const [guardando, setGuardando] = useState(false);
+  const submittingRef = useRef(false);
+  const [confirmEliminarId, setConfirmEliminarId] = useState<string | null>(null);
+  const [confirmRestablecer, setConfirmRestablecer] = useState(false);
+  const confirmTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (confirmTimerRef.current !== null) {
+        window.clearTimeout(confirmTimerRef.current);
+      }
+    };
+  }, []);
+
+  const programarResetConfirm = () => {
+    if (confirmTimerRef.current !== null) {
+      window.clearTimeout(confirmTimerRef.current);
+    }
+    confirmTimerRef.current = window.setTimeout(() => {
+      setConfirmEliminarId(null);
+      setConfirmRestablecer(false);
+      confirmTimerRef.current = null;
+    }, 4000);
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -70,12 +94,15 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
     setMontoStr('');
     setIcono('Zap');
     setGuardando(false);
+    setConfirmEliminarId(null);
+    setConfirmRestablecer(false);
   }, [isOpen, plantillas]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -84,8 +111,6 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
 
   const limpiarForm = () => {
     setEditId(null);
@@ -110,6 +135,7 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
   const handleEliminarItem = (id: string) => {
     setLista((prev) => prev.filter((p) => p.id !== id).map((p, idx) => ({ ...p, orden: idx + 1 })));
     if (editId === id) limpiarForm();
+    setConfirmEliminarId(null);
   };
 
   const handleAgregarOActualizar = () => {
@@ -139,7 +165,7 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
       );
     } else {
       const nueva: PlantillaGastoRapido = {
-        id: `tpl-${Date.now()}`,
+        id: generateSafeUUID(),
         nombre: nombreLimpio,
         categoria_gasto: categoria,
         metodo_pago: metodo,
@@ -154,7 +180,8 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
   };
 
   const handlePersistir = async () => {
-    if (guardando) return;
+    if (submittingRef.current || guardando) return;
+    submittingRef.current = true;
     setGuardando(true);
     try {
       const finalLista = lista.length > 0 ? lista : DEFAULT_PLANTILLAS_GASTO.map((p) => ({ ...p }));
@@ -164,25 +191,21 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
     } catch {
       mostrarToastCobalt('Error al guardar plantillas rápidas.', 'error');
     } finally {
+      submittingRef.current = false;
       setGuardando(false);
     }
   };
 
-  return createPortal(
-    <div
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
       id="modal-gestion-plantillas-backdrop"
-      className="fixed inset-0 z-[10002] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      cardId="modal-gestion-plantillas-card"
+      ariaLabel="Gestionar plantillas rápidas de gasto"
+      backdropClassName="fixed inset-0 z-[10002] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      cardClassName="w-full max-w-lg max-h-[90dvh] flex flex-col bg-[#0D1526] border border-slate-800/80 rounded-t-3xl sm:rounded-2xl shadow-cobalt-3 overflow-hidden text-slate-100"
     >
-      <div
-        id="modal-gestion-plantillas-card"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Gestionar plantillas rápidas de gasto"
-        className="w-full max-w-lg max-h-[90dvh] flex flex-col bg-[#0D1526] border border-slate-800/80 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden text-slate-100"
-      >
         {/* Cabecera */}
         <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-800/60 bg-[#090D1A]">
           <div className="flex items-center gap-2.5">
@@ -229,14 +252,38 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
                   >
                     <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleEliminarItem(p.id)}
-                    aria-label={`Eliminar plantilla ${p.nombre}`}
-                    className="min-w-[40px] min-h-[40px] rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
+                  {confirmEliminarId === p.id ? (
+                    <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-rose-950/60 border border-rose-500/40">
+                      <span className="text-[10px] font-semibold text-rose-200 px-1">¿Quitar?</span>
+                      <button
+                        type="button"
+                        onClick={() => handleEliminarItem(p.id)}
+                        className="min-h-[32px] px-2 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold cursor-pointer"
+                      >
+                        Sí
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmEliminarId(null)}
+                        className="min-h-[32px] px-2 rounded-md text-slate-300 hover:bg-slate-800 text-[10px] font-semibold cursor-pointer"
+                      >
+                        No
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmRestablecer(false);
+                        setConfirmEliminarId(p.id);
+                        programarResetConfirm();
+                      }}
+                      aria-label={`Eliminar plantilla ${p.nombre}`}
+                      className="min-w-[40px] min-h-[40px] rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -253,13 +300,13 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
                 value={nombre}
                 onChange={(e) => setNombre(e.target.value)}
                 placeholder="Nombre (ej. Almuerzo, Cochera)"
-                className="min-h-[40px] px-3 rounded-lg bg-[#040711] border border-slate-800 text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500/60"
+                className="min-h-[40px] px-3 rounded-lg bg-[#040711] border border-slate-800 text-base sm:text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500/60"
               />
               <div className="flex items-center gap-1.5">
                 <select
                   value={moneda}
                   onChange={(e) => setMoneda(e.target.value as MonedaPlantilla)}
-                  className="min-h-[40px] px-2 rounded-lg bg-[#040711] border border-slate-800 text-slate-200 font-mono outline-none"
+                  className="min-h-[40px] px-2 rounded-lg bg-[#040711] border border-slate-800 text-base sm:text-xs text-slate-200 font-mono outline-none"
                 >
                   <option value="PEN">PEN</option>
                   <option value="USD">USD</option>
@@ -271,9 +318,12 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
                   min="0"
                   inputMode="decimal"
                   value={montoStr}
+                  onKeyDown={(e) => {
+                    if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                  }}
                   onChange={(e) => setMontoStr(e.target.value)}
                   placeholder="Monto opcional"
-                  className="flex-1 min-h-[40px] px-2.5 rounded-lg bg-[#040711] border border-slate-800 text-slate-100 placeholder-slate-500 font-mono tabular-nums outline-none focus:border-sky-500/60"
+                  className="flex-1 min-h-[40px] px-2.5 rounded-lg bg-[#040711] border border-slate-800 text-base sm:text-xs text-slate-100 placeholder-slate-500 font-mono tabular-nums outline-none focus:border-sky-500/60"
                 />
               </div>
             </div>
@@ -282,7 +332,7 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
               <select
                 value={categoria}
                 onChange={(e) => setCategoria(e.target.value)}
-                className="min-h-[40px] px-2.5 rounded-lg bg-[#040711] border border-slate-800 text-slate-200 outline-none"
+                className="min-h-[40px] px-2.5 rounded-lg bg-[#040711] border border-slate-800 text-base sm:text-xs text-slate-200 outline-none"
               >
                 {OPCIONES_CATEGORIA_GASTO_COBALT.map((op) => (
                   <option key={op.valor} value={op.valor} className="bg-[#0D1526]">
@@ -293,7 +343,7 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
               <select
                 value={metodo}
                 onChange={(e) => setMetodo(e.target.value)}
-                className="min-h-[40px] px-2.5 rounded-lg bg-[#040711] border border-slate-800 text-slate-200 outline-none"
+                className="min-h-[40px] px-2.5 rounded-lg bg-[#040711] border border-slate-800 text-base sm:text-xs text-slate-200 outline-none"
               >
                 {OPCIONES_METODO_PAGO_COBALT.map((op) => (
                   <option key={op.valor} value={op.valor} className="bg-[#0D1526]">
@@ -304,7 +354,7 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
               <select
                 value={icono}
                 onChange={(e) => setIcono(e.target.value)}
-                className="min-h-[40px] px-2.5 rounded-lg bg-[#040711] border border-slate-800 text-slate-200 outline-none"
+                className="min-h-[40px] px-2.5 rounded-lg bg-[#040711] border border-slate-800 text-base sm:text-xs text-slate-200 outline-none"
               >
                 {ICONOS_DISPONIBLES.map((ic) => (
                   <option key={ic.clave} value={ic.clave} className="bg-[#0D1526]">
@@ -338,14 +388,41 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
 
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-slate-800/60 bg-[#090D1A]">
-          <button
-            type="button"
-            onClick={() => setLista(DEFAULT_PLANTILLAS_GASTO.map((p) => ({ ...p })))}
-            className="min-h-[44px] px-3 rounded-xl text-xs text-slate-400 hover:text-slate-200 inline-flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
-            <span>Restablecer</span>
-          </button>
+          {confirmRestablecer ? (
+            <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-xl bg-amber-950/60 border border-amber-500/40">
+              <span className="text-[11px] font-semibold text-amber-200">¿Restablecer?</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setLista(DEFAULT_PLANTILLAS_GASTO.map((p) => ({ ...p })));
+                  setConfirmRestablecer(false);
+                }}
+                className="min-h-[36px] px-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
+              >
+                Sí
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmRestablecer(false)}
+                className="min-h-[36px] px-2.5 rounded-lg text-slate-300 hover:bg-slate-800 text-xs font-semibold cursor-pointer"
+              >
+                No
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmEliminarId(null);
+                setConfirmRestablecer(true);
+                programarResetConfirm();
+              }}
+              className="min-h-[44px] px-3 rounded-xl text-xs text-slate-400 hover:text-slate-200 inline-flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>Restablecer</span>
+            </button>
+          )}
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -365,8 +442,6 @@ export const ModalGestionPlantillas: React.FC<ModalGestionPlantillasProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>,
-    document.body
+    </ModalMotionShell>
   );
 };

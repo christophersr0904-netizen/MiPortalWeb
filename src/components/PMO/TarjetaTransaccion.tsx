@@ -143,7 +143,7 @@ const TarjetaTransaccionComponent: React.FC<TarjetaTransaccionProps> = ({
                   e.stopPropagation();
                   abrirGoogleCalendarActividad(trx.raw as ActividadRecurrenciaInput);
                 }}
-                className="inline-flex items-center justify-center p-1 rounded-md bg-sky-500/10 border border-sky-500/25 text-sky-400 hover:text-sky-300 hover:bg-sky-500/20 transition cursor-pointer shrink-0"
+                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center p-1.5 rounded-md bg-sky-500/10 border border-sky-500/25 text-sky-400 hover:text-sky-300 hover:bg-sky-500/20 transition cursor-pointer shrink-0"
                 title="Agendado en Google Calendar (clic para abrir)"
                 aria-label="Abrir en Google Calendar"
               >
@@ -293,13 +293,21 @@ const TarjetaTransaccionComponent: React.FC<TarjetaTransaccionProps> = ({
   );
 };
 
-function areTrxPropsEqual(
+function leerMontoOriginalRaw(raw: unknown): number {
+  if (!raw || typeof raw !== 'object') return 0;
+  const val = Number((raw as Record<string, unknown>).monto_original ?? 0);
+  return Number.isFinite(val) ? val : 0;
+}
+
+export function areTrxPropsEqual(
   prevProps: TarjetaTransaccionProps,
   nextProps: TarjetaTransaccionProps
 ): boolean {
   return (
     prevProps.trx.id === nextProps.trx.id &&
+    prevProps.trx.codigo === nextProps.trx.codigo &&
     prevProps.trx.montoPen === nextProps.trx.montoPen &&
+    leerMontoOriginalRaw(prevProps.trx.raw) === leerMontoOriginalRaw(nextProps.trx.raw) &&
     prevProps.trx.esConciliado === nextProps.trx.esConciliado &&
     prevProps.trx.estado === nextProps.trx.estado &&
     prevProps.trx.fecha === nextProps.trx.fecha &&

@@ -8,8 +8,8 @@
  * ============================================================================
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import {
   X,
   Repeat,
@@ -86,6 +86,8 @@ export const ModalGestorRecurrencias: React.FC<ModalGestorRecurrenciasProps> = (
   const [fechaFin, setFechaFin] = useState('');
   const [propagarFuturos, setPropagarFuturos] = useState(true);
   const [guardando, setGuardando] = useState(false);
+  const submittingRef = useRef(false);
+  const deletingRef = useRef(false);
 
   // Confirmación de eliminación
   const [confirmandoEliminarId, setConfirmandoEliminarId] = useState<string | null>(null);
@@ -104,6 +106,7 @@ export const ModalGestorRecurrencias: React.FC<ModalGestorRecurrenciasProps> = (
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -139,8 +142,6 @@ export const ModalGestorRecurrencias: React.FC<ModalGestorRecurrenciasProps> = (
     });
   }, [reglas, filtro]);
 
-  if (!isOpen) return null;
-
   const abrirNuevo = () => {
     setEditReglaId(null);
     setTipoFlujo('GASTO');
@@ -175,14 +176,15 @@ export const ModalGestorRecurrencias: React.FC<ModalGestorRecurrenciasProps> = (
 
   const handleGuardarForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (guardando) return;
+    if (submittingRef.current || guardando) return;
     const montoNum = parseFloat(montoStr);
-    if (!descripcion.trim() || !Number.isFinite(montoNum) || montoNum <= 0) {
-      mostrarToastCobalt('Ingresa una descripción y un monto mayor a cero.', 'warning');
+    if (!descripcion.trim() || !Number.isFinite(montoNum) || montoNum <= 0 || montoNum > 999_999_999_999.99) {
+      mostrarToastCobalt('Ingresa una descripción y un monto válido mayor a cero.', 'warning');
       return;
     }
 
     const tcAplicado = moneda === 'USD' ? tipoCambioUsd : moneda === 'EUR' ? tipoCambioEur : 1;
+    submittingRef.current = true;
     setGuardando(true);
     try {
       if (editReglaId) {
@@ -223,16 +225,26 @@ export const ModalGestorRecurrencias: React.FC<ModalGestorRecurrenciasProps> = (
       setFormAbierto(false);
       setEditReglaId(null);
     } catch (err) {
-      console.error('[ModalGestorRecurrencias] Error guardando regla:', err);
+      if (import.meta.env.DEV) console.error('[ModalGestorRecurrencias] Error guardando regla:', err);
       mostrarToastCobalt('No se pudo guardar la regla recurrente.', 'error');
     } finally {
+      submittingRef.current = false;
       setGuardando(false);
     }
   };
 
   const handleConfirmarEliminar = async (id: string) => {
-    await eliminarReglaRecurrencia(id, borrarFuturosAlEliminar);
-    setConfirmandoEliminarId(null);
+    if (deletingRef.current) return;
+    deletingRef.current = true;
+    try {
+      await eliminarReglaRecurrencia(id, borrarFuturosAlEliminar);
+      setConfirmandoEliminarId(null);
+    } catch (err) {
+      if (import.meta.env.DEV) console.error('[ModalGestorRecurrencias] Error eliminando regla:', err);
+      mostrarToastCobalt('No se pudo eliminar la regla recurrente.', 'error');
+    } finally {
+      deletingRef.current = false;
+    }
     mostrarToastCobalt(
       borrarFuturosAlEliminar
         ? 'Regla y movimientos futuros programados eliminados.'
@@ -244,21 +256,16 @@ export const ModalGestorRecurrencias: React.FC<ModalGestorRecurrenciasProps> = (
   const categoriasDisponibles =
     tipoFlujo === 'INGRESO' ? OPCIONES_CATEGORIA_INGRESO_COBALT : OPCIONES_CATEGORIA_GASTO_COBALT;
 
-  return createPortal(
-    <div
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
       id="modal-gestor-recurrencias-backdrop"
-      className="fixed inset-0 z-[10002] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      cardId="modal-gestor-recurrencias-card"
+      ariaLabel="Gestor de pagos fijos y suscripciones"
+      backdropClassName="fixed inset-0 z-[10002] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      cardClassName="w-full max-w-2xl h-[92dvh] sm:h-auto sm:max-h-[88dvh] flex flex-col bg-[#0D1526] border border-slate-800/80 rounded-t-3xl sm:rounded-2xl shadow-cobalt-3 overflow-hidden text-slate-100"
     >
-      <div
-        id="modal-gestor-recurrencias-card"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Gestor de pagos fijos y suscripciones"
-        className="w-full max-w-2xl h-[92dvh] sm:h-auto sm:max-h-[88dvh] flex flex-col bg-[#0D1526] border border-slate-800/80 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden text-slate-100"
-      >
         {/* Cabecera */}
         <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-800/60 bg-[#090D1A]">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -423,6 +430,9 @@ export const ModalGestorRecurrencias: React.FC<ModalGestorRecurrenciasProps> = (
                     inputMode="decimal"
                     required
                     value={montoStr}
+                    onKeyDown={(e) => {
+                      if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                    }}
                     onChange={(e) => setMontoStr(e.target.value)}
                     placeholder="Monto"
                     className="flex-1 min-h-[42px] px-3 rounded-xl bg-[#0D1526] border border-slate-800 text-slate-100 font-mono tabular-nums font-bold outline-none focus:border-sky-500/60"
@@ -661,7 +671,7 @@ export const ModalGestorRecurrencias: React.FC<ModalGestorRecurrenciasProps> = (
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-3 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-slate-800/60 bg-[#090D1A] flex justify-end">
+        <div className="px-4 py-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-slate-800/60 bg-[#090D1A] flex justify-end">
           <button
             type="button"
             onClick={onClose}
@@ -670,8 +680,6 @@ export const ModalGestorRecurrencias: React.FC<ModalGestorRecurrenciasProps> = (
             Cerrar
           </button>
         </div>
-      </div>
-    </div>,
-    document.body
+    </ModalMotionShell>
   );
 };

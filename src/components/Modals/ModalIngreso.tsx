@@ -9,7 +9,7 @@
  * ============================================================================
  */
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { db, obtenerConfiguracion } from '../../db/db';
@@ -19,7 +19,17 @@ import {
   type TipoCambioConfig
 } from '../../utils/finanzasHelpers';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
-import type { IngresoRecord, FrecuenciaRecurrenciaFinanciera } from '../../types';
+import type {
+  IngresoRecord,
+  ProyectoRecord,
+  CuentaFinancieraRecord,
+  FrecuenciaRecurrenciaFinanciera
+} from '../../types';
+
+const EMPTY_MODAL_INGRESO_DATA: {
+  proyectos: ProyectoRecord[];
+  cuentas: CuentaFinancieraRecord[];
+} = { proyectos: [], cuentas: [] };
 import type { CalendarSlotPrefill } from '../../hooks/useCalendarEngine';
 import {
   X,
@@ -93,9 +103,23 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
   const [cuentaDestino, setCuentaDestino] = useState('BCP');
   const [cuentaId, setCuentaId] = useState<string>('');
 
-  // Proyectos y Cuentas disponibles en Dexie
-  const listaProyectos = useLiveQuery(() => db.proyectos.toArray()) || [];
-  const cuentasLive = useLiveQuery(() => db.cuentas_financieras.toArray(), []) ?? [];
+  // Proyectos y Cuentas consolidados en 1 useLiveQuery con bypass cuando !isOpen (REQ-FINANZAS-13)
+  const modalIngresoLive =
+    useLiveQuery(
+      async () => {
+        if (!isOpen) return EMPTY_MODAL_INGRESO_DATA;
+        const [proyectos, cuentas] = await Promise.all([
+          db.proyectos.toArray(),
+          db.cuentas_financieras.toArray()
+        ]);
+        return { proyectos, cuentas };
+      },
+      [isOpen],
+      EMPTY_MODAL_INGRESO_DATA
+    ) ?? EMPTY_MODAL_INGRESO_DATA;
+
+  const listaProyectos = modalIngresoLive.proyectos;
+  const cuentasLive = modalIngresoLive.cuentas;
   const cuentasActivas = useMemo(
     () => cuentasLive.filter((c) => c.activa !== false && c.tipo_cuenta !== 'TARJETA_CREDITO'),
     [cuentasLive]
@@ -211,7 +235,21 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
       setCuentaId('');
       setModoDual(fechaInicial > hoy ? 'PROGRAMADO' : 'REAL');
     }
-  }, [isOpen, ingresoEditar, initialSlot, initialProyectoId, initialProyectoCodigo, listaProyectos]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, ingresoEditar, initialSlot, initialProyectoId, initialProyectoCodigo]);
+
+  // Normalización no destructiva del proyecto asociado cuando listaProyectos termina de hidratar
+  useEffect(() => {
+    if (!isOpen || listaProyectos.length === 0 || !proyectoAsociado || proyectoAsociado === 'PERSONAL') return;
+    const norm = proyectoAsociado.trim().toUpperCase();
+    const proyMatch = listaProyectos.find(
+      (p) => p.codigo_legado.trim().toUpperCase() === norm || p.id.trim().toUpperCase() === norm
+    );
+    const canon = proyMatch ? proyMatch.codigo_legado || proyMatch.id : '';
+    if (canon && canon !== proyectoAsociado) {
+      setProyectoAsociado(canon);
+    }
+  }, [isOpen, listaProyectos, proyectoAsociado]);
 
   // Autoconmutar a PROGRAMADO si la fecha es futura
   const handleFechaChange = (nuevaFecha: string) => {
@@ -225,13 +263,24 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
   const montoNum = parseFloat(montoOriginal) || 0;
   const montoPEN = Number((montoNum * tipoCambio).toFixed(2));
 
+  const [guardando, setGuardando] = useState(false);
+  const submittingRef = useRef(false);
+
   const handleGuardar = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!descripcion.trim() || montoNum <= 0) {
-      setErrorMsg('Ingresa una descripción y monto válido');
+    if (submittingRef.current || guardando) return;
+    if (!descripcion.trim() || !Number.isFinite(montoNum) || montoNum <= 0 || montoNum > 999_999_999_999.99) {
+      setErrorMsg('Ingresa una descripción y un monto válido mayor a cero');
       return;
     }
+    if (moneda !== 'PEN' && (!Number.isFinite(tipoCambio) || tipoCambio <= 0 || tipoCambio > 999_999.9999)) {
+      setErrorMsg('Ingresa un tipo de cambio válido mayor a cero');
+      return;
+    }
+    submittingRef.current = true;
+    setGuardando(true);
     setErrorMsg(null);
+    try {
 
     const esProyecto = proyectoAsociado !== 'PERSONAL' && Boolean(proyectoAsociado.trim());
     const proySeleccionado = esProyecto
@@ -331,8 +380,15 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
       }
     }
 
-    if (onGuardadoExitoso) onGuardadoExitoso(resultado);
-    onClose();
+      if (onGuardadoExitoso) onGuardadoExitoso(resultado);
+      onClose();
+    } catch (err) {
+      if (import.meta.env.DEV) console.error('[ModalIngreso] Error guardando ingreso:', err);
+      setErrorMsg('No se pudo guardar el ingreso. Intenta nuevamente.');
+    } finally {
+      submittingRef.current = false;
+      setGuardando(false);
+    }
   };
 
   // Listener de Teclado (Escape y Ctrl+Enter / Cmd+Enter)
@@ -340,6 +396,7 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -375,15 +432,12 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
       id="modal-ingreso"
       cardId="modal-ingreso-card"
       backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      cardClassName="portal-surface elevation-3 w-full max-w-xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-700/60 flex flex-col shadow-cobalt-2 relative text-slate-100 overflow-hidden"
+      cardClassName="portal-surface elevation-3 w-full max-w-xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-700/60 flex flex-col shadow-cobalt-3 relative text-slate-100 overflow-hidden"
     >
-        {/* Drag handle móvil */}
-        <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto my-2.5 block sm:hidden shrink-0" />
-
         {/* Cabecera */}
         <div
           id="modal-ingreso-header"
-          className="shrink-0 px-5 sm:px-6 py-3.5 border-b border-slate-800 flex justify-between items-center bg-[#0D1526]/80 backdrop-blur-sm"
+          className="shrink-0 px-5 sm:px-6 py-3.5 border-b border-slate-800 flex justify-between items-center bg-[#0A101D]"
         >
           <div className="flex items-center gap-2">
             <span
@@ -499,6 +553,9 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
                 inputMode="decimal"
                 required
                 value={montoOriginal}
+                onKeyDown={(e) => {
+                  if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                }}
                 onChange={(e) => setMontoOriginal(e.target.value)}
                 placeholder="0.00"
                 className="w-full bg-[#0D1526] border border-slate-800/80 focus:border-sky-500/80 focus:ring-1 focus:ring-sky-500/50 rounded-xl px-3 text-3xl font-mono tabular-nums font-bold text-center py-2.5 text-slate-100 placeholder-slate-600 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none transition-colors duration-150"
@@ -592,6 +649,9 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
                     min="0.001"
                     value={tipoCambio}
                     disabled={moneda === 'PEN'}
+                    onKeyDown={(e) => {
+                      if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                    }}
                     onChange={(e) => {
                       const parsed = parseFloat(e.target.value);
                       if (Number.isFinite(parsed) && parsed > 0) {
@@ -761,7 +821,7 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
           </div>
 
           {/* Footer de Acciones */}
-          <div className="shrink-0 sticky bottom-0 bg-[#0D1526]/95 backdrop-blur-md p-3 border-t border-slate-800/80 sm:px-6 z-10 flex items-center justify-between gap-2.5 shadow-lg pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+          <div className="shrink-0 sticky bottom-0 bg-[#0D1526] p-3 border-t border-slate-800/80 sm:px-6 z-10 flex items-center justify-between gap-2.5 shadow-lg pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
             {ingresoEditar ? (
               <button
                 type="button"
@@ -784,11 +844,14 @@ export const ModalIngreso: React.FC<ModalIngresoProps> = ({
               </button>
               <button
                 type="submit"
-                className="h-11 px-5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 shadow-[0_0_20px_rgba(56,189,248,0.25)] hover:shadow-[0_0_25px_rgba(56,189,248,0.4)] active:scale-95 transition-[transform,box-shadow] duration-150 flex items-center justify-center gap-2 cursor-pointer"
+                disabled={guardando}
+                className="h-11 px-5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 shadow-[0_0_20px_rgba(56,189,248,0.25)] hover:shadow-[0_0_25px_rgba(56,189,248,0.4)] active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed transition-[transform,box-shadow] duration-150 flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>
-                  {ingresoEditar
+                  {guardando
+                    ? 'Guardando...'
+                    : ingresoEditar
                     ? 'Guardar Cambios'
                     : modoDual === 'REAL'
                     ? 'Registrar Ingreso Real'

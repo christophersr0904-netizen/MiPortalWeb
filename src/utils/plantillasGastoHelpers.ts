@@ -141,6 +141,47 @@ export function normalizarIdsPorDetallar(raw: unknown): string[] {
   return resultado;
 }
 
+/**
+ * REQ-FINANZAS-12: Merge sin lost-updates por ID de plantillas rápidas entre dispositivos.
+ * Preserva todos los elementos únicos de ambos orígenes; ante colisión de ID prioriza `locales`.
+ */
+export function mergePlantillasGastoPorId(
+  remotas: unknown,
+  locales: unknown
+): PlantillaGastoRapido[] {
+  const arrRem = Array.isArray(remotas) ? normalizarPlantillasGasto(remotas) : [];
+  const arrLoc = Array.isArray(locales) ? normalizarPlantillasGasto(locales) : [];
+  if (arrRem.length === 0 && arrLoc.length === 0) {
+    return DEFAULT_PLANTILLAS_GASTO.map((p) => ({ ...p }));
+  }
+  const mapa = new Map<string, PlantillaGastoRapido>();
+  for (const p of arrRem) {
+    mapa.set(p.id, { ...p });
+  }
+  for (const p of arrLoc) {
+    mapa.set(p.id, { ...p });
+  }
+  return Array.from(mapa.values()).sort((a, b) => a.orden - b.orden);
+}
+
+/**
+ * REQ-FINANZAS-12: Merge por unión de IDs de gastos "por detallar" sin lost-updates.
+ * Si se provee `idsGastosValidos` (con al menos un ID), depura referencias a gastos ya eliminados.
+ */
+export function mergeGastosPorDetallar(
+  remotos: unknown,
+  locales: unknown,
+  idsGastosValidos?: Set<string>
+): string[] {
+  const rem = normalizarIdsPorDetallar(remotos);
+  const loc = normalizarIdsPorDetallar(locales);
+  const union = new Set<string>([...rem, ...loc]);
+  if (idsGastosValidos && idsGastosValidos.size > 0) {
+    return Array.from(union).filter((id) => idsGastosValidos.has(id));
+  }
+  return Array.from(union);
+}
+
 export function agregarIdPorDetallar(lista: readonly string[], id: string): string[] {
   const limpio = id.trim();
   if (!limpio) return [...lista];

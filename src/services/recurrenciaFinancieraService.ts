@@ -25,7 +25,8 @@ import {
 import {
   avanzarFechaRecurrencia,
   calcularFechasPendientesMaterializar,
-  generarClaveOcurrencia
+  generarClaveOcurrencia,
+  generarUuidDeterministicoRecurrencia
 } from '../utils/recurrenciaFinancieraHelpers';
 
 export type AlcanceEdicionRecurrencia = 'SOLO_REGLA' | 'REGLA_Y_FUTURAS_PROGRAMADAS';
@@ -119,13 +120,27 @@ export async function materializarRecurrenciasPendientes(
         regla.moneda_original === 'EUR' ? tcAplicado : tcEur
       );
 
+      const idsGastosExistentes = new Set(gastosExistentes.map((g) => String(g.id)));
+      const idsIngresosExistentes = new Set(ingresosExistentes.map((i) => String(i.id)));
+      const tombstonesIds = new Set<string>();
+      if (db.tombstones && typeof db.tombstones.toArray === 'function') {
+        const tbs = await db.tombstones.toArray().catch(() => []);
+        for (const tb of tbs || []) {
+          if (tb?.id) tombstonesIds.add(String(tb.id));
+        }
+      }
+
       for (const fechaOcurrencia of fechas) {
         const clave = generarClaveOcurrencia(regla.id, fechaOcurrencia);
+        const idDeterministico = generarUuidDeterministicoRecurrencia(regla.id, fechaOcurrencia);
+        if (tombstonesIds.has(idDeterministico)) continue;
 
         if (regla.tipo_flujo === 'GASTO') {
-          if (clavesGastos.has(clave)) continue;
+          if (clavesGastos.has(clave) || idsGastosExistentes.has(idDeterministico)) continue;
           clavesGastos.add(clave);
+          idsGastosExistentes.add(idDeterministico);
           await crearGastoDetallado({
+            idOverride: idDeterministico,
             tipo_origen: 'ACTIVIDAD_PERSONAL',
             cuenta_id: regla.cuenta_id ?? null,
             recurrencia_id: regla.id,
@@ -144,9 +159,11 @@ export async function materializarRecurrenciasPendientes(
           });
           resultado.creadosGastos += 1;
         } else {
-          if (clavesIngresos.has(clave)) continue;
+          if (clavesIngresos.has(clave) || idsIngresosExistentes.has(idDeterministico)) continue;
           clavesIngresos.add(clave);
+          idsIngresosExistentes.add(idDeterministico);
           await crearIngresoDetallado({
+            idOverride: idDeterministico,
             tipo_origen: 'LIBRE_CORRIENTE',
             cuenta_id: regla.cuenta_id ?? null,
             recurrencia_id: regla.id,
@@ -248,7 +265,7 @@ export async function crearReglaRecurrencia(
   }
 
   void syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[recurrenciaFinancieraService] Error sync tras crear regla:', err);
+    if (import.meta.env.DEV) console.warn('[recurrenciaFinancieraService] Error sync tras crear regla:', err);
   });
 
   return payload;
@@ -274,8 +291,12 @@ export async function actualizarReglaRecurrencia(
   const actualizada: ReglaRecurrenciaFinancieraRecord = { ...actual, ...updates };
 
   if (alcance === 'REGLA_Y_FUTURAS_PROGRAMADAS') {
+    const monedaFinal = actualizada.moneda_original || 'PEN';
+    const tcRegla = Number(actualizada.tipo_cambio);
+    const tcUsd = monedaFinal === 'USD' && Number.isFinite(tcRegla) && tcRegla > 0 ? tcRegla : DEFAULT_TIPO_CAMBIO.usd;
+    const tcEur = monedaFinal === 'EUR' && Number.isFinite(tcRegla) && tcRegla > 0 ? tcRegla : DEFAULT_TIPO_CAMBIO.eur;
     const montoPenNuevo = Number(
-      (Number(actualizada.monto_original || 0) * (Number(actualizada.tipo_cambio) || 1)).toFixed(2)
+      convertirAPen(Number(actualizada.monto_original || 0), monedaFinal, tcUsd, tcEur).toFixed(2)
     );
 
     if (actualizada.tipo_flujo === 'GASTO') {
@@ -297,6 +318,7 @@ export async function actualizarReglaRecurrencia(
           monto_pen: montoPenNuevo,
           cuenta_id: actualizada.cuenta_id ?? null,
           ...(actualizada.metodo_pago ? { metodo_pago: actualizada.metodo_pago } : {}),
+          version: (g.version || 1) + 1,
           updated_at: nowIso,
           sync_status: 'pending'
         });
@@ -320,6 +342,7 @@ export async function actualizarReglaRecurrencia(
           monto_pen: montoPenNuevo,
           cuenta_id: actualizada.cuenta_id ?? null,
           ...(actualizada.metodo_pago ? { cuenta_destino: actualizada.metodo_pago } : {}),
+          version: (i.version || 1) + 1,
           updated_at: nowIso,
           sync_status: 'pending'
         });
@@ -372,6 +395,26 @@ export async function eliminarReglaRecurrencia(
         await eliminarIngreso(i.id);
       }
     }
+  }
+
+  const nowIso = new Date().toISOString();
+  const gastosSobrevivientes = await db.gastos.filter((g) => g.recurrencia_id === id).toArray();
+  for (const g of gastosSobrevivientes) {
+    await db.gastos.update(g.id, {
+      recurrencia_id: null,
+      version: (g.version || 1) + 1,
+      updated_at: nowIso,
+      sync_status: 'pending'
+    });
+  }
+  const ingresosSobrevivientes = await db.ingresos.filter((i) => i.recurrencia_id === id).toArray();
+  for (const i of ingresosSobrevivientes) {
+    await db.ingresos.update(i.id, {
+      recurrencia_id: null,
+      version: (i.version || 1) + 1,
+      updated_at: nowIso,
+      sync_status: 'pending'
+    });
   }
 
   await registrarTombstone('reglas_recurrencia_financiera', id);

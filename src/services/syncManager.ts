@@ -12,6 +12,12 @@ export { esIdSemillaSintetico };
 import { extraerCodigoCanonico, fusionarRegistrosDuplicados } from '../utils/entityNormalizer';
 import { formatFechaIsoLocal } from '../utils/timeFormatters';
 import {
+  PLANTILLAS_GASTO_CONFIG_KEY,
+  GASTOS_POR_DETALLAR_CONFIG_KEY,
+  mergePlantillasGastoPorId,
+  mergeGastosPorDetallar
+} from '../utils/plantillasGastoHelpers';
+import {
   DEFAULT_USER_ID,
   isUuid,
   sanitizarProyectoPayload,
@@ -38,6 +44,7 @@ import {
   sanitizarCuentaFinancieraPayload,
   sanitizarTransferenciaFinancieraPayload,
   sanitizarReglaRecurrenciaFinancieraPayload,
+  resolverUserIdFinanzas,
   sanitizarRegistroSuenoPayload,
   sanitizarRegistroSuenoInbound,
   sanitizarDecisionTradeOffPayload,
@@ -912,23 +919,6 @@ class SyncManager {
               updated_at: rawNew.updated_at || new Date().toISOString(),
               sync_status: 'synced' as const
             };
-          } else if (targetTable === 'gastos' || targetTable === 'ingresos' || targetTable === 'cuotas') {
-            // REQ-FINANZAS-01: Preservar campos locales sin columna SQL al inyectar por Realtime
-            const tablaFin = targetTable;
-            const refConGet = refDexie as { get?: (id: string) => Promise<Record<string, unknown> | undefined>; put: (record: unknown) => Promise<unknown> };
-            const idRec = String(rawNew.id || '');
-            const persistirFinRealtime = async () => {
-              const localPrevio = idRec && typeof refConGet.get === 'function'
-                ? await refConGet.get(idRec).catch(() => undefined)
-                : undefined;
-              const fusionado = this.preservarCamposLocalesFinanzas(tablaFin, rawNew, localPrevio);
-              await refConGet.put(fusionado);
-            };
-            persistirFinRealtime().catch((putErr: unknown) => {
-              console.warn(`[SyncManager] Aviso al inyectar realtime ${targetTable}:`, putErr);
-            });
-            this.tablasPendientesRealtime.add(targetTable);
-            return;
           }
 
           // Ejecución segura en Dexie: respetar tombstones locales y cambios offline 'pending'
@@ -938,8 +928,14 @@ class SyncManager {
             put: (record: unknown) => Promise<unknown>;
           };
           const idEntrante = String(rawNew.id || '');
+          const esTablaFinancieraCore =
+            targetTable === 'gastos' || targetTable === 'ingresos' || targetTable === 'cuotas';
+
           if (typeof indexedDB === 'undefined') {
-            refConGet.put(registroSanitizado as Parameters<typeof refDexie.put>[0]).catch((putErr: unknown) => {
+            const payloadInmediato = esTablaFinancieraCore
+              ? this.preservarCamposLocalesFinanzas(targetTable, rawNew, undefined)
+              : registroSanitizado;
+            refConGet.put(payloadInmediato as Parameters<typeof refDexie.put>[0]).catch((putErr: unknown) => {
               console.warn(`[SyncManager] Aviso al inyectar realtime ${targetTable}:`, formatearErrorSync(putErr));
             });
           } else {
@@ -948,8 +944,9 @@ class SyncManager {
                 const lapida = await db.tombstones.get(idEntrante).catch(() => undefined);
                 if (lapida) return;
               }
+              let localPrevio: Record<string, unknown> | undefined;
               if (idEntrante && typeof refConGet.get === 'function') {
-                const localPrevio = await refConGet.get(idEntrante).catch(() => undefined);
+                localPrevio = await refConGet.get(idEntrante).catch(() => undefined);
                 if (localPrevio && localPrevio.sync_status === 'pending') {
                   return;
                 }
@@ -959,6 +956,9 @@ class SyncManager {
                     tipo_enfoque: localPrevio.tipo_enfoque
                   };
                 }
+              }
+              if (esTablaFinancieraCore) {
+                registroSanitizado = this.preservarCamposLocalesFinanzas(targetTable, rawNew, localPrevio);
               }
               await refConGet.put(registroSanitizado as Parameters<typeof refDexie.put>[0]);
             };
@@ -2137,7 +2137,7 @@ class SyncManager {
       where: (col: string) => { anyOf?: (v: string[]) => { toArray: () => Promise<T[]> }; equals?: (v: string) => { toArray: () => Promise<T[]> } };
       toArray?: () => Promise<T[]>;
     },
-    sanitizar: (item: T, userId: string) => Record<string, unknown>
+    sanitizar: (item: T, userId: string) => Record<string, unknown> | null
   ): Promise<SyncResult> {
     const result: SyncResult = { success: 0, failed: 0 };
     if (this.debeOmitirTablaRemota(tabla)) {
@@ -2160,6 +2160,13 @@ class SyncManager {
       try {
         const activeUserId = await this.resolverUsuarioActivo();
         const rawPayload = sanitizar(item, activeUserId);
+        if (!rawPayload) {
+          if (import.meta.env.DEV) {
+            console.warn(`[SyncManager] Payload inválido omitido en ${tabla}:`, item.codigo_legado || item.id);
+          }
+          result.failed++;
+          continue;
+        }
         const payload = await this.reconciliarPayloadIdRemoto(tabla, rawPayload);
         const idFinal = isUuid(payload?.id) ? String(payload.id) : (isUuid(item.id) ? item.id : undefined);
         const payloadFinal = idFinal ? { ...payload, id: idFinal } : payload;
@@ -2178,7 +2185,7 @@ class SyncManager {
           if (this.esErrorFkNoRecuperable(error)) {
             await this.gestionarFkError(tabla, item.id, item.codigo_legado || item.id, error);
           } else {
-            console.error(`[SyncManager] Error al sincronizar ${etiquetaSingular}:`, item.codigo_legado || item.id, error);
+            console.error(`[SyncManager] Error al sincronizar ${etiquetaSingular}:`, item.codigo_legado || item.id, formatearErrorSync(error));
             await refDexie.update(item.id, { sync_status: 'error' });
           }
           this.registrarFalloRegistro(item.id, tabla, error);
@@ -2202,7 +2209,7 @@ class SyncManager {
         if (this.esErrorFkNoRecuperable(err)) {
           await this.gestionarFkError(tabla, item.id, item.codigo_legado || item.id, err);
         } else {
-          console.error(`[SyncManager] Excepción al sincronizar ${etiquetaSingular}:`, item.codigo_legado || item.id, err);
+          console.error(`[SyncManager] Excepción al sincronizar ${etiquetaSingular}:`, item.codigo_legado || item.id, formatearErrorSync(err));
           await refDexie.update(item.id, { sync_status: 'error' });
         }
         this.registrarFalloRegistro(item.id, tabla, err);
@@ -2854,13 +2861,56 @@ class SyncManager {
     if (pendientes.length === 0) return result;
 
     try {
-      const payloads = pendientes.map((p) => ({
-        id: String(p.id),
-        user_id: p.user_id || this.currentUserId || DEFAULT_USER_ID,
-        codigo_legado: p.codigo_legado ? String(p.codigo_legado) : String(p.id),
-        valor: p.valor !== undefined && p.valor !== null ? p.valor : {},
-        updated_at: p.updated_at || new Date().toISOString()
-      }));
+      const activeUserId = await this.resolverUsuarioActivo();
+      // REQ-FINANZAS-12: Merge por elemento en claves KV de arrays antes de push para evitar lost updates
+      const clavesArrayPresentes = pendientes
+        .map((p) => String(p.id))
+        .filter((k) => k === PLANTILLAS_GASTO_CONFIG_KEY || k === GASTOS_POR_DETALLAR_CONFIG_KEY);
+      const remotoKvMap = new Map<string, unknown>();
+      let idsGastosLocales: Set<string> | undefined;
+
+      if (clavesArrayPresentes.length > 0) {
+        try {
+          const { data: remRows } = await this.supabase
+            .from('configuracion_usuario')
+            .select('id, valor')
+            .in('id', clavesArrayPresentes);
+          if (Array.isArray(remRows)) {
+            for (const row of remRows as Array<{ id?: unknown; valor?: unknown }>) {
+              if (row?.id) remotoKvMap.set(String(row.id), row.valor);
+            }
+          }
+        } catch {
+          // Continuar con valor local si falla lectura previa
+        }
+        if (clavesArrayPresentes.includes(GASTOS_POR_DETALLAR_CONFIG_KEY) && db.gastos && typeof db.gastos.toArray === 'function') {
+          try {
+            const gastosLocales = await db.gastos.toArray();
+            if (Array.isArray(gastosLocales) && gastosLocales.length > 0) {
+              idsGastosLocales = new Set(gastosLocales.map((g) => String(g.id)));
+            }
+          } catch {
+            // Sin filtrado en entorno mock
+          }
+        }
+      }
+
+      const payloads = pendientes.map((p) => {
+        const keyStr = String(p.id);
+        let valorFinal: unknown = p.valor !== undefined && p.valor !== null ? p.valor : {};
+        if (keyStr === PLANTILLAS_GASTO_CONFIG_KEY && remotoKvMap.has(keyStr)) {
+          valorFinal = mergePlantillasGastoPorId(remotoKvMap.get(keyStr), valorFinal);
+        } else if (keyStr === GASTOS_POR_DETALLAR_CONFIG_KEY) {
+          valorFinal = mergeGastosPorDetallar(remotoKvMap.get(keyStr), valorFinal, idsGastosLocales);
+        }
+        return {
+          id: keyStr,
+          user_id: resolverUserIdFinanzas(p.user_id, activeUserId),
+          codigo_legado: p.codigo_legado ? String(p.codigo_legado) : keyStr,
+          valor: valorFinal,
+          updated_at: p.updated_at || new Date().toISOString()
+        };
+      });
 
       pendientes.forEach((p) => this.registrarPushedId(p.id));
 
@@ -2869,8 +2919,12 @@ class SyncManager {
         .upsert(payloads, { onConflict: 'id' });
 
       if (error) {
-        const errCfg = error as SupabaseErrorLike;
-        console.error('Error 400 Supabase (Config):', error.message, errCfg.details, errCfg.hint);
+        if (import.meta.env.DEV) {
+          const errCfg = error as SupabaseErrorLike;
+          console.error('Error 400 Supabase (Config):', error.message, errCfg.details, errCfg.hint);
+        } else {
+          console.error('[SyncManager] Error al sincronizar configuracion_usuario:', formatearErrorSync(error));
+        }
         if (this.esErrorTablaInexistente(error)) {
           this.registrarTablaInexistente('configuracion_usuario');
           return result;
@@ -2903,7 +2957,7 @@ class SyncManager {
         this.registrarTablaInexistente('configuracion_usuario');
         return result;
       }
-      console.error('[SyncManager] Excepción al sincronizar configuracion_usuario:', err);
+      console.error('[SyncManager] Excepción al sincronizar configuracion_usuario:', formatearErrorSync(err));
       for (const item of pendientes) {
         if (this.esErrorFkNoRecuperable(err)) {
           this.registrosFkCuarentena.add(item.id);
@@ -3712,7 +3766,13 @@ class SyncManager {
         // fue eliminado en la nube (ej. desde Dispositivo A) y debe eliminarse de Dexie localmente.
         // REQ-FIX-FINANZAS-SYNC-PARIDAD-01: Candado extra para Finanzas — jamás borrar registros locales
         // si el bootstrap Push-First no ha cerrado o aún quedan registros locales en 'pending'.
-        const esTablaFinanciera = tabla === 'gastos' || tabla === 'ingresos' || tabla === 'cuotas';
+        const esTablaFinanciera =
+          tabla === 'gastos' ||
+          tabla === 'ingresos' ||
+          tabla === 'cuotas' ||
+          tabla === 'cuentas_financieras' ||
+          tabla === 'transferencias_financieras' ||
+          tabla === 'reglas_recurrencia_financiera';
         const permitirDiffDeleteLocal =
           !esTablaFinanciera || (this.estaBootstrapFinanzasCompletado() && idsPendientesLocales.size === 0);
 
@@ -3807,6 +3867,20 @@ class SyncManager {
             registroFinal = sanitizarHabitoLogInbound(item, localPrevio);
           } else if (tabla === 'gastos' || tabla === 'ingresos' || tabla === 'cuotas') {
             registroFinal = this.preservarCamposLocalesFinanzas(tabla, item, localPrevio);
+          } else if (tabla === 'configuracion_usuario') {
+            let valorFusionado: unknown = item.valor !== undefined && item.valor !== null ? item.valor : {};
+            if (localPrevio) {
+              if (idStr === PLANTILLAS_GASTO_CONFIG_KEY) {
+                valorFusionado = mergePlantillasGastoPorId(valorFusionado, localPrevio.valor);
+              } else if (idStr === GASTOS_POR_DETALLAR_CONFIG_KEY) {
+                valorFusionado = mergeGastosPorDetallar(valorFusionado, localPrevio.valor);
+              }
+            }
+            registroFinal = {
+              ...item,
+              valor: valorFusionado,
+              sync_status: 'synced' as const
+            };
           } else if (tabla === 'subtareas_pasos') {
             registroFinal = sanitizarSubtareaInbound(item, localPrevio, tareaUuidToCod, actividadUuidToCod);
           } else if (tabla === 'hitos_wbs') {
@@ -3966,6 +4040,9 @@ class SyncManager {
         gastos,
         ingresos,
         cuotas,
+        cuentasFinancieras,
+        transferenciasFinancieras,
+        reglasRecurrenciaFinanciera,
         proyectos,
         hitos,
         metas,
@@ -3981,6 +4058,9 @@ class SyncManager {
         db.gastos.toArray(),
         db.ingresos.toArray(),
         db.cuotas.toArray(),
+        db.cuentas_financieras ? db.cuentas_financieras.toArray() : Promise.resolve([]),
+        db.transferencias_financieras ? db.transferencias_financieras.toArray() : Promise.resolve([]),
+        db.reglas_recurrencia_financiera ? db.reglas_recurrencia_financiera.toArray() : Promise.resolve([]),
         db.proyectos.toArray(),
         db.hitos_wbs.toArray(),
         db.metas_planes.toArray(),
@@ -4001,6 +4081,9 @@ class SyncManager {
           gastos: gastos.filter((g) => !esIdSemillaSintetico(g?.id)),
           ingresos: ingresos.filter((i) => !esIdSemillaSintetico(i?.id)),
           cuotas: cuotas.filter((c) => !esIdSemillaSintetico(c?.id)),
+          cuentas_financieras: cuentasFinancieras,
+          transferencias_financieras: transferenciasFinancieras,
+          reglas_recurrencia_financiera: reglasRecurrenciaFinanciera,
           proyectos: proyectos.filter((p) => !esIdSemillaSintetico(p?.id)),
           hitos: hitos.filter((h) => !esIdSemillaSintetico(h?.id)),
           metas: metas.filter((m) => !esIdSemillaSintetico(m?.id)),
@@ -4060,6 +4143,9 @@ class SyncManager {
         gastos,
         ingresos,
         cuotas,
+        cuentas_financieras: cuentasFinancieras,
+        transferencias_financieras: transferenciasFinancieras,
+        reglas_recurrencia_financiera: reglasRecurrenciaFinanciera,
         proyectos,
         hitos,
         metas,
@@ -4114,6 +4200,9 @@ class SyncManager {
         db.gastos as unknown as Table<unknown, string>,
         db.ingresos as unknown as Table<unknown, string>,
         db.cuotas as unknown as Table<unknown, string>,
+        ...(db.cuentas_financieras ? [db.cuentas_financieras as unknown as Table<unknown, string>] : []),
+        ...(db.transferencias_financieras ? [db.transferencias_financieras as unknown as Table<unknown, string>] : []),
+        ...(db.reglas_recurrencia_financiera ? [db.reglas_recurrencia_financiera as unknown as Table<unknown, string>] : []),
         db.proyectos as unknown as Table<unknown, string>,
         db.hitos_wbs as unknown as Table<unknown, string>,
         db.metas_planes as unknown as Table<unknown, string>,
@@ -4223,6 +4312,27 @@ class SyncManager {
             (cfg) => cfg.id && !esBloqueadoPorTombstone('configuracion_usuario', cfg.id) && !pendingIds.has(String(cfg.id))
           );
           if (toPut.length > 0) await db.configuracion_usuario.bulkPut(toPut);
+        }
+        if (db.cuentas_financieras && Array.isArray(cuentasFinancieras) && cuentasFinancieras.length > 0) {
+          const pendingIds = await obtenerKeysPendientes(db.cuentas_financieras);
+          const toPut = cuentasFinancieras.filter(
+            (c) => c.id && !esBloqueadoPorTombstone('cuentas_financieras', c.id) && !pendingIds.has(String(c.id))
+          );
+          if (toPut.length > 0) await db.cuentas_financieras.bulkPut(toPut);
+        }
+        if (db.transferencias_financieras && Array.isArray(transferenciasFinancieras) && transferenciasFinancieras.length > 0) {
+          const pendingIds = await obtenerKeysPendientes(db.transferencias_financieras);
+          const toPut = transferenciasFinancieras.filter(
+            (tr) => tr.id && !esBloqueadoPorTombstone('transferencias_financieras', tr.id) && !pendingIds.has(String(tr.id))
+          );
+          if (toPut.length > 0) await db.transferencias_financieras.bulkPut(toPut);
+        }
+        if (db.reglas_recurrencia_financiera && Array.isArray(reglasRecurrenciaFinanciera) && reglasRecurrenciaFinanciera.length > 0) {
+          const pendingIds = await obtenerKeysPendientes(db.reglas_recurrencia_financiera);
+          const toPut = reglasRecurrenciaFinanciera.filter(
+            (rr) => rr.id && !esBloqueadoPorTombstone('reglas_recurrencia_financiera', rr.id) && !pendingIds.has(String(rr.id))
+          );
+          if (toPut.length > 0) await db.reglas_recurrencia_financiera.bulkPut(toPut);
         }
       });
 

@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, obtenerConfiguracion, guardarConfiguracion } from '../db/db';
 import { useBodyScrollLock } from './useBodyScrollLock';
@@ -36,10 +36,31 @@ import {
 import { FolderKanban, Milestone, CheckSquare } from 'lucide-react';
 import type {
   GastoRecord,
+  CuentaFinancieraRecord,
+  ActividadPersonal,
+  ProyectoRecord,
   HitoWbsRecord,
   TareaRecord,
   FrecuenciaRecurrenciaFinanciera
 } from '../types';
+
+export interface GastoFormLiveData {
+  cuentas: CuentaFinancieraRecord[];
+  actividades: ActividadPersonal[];
+  proyectos: ProyectoRecord[];
+  gastos: GastoRecord[];
+  hitos: HitoWbsRecord[];
+  tareas: TareaRecord[];
+}
+
+export const EMPTY_GASTO_FORM_DATA: GastoFormLiveData = {
+  cuentas: [],
+  actividades: [],
+  proyectos: [],
+  gastos: [],
+  hitos: [],
+  tareas: []
+};
 import type { CalendarSlotPrefill } from './useCalendarEngine';
 
 type TareaConCamposLegadosGasto = TareaRecord & { hito_id?: string; proyecto_id?: string };
@@ -90,10 +111,53 @@ export function useGastoForm({
   const [cuentaId, setCuentaId] = useState<string>('');
   const [selectedActividad, setSelectedActividad] = useState<string>('');
 
-  const cuentasLive = useLiveQuery(() => db.cuentas_financieras.toArray(), []) ?? [];
+  // Cascada WBS 3 Niveles
+  const [selectedProyecto, setSelectedProyecto] = useState<string>('');
+  const [selectedHito, setSelectedHito] = useState<string>('');
+  const [selectedTarea, setSelectedTarea] = useState<string>('');
+
+  // Consulta consolidada única en Dexie con bypass cuando el modal está cerrado (REQ-FINANZAS-13)
+  const gastoFormLive =
+    useLiveQuery(
+      async (): Promise<GastoFormLiveData> => {
+        if (!isOpen) return EMPTY_GASTO_FORM_DATA;
+        const [cuentas, actividades, proyectos, gastos, hitosAll, tareasAll] = await Promise.all([
+          db.cuentas_financieras.toArray(),
+          db.actividades_personales.toArray(),
+          db.proyectos.toArray(),
+          db.gastos.toArray(),
+          db.hitos_wbs.toArray(),
+          db.tareas.toArray()
+        ]);
+        const hitos = !selectedProyecto
+          ? hitosAll
+          : hitosAll.filter(
+              (h) => h.proyecto_id === selectedProyecto || h.proyecto_codigo === selectedProyecto
+            );
+        const tareas = !selectedProyecto
+          ? tareasAll
+          : tareasAll.filter((t) => {
+              const matchProy =
+                t.proyecto_codigo === selectedProyecto || t.proyecto_id === selectedProyecto;
+              if (!matchProy) return false;
+              if (selectedHito) {
+                return (
+                  t.hito_codigo === selectedHito ||
+                  (t as TareaConCamposLegadosGasto).hito_id === selectedHito
+                );
+              }
+              return true;
+            });
+        return { cuentas, actividades, proyectos, gastos, hitos, tareas };
+      },
+      [isOpen, selectedProyecto, selectedHito],
+      EMPTY_GASTO_FORM_DATA
+    ) ?? EMPTY_GASTO_FORM_DATA;
+
+  const cuentasLive = gastoFormLive.cuentas;
   const cuentasActivas = useMemo(() => cuentasLive.filter((c) => c.activa !== false), [cuentasLive]);
 
-  const actividadesLive = useLiveQuery(() => db.actividades_personales.toArray(), []) ?? [];
+  const actividadesLive = gastoFormLive.actividades;
   const actividadesActivas = useMemo(
     () =>
       actividadesLive.filter((a) => {
@@ -107,35 +171,10 @@ export function useGastoForm({
   const montoNum = parseFloat(montoOriginal) || 0;
   const montoPEN = Number((montoNum * tipoCambio).toFixed(2));
 
-  // Cascada WBS 3 Niveles
-  const [selectedProyecto, setSelectedProyecto] = useState<string>('');
-  const [selectedHito, setSelectedHito] = useState<string>('');
-  const [selectedTarea, setSelectedTarea] = useState<string>('');
-
-  // Consultas reactivas en Dexie
-  const listaProyectos = useLiveQuery(() => db.proyectos.toArray()) || [];
-  const listaGastos = useLiveQuery(() => db.gastos.toArray()) || [];
-
-  const listaHitos = useLiveQuery(async () => {
-    if (!selectedProyecto) return db.hitos_wbs.toArray();
-    return db.hitos_wbs
-      .filter((h) => h.proyecto_id === selectedProyecto || h.proyecto_codigo === selectedProyecto)
-      .toArray();
-  }, [selectedProyecto]) || [];
-
-  const listaTareas = useLiveQuery(async () => {
-    if (!selectedProyecto) return db.tareas.toArray();
-    return db.tareas
-      .filter((t) => {
-        const matchProy = t.proyecto_codigo === selectedProyecto || t.proyecto_id === selectedProyecto;
-        if (!matchProy) return false;
-        if (selectedHito) {
-          return t.hito_codigo === selectedHito || (t as TareaConCamposLegadosGasto).hito_id === selectedHito;
-        }
-        return true;
-      })
-      .toArray();
-  }, [selectedProyecto, selectedHito]) || [];
+  const listaProyectos = gastoFormLive.proyectos;
+  const listaGastos = gastoFormLive.gastos;
+  const listaHitos = gastoFormLive.hitos;
+  const listaTareas = gastoFormLive.tareas;
 
   const proyectoSeleccionado = useMemo(() => {
     if (!selectedProyecto) return null;
@@ -418,6 +457,18 @@ export function useGastoForm({
     };
   }, [isOpen, gastoEditar, proyectoPreseleccionadoId, tareaPreseleccionadaId, initialSlot]);
 
+  // Preselección no destructiva de cuenta predeterminada cuando cuentasActivas termina de cargar
+  useEffect(() => {
+    if (!isOpen || gastoEditar || cuentaId || cuentasActivas.length === 0) return;
+    const pred = cuentasActivas.find((c) => c.es_predeterminada);
+    if (pred) {
+      setCuentaId(pred.id);
+    }
+  }, [isOpen, gastoEditar, cuentaId, cuentasActivas]);
+
+  const [guardando, setGuardando] = useState(false);
+  const submittingRef = useRef(false);
+
   // Conmutador automático de fecha
   const handleFechaChange = (nuevaFecha: string) => {
     setFecha(nuevaFecha);
@@ -446,10 +497,19 @@ export function useGastoForm({
   // Guardado Asíncrono
   const handleGuardar = useCallback(async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!descripcion.trim() || montoNum <= 0) {
-      setErrorMsg('Ingresa una descripción válida y un monto mayor a 0');
+    if (submittingRef.current) return;
+    if (!descripcion.trim() || !Number.isFinite(montoNum) || montoNum <= 0 || montoNum > 999_999_999_999.99) {
+      setErrorMsg('Ingresa una descripción válida y un monto positivo');
       return;
     }
+    if (moneda !== 'PEN' && (!Number.isFinite(tipoCambio) || tipoCambio <= 0 || tipoCambio > 999_999.9999)) {
+      setErrorMsg('Ingresa un tipo de cambio válido mayor a cero');
+      return;
+    }
+    submittingRef.current = true;
+    setGuardando(true);
+    setErrorMsg(null);
+    try {
 
     let idProyectoFinal =
       tipoOrigen === 'Tarea Proyecto'
@@ -586,8 +646,15 @@ export function useGastoForm({
       }
     }
 
-    if (onGuardadoExitoso) onGuardadoExitoso(resultado);
-    onClose();
+      if (onGuardadoExitoso) onGuardadoExitoso(resultado);
+      onClose();
+    } catch (err) {
+      if (import.meta.env.DEV) console.error('[useGastoForm] Error guardando gasto:', err);
+      setErrorMsg('No se pudo guardar el gasto. Intenta nuevamente.');
+    } finally {
+      submittingRef.current = false;
+      setGuardando(false);
+    }
   }, [
     descripcion,
     montoNum,
@@ -618,20 +685,18 @@ export function useGastoForm({
     onClose
   ]);
 
-  // Listener de Teclado (Escape y Ctrl+Enter / Cmd+Enter)
+  // Listener de Teclado (Ctrl+Enter / Cmd+Enter; Escape vive en ModalGasto.tsx bajo LIFO)
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
         handleGuardar();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose, handleGuardar]);
+  }, [isOpen, handleGuardar]);
 
   // Eliminación con Búfer Undo
   const handleEliminar = () => {
@@ -707,7 +772,8 @@ export function useGastoForm({
     opcionesTareas,
     handleFechaChange,
     handleGuardar,
-    handleEliminar
+    handleEliminar,
+    guardando
   };
 }
 

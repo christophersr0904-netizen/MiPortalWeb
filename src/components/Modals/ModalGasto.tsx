@@ -101,7 +101,8 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
     opcionesTareas,
     handleFechaChange,
     handleGuardar,
-    handleEliminar
+    handleEliminar,
+    guardando
   } = useGastoForm(props);
 
   const [detallesAvanzadosAbiertos, setDetallesAvanzadosAbiertos] = useState(false);
@@ -131,6 +132,7 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -147,11 +149,8 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
       id="modal-gasto"
       cardId="modal-gasto-card"
       backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      cardClassName="portal-surface elevation-3 w-full max-w-2xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-700/60 flex flex-col shadow-[0_20px_50px_rgba(2,6,23,0.9),0_0_30px_rgba(56,189,248,0.12)] relative text-slate-100 overflow-hidden"
+      cardClassName="portal-surface elevation-3 w-full max-w-2xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-700/60 flex flex-col shadow-cobalt-3 relative text-slate-100 overflow-hidden"
     >
-        {/* Drag handle móvil */}
-        <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto my-2.5 block sm:hidden shrink-0" />
-
         {/* Cabecera Dinámica */}
         <div
           id="modal-gasto-header"
@@ -196,6 +195,7 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
             <button
               type="button"
               onClick={onClose}
+              aria-label="Cerrar modal de gasto"
               className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
               title="Cerrar (Esc)"
             >
@@ -211,6 +211,7 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
             <button
               type="button"
               onClick={() => setErrorMsg(null)}
+              aria-label="Cerrar mensaje de error"
               className="p-0.5 text-rose-400 hover:text-rose-200 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
@@ -276,6 +277,9 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
                 inputMode="decimal"
                 required
                 value={montoOriginal}
+                onKeyDown={(e) => {
+                  if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                }}
                 onChange={(e) => setMontoOriginal(e.target.value)}
                 placeholder="0.00"
                 className="w-full bg-[#0D1526] border border-slate-800/80 focus:border-sky-500/80 focus:ring-1 focus:ring-sky-500/50 rounded-xl px-3 text-3xl font-mono tabular-nums font-bold text-center py-2 text-slate-100 placeholder-slate-600 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none transition-colors duration-150"
@@ -621,6 +625,9 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
                       step="0.001"
                       min="0.001"
                       value={tipoCambio}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
                       onChange={(e) => {
                         const parsed = parseFloat(e.target.value);
                         if (Number.isFinite(parsed) && parsed > 0) {
@@ -766,7 +773,7 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
           </div>
 
           {/* Footer de Acciones */}
-          <div className="shrink-0 sticky bottom-0 bg-[#0D1526]/95 backdrop-blur-md p-3 border-t border-slate-800/80 sm:px-6 z-10 flex items-center justify-between gap-2.5 shadow-lg pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+          <div className="shrink-0 sticky bottom-0 bg-[#0D1526] p-3 border-t border-slate-800/80 sm:px-6 z-10 flex items-center justify-between gap-2.5 shadow-lg pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
             {gastoEditar ? (
               <button
                 type="button"
@@ -789,11 +796,14 @@ export const ModalGasto: React.FC<ModalGastoProps> = (props) => {
               </button>
               <button
                 type="submit"
-                className="h-11 px-5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 shadow-[0_0_20px_rgba(56,189,248,0.25)] hover:shadow-[0_0_25px_rgba(56,189,248,0.4)] active:scale-95 transition-[transform,box-shadow] duration-150 flex items-center justify-center gap-2 cursor-pointer"
+                disabled={guardando}
+                className="h-11 px-5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-500 shadow-[0_0_20px_rgba(56,189,248,0.25)] hover:shadow-[0_0_25px_rgba(56,189,248,0.4)] active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed transition-[transform,box-shadow] duration-150 flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>
-                  {gastoEditar
+                  {guardando
+                    ? 'Guardando...'
+                    : gastoEditar
                     ? 'Guardar Cambios'
                     : modoDual === 'REAL'
                     ? 'Registrar Gasto Real'

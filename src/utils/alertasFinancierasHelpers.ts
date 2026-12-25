@@ -197,7 +197,8 @@ export function generarAlertasFinancierasProactivas({
         ciclos.cicloCerrado.inicio,
         ciclos.cicloCerrado.fin,
         tcUsd,
-        tcEur
+        tcEur,
+        ciclos.cicloCerrado.fechaPago
       );
       const estadoActual = calcularEstadoCuentaCiclo(
         cuenta,
@@ -208,7 +209,8 @@ export function generarAlertasFinancierasProactivas({
         ciclos.cicloActual.inicio,
         ciclos.cicloActual.fin,
         tcUsd,
-        tcEur
+        tcEur,
+        ciclos.cicloActual.fechaPago
       );
       const montoEstimado = estadoCerrado.totalAPagar > 0 ? estadoCerrado.totalAPagar : estadoActual.totalAPagar;
       alertas.push({

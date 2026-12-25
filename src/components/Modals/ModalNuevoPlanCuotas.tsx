@@ -8,13 +8,13 @@
  * ============================================================================
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { X, Building, DollarSign, Layers } from 'lucide-react';
 import { db } from '../../db/db';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
-import { crearCuota, actualizarCuota } from '../../services/cuotasService';
+import { crearLoteCuotas, actualizarCuota } from '../../services/cuotasService';
 import { formatFechaIsoLocal } from '../../utils/timeFormatters';
 import { generateSafeUUID } from '../../utils/uuidGenerator';
 import { SwitchCobalt } from '../UI/SwitchCobalt';
@@ -23,7 +23,9 @@ import { SelectIconicoCobalt } from '../UI/SelectIconicoCobalt';
 import type { OpcionSelectCobalt } from '../UI/SelectIconicoCobalt';
 import { InputFechaCobalt } from '../UI/InputFechaCobalt';
 import { OPCIONES_MONEDA_COBALT } from '../../constants/uiMappers';
-import type { CuotaRecord } from '../../types';
+import type { CuotaRecord, CuentaFinancieraRecord } from '../../types';
+
+const EMPTY_CUENTAS_CUOTA: CuentaFinancieraRecord[] = [];
 
 function sumarMesesCalendarioIso(fechaIso: string, meses: number): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(fechaIso.trim());
@@ -64,9 +66,15 @@ export const ModalNuevoPlanCuotas: React.FC<ModalNuevoPlanCuotasProps> = ({
   const [fechaVencimiento, setFechaVencimiento] = useState('');
   const [agendarCalendar, setAgendarCalendar] = useState(true);
   const [guardando, setGuardando] = useState(false);
+  const submittingRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const cuentasLive = useLiveQuery(() => db.cuentas_financieras.toArray(), []) ?? [];
+  const cuentasLive =
+    useLiveQuery(
+      () => (isOpen ? db.cuentas_financieras.toArray() : Promise.resolve(EMPTY_CUENTAS_CUOTA)),
+      [isOpen],
+      EMPTY_CUENTAS_CUOTA
+    ) ?? EMPTY_CUENTAS_CUOTA;
   const cuentasOrdenadas = useMemo(() => {
     const activas = cuentasLive.filter((c) => c.activa !== false);
     return [...activas].sort((a, b) => {
@@ -121,6 +129,7 @@ export const ModalNuevoPlanCuotas: React.FC<ModalNuevoPlanCuotasProps> = ({
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -130,15 +139,23 @@ export const ModalNuevoPlanCuotas: React.FC<ModalNuevoPlanCuotasProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
-
   const handleGuardar = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (guardando) return;
-    if (!entidad.trim() || montoCuota <= 0 || totalCuotas <= 0) {
-      setErrorMsg('Ingresa una entidad válida, monto y número de cuotas mayor a cero.');
+    if (submittingRef.current || guardando) return;
+    const totalCuotasSeguro = Math.min(120, Math.max(1, Math.round(totalCuotas)));
+    if (
+      !entidad.trim() ||
+      !Number.isFinite(montoCuota) ||
+      montoCuota <= 0 ||
+      montoCuota > 999_999_999_999.99 ||
+      !Number.isFinite(totalCuotas) ||
+      totalCuotas < 1 ||
+      totalCuotas > 120
+    ) {
+      setErrorMsg('Ingresa una entidad válida, monto positivo y entre 1 y 120 cuotas.');
       return;
     }
+    submittingRef.current = true;
     setErrorMsg(null);
     setGuardando(true);
 
@@ -146,34 +163,31 @@ export const ModalNuevoPlanCuotas: React.FC<ModalNuevoPlanCuotasProps> = ({
       const fechaBase = fechaVencimiento || formatFechaIsoLocal(new Date());
 
       if (cuotaAEditar) {
+        const totalEditSeguro = Math.min(120, Math.max(cuotaAEditar.numero_cuota || 1, totalCuotasSeguro));
         await actualizarCuota(cuotaAEditar.id, {
           entidad_financiera: entidad.trim(),
           cuenta_id: cuentaId || null,
-          total_cuotas: Math.max(cuotaAEditar.numero_cuota || 1, totalCuotas),
+          total_cuotas: totalEditSeguro,
           monto_cuota: montoCuota,
           moneda,
           fecha_vencimiento: fechaBase
         });
       } else {
         const idCreditoPadre = generateSafeUUID();
-        const cuotasTotal = Math.min(Math.max(1, Math.round(totalCuotas)), 120);
-        let primeraCuota: CuotaRecord | null = null;
-
-        for (let i = 1; i <= cuotasTotal; i++) {
-          const fechaCuota = sumarMesesCalendarioIso(fechaBase, i - 1);
-          const cuotaCreada = await crearCuota({
-            id_credito_padre: idCreditoPadre,
-            cuenta_id: cuentaId || null,
-            entidad_financiera: entidad.trim(),
-            numero_cuota: i,
-            total_cuotas: cuotasTotal,
-            monto_cuota: montoCuota,
-            moneda,
-            fecha_vencimiento: fechaCuota,
-            estado_cuota: 'PENDIENTE'
-          });
-          if (i === 1) primeraCuota = cuotaCreada;
-        }
+        const cuotasTotal = totalCuotasSeguro;
+        const itemsLote = Array.from({ length: cuotasTotal }, (_, idx) => ({
+          id_credito_padre: idCreditoPadre,
+          cuenta_id: cuentaId || null,
+          entidad_financiera: entidad.trim(),
+          numero_cuota: idx + 1,
+          total_cuotas: cuotasTotal,
+          monto_cuota: montoCuota,
+          moneda,
+          fecha_vencimiento: sumarMesesCalendarioIso(fechaBase, idx),
+          estado_cuota: 'PENDIENTE' as const
+        }));
+        const creadas = await crearLoteCuotas(itemsLote);
+        const primeraCuota = creadas[0] ?? null;
 
         if (agendarCalendar && primeraCuota) {
           sincronizarCreacionCalendar({
@@ -186,7 +200,7 @@ export const ModalNuevoPlanCuotas: React.FC<ModalNuevoPlanCuotasProps> = ({
             tipo_compromiso: 'PUNTUAL',
             agendado_calendar: 'Sí'
           }).catch((err) => {
-            console.warn('[ModalNuevoPlanCuotas] Error al sincronizar con Calendar:', err);
+            if (import.meta.env.DEV) console.warn('[ModalNuevoPlanCuotas] Error al sincronizar con Calendar:', err);
           });
         }
       }
@@ -194,25 +208,24 @@ export const ModalNuevoPlanCuotas: React.FC<ModalNuevoPlanCuotasProps> = ({
       if (onCreadoExitoso) onCreadoExitoso();
       onClose();
     } catch (err) {
-      console.error('[ModalNuevoPlanCuotas] Error guardando cuota:', err);
+      if (import.meta.env.DEV) console.error('[ModalNuevoPlanCuotas] Error guardando cuota:', err);
       setErrorMsg('No se pudo guardar el plan de cuotas. Intenta nuevamente.');
     } finally {
+      submittingRef.current = false;
       setGuardando(false);
     }
   };
 
-  return createPortal(
-    <div
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
       id="modal-nuevo-plan-cuotas"
-      className="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 transition-opacity duration-200"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      cardId="modal-plan-cuotas-card"
+      ariaLabel={esEdicion ? 'Editar cuota' : 'Nuevo plan de crédito y cuotas'}
+      backdropClassName="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      cardClassName="w-full max-w-md max-h-[92dvh] flex flex-col bg-[#0D1526] rounded-t-3xl sm:rounded-2xl border border-slate-800/80 shadow-cobalt-3 p-4 sm:p-5 text-slate-100 overflow-hidden"
     >
-      <div
-        id="modal-plan-cuotas-card"
-        className="w-full max-w-md max-h-[92dvh] flex flex-col bg-[#0D1526] rounded-t-3xl sm:rounded-2xl border border-slate-800/80 shadow-2xl p-4 sm:p-5 text-slate-100 transform-gpu transition-[transform,opacity] duration-150 overflow-hidden"
-      >
         {/* Cabecera Bento Cobalt */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-800">
           <div className="flex items-center gap-2">
@@ -305,9 +318,16 @@ export const ModalNuevoPlanCuotas: React.FC<ModalNuevoPlanCuotasProps> = ({
               <input
                 type="number"
                 min="1"
+                max="120"
                 required
                 value={totalCuotas || ''}
-                onChange={(e) => setTotalCuotas(parseInt(e.target.value) || 1)}
+                onKeyDown={(e) => {
+                  if (['-', '+', 'e', 'E', '.', ','].includes(e.key)) e.preventDefault();
+                }}
+                onChange={(e) => {
+                  const n = parseInt(e.target.value, 10);
+                  setTotalCuotas(Number.isFinite(n) ? Math.min(120, Math.max(1, n)) : 1);
+                }}
                 className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 outline-none focus:ring-1 focus:ring-violet-500 font-mono tabular-nums font-bold [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
               />
             </div>
@@ -323,7 +343,13 @@ export const ModalNuevoPlanCuotas: React.FC<ModalNuevoPlanCuotasProps> = ({
                 min="0.01"
                 required
                 value={montoCuota || ''}
-                onChange={(e) => setMontoCuota(parseFloat(e.target.value) || 0)}
+                onKeyDown={(e) => {
+                  if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                }}
+                onChange={(e) => {
+                  const n = parseFloat(e.target.value);
+                  setMontoCuota(Number.isFinite(n) && n >= 0 ? Math.min(999_999_999_999.99, n) : 0);
+                }}
                 placeholder="0.00"
                 className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 outline-none focus:ring-1 focus:ring-violet-500 font-mono tabular-nums font-bold [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
               />
@@ -361,26 +387,24 @@ export const ModalNuevoPlanCuotas: React.FC<ModalNuevoPlanCuotasProps> = ({
             />
           </div>
 
-          <div className="pt-3 border-t border-slate-800 flex items-center justify-end gap-2 sticky bottom-0 bg-[#0D1526] z-10">
+          <div className="pt-3 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] border-t border-slate-800 flex items-center justify-end gap-2 sticky bottom-0 bg-[#0D1526] z-10">
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/60 transition cursor-pointer text-xs font-semibold"
+              className="min-h-[44px] sm:min-h-[36px] px-3.5 py-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/60 transition cursor-pointer text-xs font-semibold"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={guardando}
-              className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-violet-600 via-violet-500 to-indigo-500 shadow-[0_0_20px_rgba(139,92,246,0.25)] hover:shadow-[0_0_25px_rgba(139,92,246,0.4)] active:scale-95 transition-[transform,box-shadow] duration-150 flex items-center justify-center cursor-pointer disabled:opacity-50"
+              className="min-h-[44px] sm:min-h-[36px] px-5 py-2 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-violet-600 via-violet-500 to-indigo-500 shadow-[0_0_20px_rgba(139,92,246,0.25)] hover:shadow-[0_0_25px_rgba(139,92,246,0.4)] active:scale-95 transition-[transform,box-shadow] duration-150 flex items-center justify-center cursor-pointer disabled:opacity-50"
             >
               {guardando ? 'Guardando...' : esEdicion ? 'Guardar Cambios' : 'Registrar Plan'}
             </button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body
+    </ModalMotionShell>
   );
 };
 

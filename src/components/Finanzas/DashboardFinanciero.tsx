@@ -20,6 +20,7 @@ import {
   ChevronDown
 } from 'lucide-react';
 import { PanelFlujoCaja } from './PanelFlujoCaja';
+import type { FilaFlujoCajaPeriodo } from '../../utils/flujoCajaHelpers';
 import type {
   CuotaRecord,
   GastoRecord,
@@ -63,11 +64,18 @@ export interface DashboardFinancieroProps {
     raw: CuotaRecord | GastoRecord;
   }>;
   optimisticConciliados?: Record<string, boolean>;
+  filasMensualesPrecalculadas?: FilaFlujoCajaPeriodo[];
   onIrAPresupuesto: () => void;
   onIrATransaccionesProgramadas: () => void;
   onToggleConciliarCuota: (cuotaId: string, estadoActual: string) => void;
   onToggleConciliarGasto: (gastoId: string) => void;
 }
+
+const EMPTY_CUENTAS_DASH: CuentaFinancieraRecord[] = [];
+const EMPTY_GASTOS_DASH: GastoRecord[] = [];
+const EMPTY_INGRESOS_DASH: IngresoRecord[] = [];
+const EMPTY_CUOTAS_DASH: CuotaRecord[] = [];
+const EMPTY_OPTIMISTIC_DASH: Record<string, boolean> = {};
 
 const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
   saldoEnManoReal,
@@ -81,10 +89,10 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
   posicionBimonetaria,
   tipoCambioSunat,
   tipoCambioEur = 4.10,
-  cuentas = [],
-  gastos = [],
-  ingresos = [],
-  cuotas = [],
+  cuentas = EMPTY_CUENTAS_DASH,
+  gastos = EMPTY_GASTOS_DASH,
+  ingresos = EMPTY_INGRESOS_DASH,
+  cuotas = EMPTY_CUOTAS_DASH,
   diasCobertura,
   semaforoStatus,
   gastosHormiga,
@@ -94,7 +102,8 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
   ratioEndeudamientoCuotas,
   radarCategorias,
   proximosVencimientos,
-  optimisticConciliados = {},
+  optimisticConciliados = EMPTY_OPTIMISTIC_DASH,
+  filasMensualesPrecalculadas,
   onIrAPresupuesto,
   onIrATransaccionesProgramadas,
   onToggleConciliarCuota,
@@ -105,7 +114,7 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
   return (
     <div
       id="vista-fin-tab-general"
-      className="tab-fin-view p-2.5 sm:p-4 md:p-6 pb-24 md:pb-8 overscroll-contain space-y-3.5 sm:space-y-5 flex-1"
+      className="tab-fin-view p-2.5 sm:p-4 md:p-6 overscroll-contain space-y-3.5 sm:space-y-5 flex-1"
     >
       {/* 1. RESUMEN TOP: SALDO EN MANO HOY VS PROYECCIÓN FIN DE MES (2X2 EN MÓVIL) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 select-none">
@@ -224,6 +233,7 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
         cuentas={cuentas}
         tcUsd={tipoCambioSunat}
         tcEur={tipoCambioEur}
+        filasMensualesPrecalculadas={filasMensualesPrecalculadas}
       />
 
       {/* 2. BENTO GRID: LOS 5 KPIS DE IMPACTO DECISIONAL (LEY DEL SILENCIO VISUAL) */}
@@ -242,7 +252,8 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
             <button
               type="button"
               onClick={() => setKpisExpandidosMovil(!kpisExpandidosMovil)}
-              className="md:hidden flex items-center gap-1 text-[11px] font-bold text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 px-2.5 py-1 rounded-lg transition active:scale-95 cursor-pointer"
+              aria-expanded={kpisExpandidosMovil}
+              className="md:hidden min-h-[36px] flex items-center gap-1 text-[11px] font-bold text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 px-2.5 py-1 rounded-lg transition active:scale-95 cursor-pointer"
             >
               <span>{kpisExpandidosMovil ? 'Ocultar' : 'Ver 5 KPIs'}</span>
               <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${kpisExpandidosMovil ? 'rotate-180' : ''}`} strokeWidth={1.75} />
@@ -445,8 +456,15 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
 
             <div id="lista-radar-categorias-criticas" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {radarCategorias.length === 0 ? (
-                <div className="p-4 rounded-xl bg-[#040711]/60 border border-dashed border-slate-800/80 text-xs text-slate-400 text-center col-span-full">
-                  Sin gastos imputados en el periodo
+                <div className="p-4 rounded-xl bg-[#040711]/60 border border-dashed border-slate-800/80 text-xs text-slate-400 text-center col-span-full space-y-2">
+                  <p>Sin gastos imputados en el periodo</p>
+                  <button
+                    type="button"
+                    onClick={onIrAPresupuesto}
+                    className="min-h-[36px] px-3 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/25 text-[11px] font-semibold transition cursor-pointer"
+                  >
+                    Revisar Techos Presupuestales
+                  </button>
                 </div>
               ) : (
                 radarCategorias.map((c) => (
@@ -485,11 +503,18 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
         <div id="lista-proximos-vencimientos-dashboard" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {proximosVencimientos.length === 0 ? (
             <div className="col-span-full bg-[#040711]/60 border border-dashed border-slate-800/80 rounded-xl py-8 px-6 text-center max-w-md mx-auto w-full">
-              <Clock className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
+              <Clock className="w-6 h-6 text-slate-400 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
               <div className="text-xs font-semibold text-slate-200 mb-1">Sin compromisos pendientes</div>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-slate-400 mb-3">
                 No hay pagos ni cuotas programadas en los próximos 15 días.
               </p>
+              <button
+                type="button"
+                onClick={onIrATransaccionesProgramadas}
+                className="min-h-[36px] px-3 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/25 text-[11px] font-semibold transition cursor-pointer"
+              >
+                Explorar Programados
+              </button>
             </div>
           ) : (
             proximosVencimientos.map((item) => {
@@ -534,7 +559,7 @@ const DashboardFinancieroComponent: React.FC<DashboardFinancieroProps> = ({
                           onToggleConciliarGasto(item.id);
                         }
                       }}
-                      className={`h-7 px-2 rounded-lg text-[10.5px] font-semibold border transition-colors cursor-pointer inline-flex items-center gap-1 ${
+                      className={`min-h-[44px] sm:min-h-[32px] px-3 sm:px-2 rounded-lg text-xs sm:text-[10.5px] font-semibold border transition-colors cursor-pointer inline-flex items-center justify-center gap-1 ${
                         esConciliado
                           ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                           : 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25 border-sky-500/30'

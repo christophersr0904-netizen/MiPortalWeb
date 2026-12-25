@@ -79,8 +79,10 @@ const PanelCuentasTarjetasComponent: React.FC<PanelCuentasTarjetasProps> = ({
     [cuentas, hiddenIdsSet, estaOculto]
   );
 
-  const { resumenesPorCuenta, liquidezTotalPen, deudaTarjetasPen, lineaDisponibleTotalPen } = useMemo(() => {
+  const { resumenesPorCuenta, ciclosPorCuenta, liquidezTotalPen, deudaTarjetasPen, lineaDisponibleTotalPen } = useMemo(() => {
     const mapa = new Map<string, ResumenCuentaFinanciera>();
+    const mapaCiclos = new Map<string, ReturnType<typeof calcularCiclosTarjeta>>();
+    const fechaHoy = new Date();
     let liquidez = 0;
     let deuda = 0;
     let disponible = 0;
@@ -89,6 +91,7 @@ const PanelCuentasTarjetasComponent: React.FC<PanelCuentasTarjetasProps> = ({
       const res = calcularResumenCuenta(c, gastos, ingresos, transferencias, cuotas, tipoCambioUsd, tipoCambioEur);
       mapa.set(c.id, res);
       if (res.esTarjetaCredito) {
+        mapaCiclos.set(c.id, calcularCiclosTarjeta(c.dia_corte || 25, c.dia_pago || 10, fechaHoy));
         deuda += res.lineaUsadaPen;
         disponible += res.lineaDisponiblePen;
       } else {
@@ -98,6 +101,7 @@ const PanelCuentasTarjetasComponent: React.FC<PanelCuentasTarjetasProps> = ({
 
     return {
       resumenesPorCuenta: mapa,
+      ciclosPorCuenta: mapaCiclos,
       liquidezTotalPen: liquidez,
       deudaTarjetasPen: deuda,
       lineaDisponibleTotalPen: disponible
@@ -211,9 +215,7 @@ const PanelCuentasTarjetasComponent: React.FC<PanelCuentasTarjetasProps> = ({
             const res = resumenesPorCuenta.get(cuenta.id);
             const esTarjeta = cuenta.tipo_cuenta === 'TARJETA_CREDITO';
             const simbolo = cuenta.moneda === 'USD' ? '$' : cuenta.moneda === 'EUR' ? '€' : 'S/';
-            const ciclos = esTarjeta
-              ? calcularCiclosTarjeta(cuenta.dia_corte || 25, cuenta.dia_pago || 10, new Date())
-              : null;
+            const ciclos = esTarjeta ? (ciclosPorCuenta.get(cuenta.id) ?? null) : null;
 
             const usoPct = res?.porcentajeUso ?? 0;
             const colorUso = usoPct >= 80 ? 'bg-rose-500' : usoPct >= 50 ? 'bg-amber-500' : 'bg-sky-500';

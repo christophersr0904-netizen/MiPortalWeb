@@ -7,7 +7,7 @@
  * ============================================================================
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { Target, X, Plus, Trash2, RotateCcw, Save } from 'lucide-react';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
@@ -36,11 +36,13 @@ export const DEFAULT_TECHOS_PRESUPUESTO: TechoPresupuestoItem[] = [
 let techosEnMemoria: TechoPresupuestoItem[] | null = null;
 
 // Cargar en segundo plano desde Dexie (con fallback a DEFAULT)
-obtenerConfiguracion<TechoPresupuestoItem[]>(STORAGE_KEY_TECHOS, DEFAULT_TECHOS_PRESUPUESTO).then((val) => {
-  if (Array.isArray(val) && val.length > 0) {
-    techosEnMemoria = val;
-  }
-});
+obtenerConfiguracion<TechoPresupuestoItem[]>(STORAGE_KEY_TECHOS, DEFAULT_TECHOS_PRESUPUESTO)
+  .then((val) => {
+    if (Array.isArray(val) && val.length > 0) {
+      techosEnMemoria = val;
+    }
+  })
+  .catch(() => {});
 
 export function obtenerTechosConfigurados(): TechoPresupuestoItem[] {
   if (techosEnMemoria && techosEnMemoria.length > 0) {
@@ -74,19 +76,40 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
   const [techos, setTechos] = useState<TechoPresupuestoItem[]>([]);
   const [nuevaCategoria, setNuevaCategoria] = useState('');
   const [nuevoMonto, setNuevoMonto] = useState<string>('');
+  const [guardando, setGuardando] = useState(false);
+  const submittingRef = useRef(false);
+  const [confirmRestablecer, setConfirmRestablecer] = useState(false);
+  const confirmTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      obtenerTechosConfiguradosAsync().then((c) => setTechos(c));
-      setNuevaCategoria('');
-      setNuevoMonto('');
-    }
+    return () => {
+      if (confirmTimerRef.current !== null) {
+        window.clearTimeout(confirmTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    obtenerTechosConfiguradosAsync()
+      .then((c) => {
+        if (!cancelled) setTechos(c);
+      })
+      .catch(() => {});
+    setNuevaCategoria('');
+    setNuevoMonto('');
+    setConfirmRestablecer(false);
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -97,7 +120,8 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
   }, [isOpen, onClose]);
 
   const handleModificarMonto = (index: number, valorStr: string) => {
-    const num = Math.max(0, parseFloat(valorStr) || 0);
+    const parsed = parseFloat(valorStr);
+    const num = Number.isFinite(parsed) && parsed >= 0 ? Math.min(999_999_999_999.99, parsed) : 0;
     setTechos((prev) =>
       prev.map((item, idx) => (idx === index ? { ...item, asignado: num } : item))
     );
@@ -117,7 +141,8 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
       mostrarToastCobalt('Esa categoría ya existe en la lista', 'warning');
       return;
     }
-    const monto = Math.max(0, parseFloat(nuevoMonto) || 100);
+    const parsed = parseFloat(nuevoMonto);
+    const monto = Number.isFinite(parsed) && parsed >= 0 ? Math.min(999_999_999_999.99, parsed) : 100;
     setTechos((prev) => [...prev, { categoria: nombre, asignado: monto }]);
     setNuevaCategoria('');
     setNuevoMonto('');
@@ -125,10 +150,14 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
 
   const handleRestablecerDefault = () => {
     setTechos(DEFAULT_TECHOS_PRESUPUESTO);
+    setConfirmRestablecer(false);
     mostrarToastCobalt('Techos restablecidos a valores por defecto', 'info');
   };
 
   const handleGuardar = async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setGuardando(true);
     try {
       techosEnMemoria = techos;
       await guardarConfiguracion(STORAGE_KEY_TECHOS, techos);
@@ -137,8 +166,11 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
       if (onGuardado) onGuardado();
       onClose();
     } catch (e) {
-      console.error('Error al guardar techos:', e);
+      if (import.meta.env.DEV) console.error('Error al guardar techos:', e);
       mostrarToastCobalt('Error al persistir la configuración de techos', 'error');
+    } finally {
+      submittingRef.current = false;
+      setGuardando(false);
     }
   };
 
@@ -152,10 +184,7 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
       cardId="modal-techos-container"
       ariaLabel="Techos de Presupuesto"
       backdropClassName="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-5 z-[10001]"
-      cardClassName="w-full max-w-2xl bg-[#0D1526] border border-slate-800/80 rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden text-slate-100"
-      cardStyle={{
-        boxShadow: '0 20px 40px -10px rgba(2, 6, 23, 0.9), 0 10px 20px -5px rgba(30, 58, 138, 0.25)'
-      }}
+      cardClassName="w-full max-w-2xl bg-[#0D1526] border border-slate-800/80 rounded-t-2xl sm:rounded-2xl shadow-cobalt-3 flex flex-col max-h-[90dvh] overflow-hidden text-slate-100"
     >
         {/* HEADER BENTO */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800/60 bg-[#090D1A]">
@@ -176,6 +205,7 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
             type="button"
             id="btn-cerrar-modal-techos"
             onClick={onClose}
+            aria-label="Cerrar configuración de techos presupuestales"
             className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
             title="Cerrar modal (Esc)"
           >
@@ -204,22 +234,26 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
                     {item.categoria}
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <div className="relative flex items-center">
-                    <span className="absolute left-2.5 text-xs text-slate-500 font-mono">S/</span>
+                    <span className="absolute left-2.5 text-xs text-slate-400 font-mono">S/</span>
                     <input
                       type="number"
                       step="10"
                       min="0"
                       value={item.asignado}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
                       onChange={(e) => handleModificarMonto(idx, e.target.value)}
-                      className="w-28 pl-7 pr-2.5 py-1.5 bg-[#090D1A] border border-slate-700/80 focus:border-emerald-500 rounded-lg text-xs font-mono tabular-nums text-slate-100 outline-none text-right"
+                      className="w-24 sm:w-28 pl-7 pr-2.5 py-1.5 bg-[#090D1A] border border-slate-700/80 focus:border-emerald-500 rounded-lg text-base sm:text-xs font-mono tabular-nums text-slate-100 outline-none text-right"
                     />
                   </div>
                   <button
                     type="button"
                     onClick={() => handleEliminarItem(idx)}
-                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer flex items-center justify-center"
+                    aria-label={`Eliminar techo de ${item.categoria}`}
+                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer flex items-center justify-center"
                     title="Eliminar categoría"
                   >
                     <Trash2 className="w-4 h-4" strokeWidth={1.75} />
@@ -236,18 +270,21 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
               placeholder="Nueva categoría (ej. Mascotas, Seguros)..."
               value={nuevaCategoria}
               onChange={(e) => setNuevaCategoria(e.target.value)}
-              className="flex-1 w-full px-3 py-1.5 bg-[#090D1A] border border-slate-700/80 focus:border-indigo-500 rounded-lg text-xs text-slate-100 outline-none placeholder:text-slate-500"
+              className="flex-1 w-full px-3 py-1.5 bg-[#090D1A] border border-slate-700/80 focus:border-indigo-500 rounded-lg text-base sm:text-xs text-slate-100 outline-none placeholder:text-slate-500"
             />
             <div className="relative flex items-center w-full sm:w-auto">
-              <span className="absolute left-2.5 text-xs text-slate-500 font-mono">S/</span>
+              <span className="absolute left-2.5 text-xs text-slate-400 font-mono">S/</span>
               <input
                 type="number"
                 placeholder="0.00"
                 step="10"
                 min="0"
                 value={nuevoMonto}
+                onKeyDown={(e) => {
+                  if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                }}
                 onChange={(e) => setNuevoMonto(e.target.value)}
-                className="w-full sm:w-28 pl-7 pr-2.5 py-1.5 bg-[#090D1A] border border-slate-700/80 focus:border-indigo-500 rounded-lg text-xs font-mono tabular-nums text-slate-100 outline-none text-right"
+                className="w-full sm:w-28 pl-7 pr-2.5 py-1.5 bg-[#090D1A] border border-slate-700/80 focus:border-indigo-500 rounded-lg text-base sm:text-xs font-mono tabular-nums text-slate-100 outline-none text-right"
               />
             </div>
             <button
@@ -263,14 +300,41 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
 
         {/* FOOTER ACCIONES */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-slate-800/60 bg-[#090D1A]">
-          <button
-            type="button"
-            onClick={handleRestablecerDefault}
-            className="min-h-[44px] px-3 py-1.5 rounded-xl text-xs text-slate-400 hover:text-slate-200 transition flex items-center gap-1.5 cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
-            <span>Restablecer</span>
-          </button>
+          {confirmRestablecer ? (
+            <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-xl bg-amber-950/60 border border-amber-500/40">
+              <span className="text-[11px] font-semibold text-amber-200">¿Restablecer?</span>
+              <button
+                type="button"
+                onClick={handleRestablecerDefault}
+                className="min-h-[36px] px-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
+              >
+                Sí
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmRestablecer(false)}
+                className="min-h-[36px] px-2.5 rounded-lg text-slate-300 hover:bg-slate-800 text-xs font-semibold cursor-pointer"
+              >
+                No
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmRestablecer(true);
+                if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
+                confirmTimerRef.current = window.setTimeout(() => {
+                  setConfirmRestablecer(false);
+                  confirmTimerRef.current = null;
+                }, 4000);
+              }}
+              className="min-h-[44px] px-3 py-1.5 rounded-xl text-xs text-slate-400 hover:text-slate-200 transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Restablecer</span>
+            </button>
+          )}
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -282,11 +346,12 @@ export const ModalTechosPresupuesto: React.FC<ModalTechosPresupuestoProps> = ({
             <button
               type="button"
               id="btn-guardar-techos-modal"
+              disabled={guardando}
               onClick={handleGuardar}
-              className="min-h-[44px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+              className="min-h-[44px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>Guardar Techos</span>
+              <span>{guardando ? 'Guardando...' : 'Guardar Techos'}</span>
             </button>
           </div>
         </div>

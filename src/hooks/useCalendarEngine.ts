@@ -22,7 +22,7 @@ import { conmutarHitoPlanLocal } from '../services/metasService';
 import { actualizarTarea, crearTarea } from '../services/tareasService';
 import { actualizarGasto, crearGastoDetallado } from '../services/gastosService';
 import { actualizarIngreso, crearIngresoDetallado } from '../services/ingresosService';
-import { actualizarCuota } from '../services/cuotasService';
+import { conciliarCuotaConGasto, revertirCuotaYGasto } from '../services/cuotasService';
 import {
   CALENDARIO_CONFIG_KEY,
   normalizarPreferenciasCalendario,
@@ -1081,41 +1081,28 @@ export async function aplicarUndoEntryLocal(entry: CalendarUndoEntry): Promise<b
         void propagarCambioAGoogleCalendar('tarea', tareaRestaurada);
       }
     } else if (entry.entidad === 'gasto') {
-      await db.gastos.update(entry.id, {
+      await actualizarGasto(entry.id, {
         fecha_gasto: entry.snapshot.fecha_gasto,
         hora_inicio: entry.snapshot.hora_inicio,
         estado_pago: entry.snapshot.estado_pago,
         fecha_ejecucion_real: entry.snapshot.fecha_ejecucion_real,
-        updated_at: nowIso,
-        sync_status: 'pending'
+        agendar_calendar: entry.propagarGcal !== false
       });
-
-      if (entry.propagarGcal !== false) {
-        const gastoRestaurado = await db.gastos.get(entry.id);
-        if (gastoRestaurado) {
-          void propagarCambioAGoogleCalendar('gasto', gastoRestaurado);
-        }
-      }
     } else if (entry.entidad === 'ingreso') {
-      await db.ingresos.update(entry.id, {
+      await actualizarIngreso(entry.id, {
         fecha_ingreso: entry.snapshot.fecha_ingreso,
         hora_inicio: entry.snapshot.hora_inicio,
         estado_cobro: entry.snapshot.estado_cobro,
         fecha_ejecucion_real: entry.snapshot.fecha_ejecucion_real,
-        updated_at: nowIso,
-        sync_status: 'pending'
+        agendar_calendar: entry.propagarGcal !== false
       });
-
-      if (entry.propagarGcal !== false) {
-        const ingresoRestaurado = await db.ingresos.get(entry.id);
-        if (ingresoRestaurado) {
-          void propagarCambioAGoogleCalendar('ingreso', ingresoRestaurado);
-        }
-      }
     } else if (entry.entidad === 'cuota') {
-      await actualizarCuota(entry.id, {
-        estado_cuota: entry.snapshot.estado_cuota
-      });
+      if (String(entry.snapshot.estado_cuota || '').toUpperCase() === 'PAGADO') {
+        await conciliarCuotaConGasto(entry.id);
+      } else {
+        const est = String(entry.snapshot.estado_cuota || '').toUpperCase() === 'VENCIDA' ? 'VENCIDA' : 'PENDIENTE';
+        await revertirCuotaYGasto(entry.id, est);
+      }
     } else if (entry.entidad === 'hito') {
       await db.hitos_wbs.update(entry.id, {
         estado: entry.snapshot.estado,
@@ -1342,8 +1329,11 @@ export async function toggleCompletarEventoLocal(
           estado_cuota: prevCuota.estado_cuota
         }
       });
-      const nuevoEstado = item.completado ? 'PENDIENTE' : 'PAGADO';
-      await actualizarCuota(item.sourceId, { estado_cuota: nuevoEstado });
+      if (item.completado) {
+        await revertirCuotaYGasto(item.sourceId, 'PENDIENTE');
+      } else {
+        await conciliarCuotaConGasto(item.sourceId);
+      }
     } else if (item.rawRef.kind === 'gasto') {
       const prevGasto = (await db.gastos.get(item.sourceId)) ?? item.rawRef.record;
       onPushUndo?.({
@@ -1805,7 +1795,17 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
           .toArray(),
         db.cuotas
           .where('fecha_vencimiento')
-          .between(inicioIso, rangoFinUpper, true, true)
+          .between(
+            (() => {
+              const p = inicioIso.split('-').map(Number);
+              if (p.length !== 3) return inicioIso;
+              const d = new Date(p[0], p[1] - 1, p[2] - 45);
+              return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            })(),
+            rangoFinUpper,
+            true,
+            true
+          )
           .toArray(),
         db.habito_cumplimiento_logs
           .filter((l) => {
@@ -1822,7 +1822,17 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
           .toArray(),
         db.gastos
           .where('fecha_gasto')
-          .between(inicioIso, rangoFinUpper, true, true)
+          .between(
+            (() => {
+              const p = inicioIso.split('-').map(Number);
+              if (p.length !== 3) return inicioIso;
+              const d = new Date(p[0], p[1] - 1, p[2] - 45);
+              return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            })(),
+            rangoFinUpper,
+            true,
+            true
+          )
           .filter((g) => String(g.estado_pago || '').toUpperCase() !== '05_ARCHIVADO')
           .toArray(),
         db.ingresos
@@ -2492,6 +2502,10 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     hitosRango,
     gastosRango,
     ingresosRango,
+    cuentasFinancieras,
+    transferenciasFinancieras,
+    inicioIso,
+    finIso,
     mapaLogsCumplimiento,
     fechasEjecucionDesfasadas,
     eventosExternosGcal,

@@ -19,13 +19,44 @@ import {
   convertirAPen,
   type PeriodoFinanzas
 } from '../../utils/finanzasHelpers';
-import type { ActividadPersonal, ProyectoRecord, GastoRecord, IngresoRecord } from '../../types';
+import type {
+  ActividadPersonal,
+  ProyectoRecord,
+  GastoRecord,
+  IngresoRecord,
+  HitoWbsRecord,
+  TareaRecord
+} from '../../types';
+
+const EMPTY_GASTOS_PRES: GastoRecord[] = [];
+const EMPTY_INGRESOS_PRES: IngresoRecord[] = [];
+const EMPTY_PRESUPUESTOS_WBS: { hitos: HitoWbsRecord[]; tareas: TareaRecord[] } = {
+  hitos: [],
+  tareas: []
+};
 import {
   obtenerTechosConfigurados,
   obtenerTechosConfiguradosAsync,
   EVENT_TECHOS_UPDATED,
   type TechoPresupuestoItem
 } from '../Modals/ModalTechosPresupuesto';
+
+export function obtenerEtiquetaPeriodoPresupuesto(periodo: PeriodoFinanzas): string {
+  switch (periodo) {
+    case 'MES_ACTUAL':
+      return 'Mes Actual';
+    case 'MES_ANTERIOR':
+      return 'Mes Anterior';
+    case 'ULTIMOS_3_MESES':
+      return 'Últimos 3 Meses';
+    case 'ANIO_ACTUAL':
+      return 'Año Actual';
+    case 'TODOS':
+      return 'Todos los Periodos';
+    default:
+      return 'Mes Actual';
+  }
+}
 
 export interface TabPresupuestosProps {
   actividadesRaw: ActividadPersonal[];
@@ -93,8 +124,8 @@ function coincideCategoria(catPresupuesto: string, catGasto?: string): boolean {
 const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
   actividadesRaw,
   proyectosRaw,
-  gastosRaw = [],
-  ingresosRaw = [],
+  gastosRaw = EMPTY_GASTOS_PRES,
+  ingresosRaw = EMPTY_INGRESOS_PRES,
   tipoCambioUsd = 3.75,
   tipoCambioEur = 4.10,
   periodo = 'MES_ACTUAL',
@@ -105,12 +136,20 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
   );
 
   useEffect(() => {
-    obtenerTechosConfiguradosAsync().then((t) => setTechosConfig(t));
+    let cancelled = false;
+    obtenerTechosConfiguradosAsync()
+      .then((t) => {
+        if (!cancelled) setTechosConfig(t);
+      })
+      .catch(() => {});
     const handleUpdated = () => {
-      setTechosConfig(obtenerTechosConfigurados());
+      if (!cancelled) setTechosConfig(obtenerTechosConfigurados());
     };
     window.addEventListener(EVENT_TECHOS_UPDATED, handleUpdated);
-    return () => window.removeEventListener(EVENT_TECHOS_UPDATED, handleUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(EVENT_TECHOS_UPDATED, handleUpdated);
+    };
   }, []);
 
   // Gastos filtrados por el periodo financiero activo (inmune a UTC)
@@ -185,9 +224,18 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
       .slice(0, 6);
   }, [actividadesRaw, gastosPeriodo]);
 
-  // Suscripción reactiva ligera a hitos y tareas para imputación relacional de gastos
-  const rawHitosLive = useLiveQuery(() => db.hitos_wbs.toArray(), []) ?? [];
-  const rawTareasLive = useLiveQuery(() => db.tareas.toArray(), []) ?? [];
+  // Suscripción reactiva consolidada a hitos y tareas para imputación relacional (REQ-FINANZAS-13)
+  const wbsLive =
+    useLiveQuery(
+      async () => {
+        const [hitos, tareas] = await Promise.all([db.hitos_wbs.toArray(), db.tareas.toArray()]);
+        return { hitos, tareas };
+      },
+      [],
+      EMPTY_PRESUPUESTOS_WBS
+    ) ?? EMPTY_PRESUPUESTOS_WBS;
+  const rawHitosLive = wbsLive.hitos;
+  const rawTareasLive = wbsLive.tareas;
 
   // Mapeos relacionales para imputar gastos a proyectos de forma reactiva
   const { tareasAProyectoMap, hitosAProyectoMap } = useMemo(() => {
@@ -280,6 +328,12 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
     });
   }, [proyectosRaw, gastosRaw, ingresosRaw, tareasAProyectoMap, hitosAProyectoMap, tipoCambioUsd, tipoCambioEur]);
 
+  const diasRestantesMes = useMemo(() => {
+    const hoy = new Date();
+    const ultimoDiaMes = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0).getDate();
+    return Math.max(1, ultimoDiaMes - hoy.getDate() + 1);
+  }, []);
+
   return (
     <div id="vista-fin-tab-presupuesto" className="tab-fin-view p-4 md:p-6 space-y-5 flex-1 motion-ios-backdrop">
       {/* HEADER PRESUPUESTOS */}
@@ -297,7 +351,7 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
           type="button"
           id="btn-configurar-techos-presupuesto"
           onClick={onConfigurarTechos}
-          className="h-9 px-3.5 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 self-start sm:self-auto cursor-pointer shrink-0"
+          className="min-h-[44px] sm:min-h-[36px] px-3.5 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 self-start sm:self-auto cursor-pointer shrink-0"
         >
           <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
           <span>Configurar Techos</span>
@@ -314,22 +368,19 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
             id="label-periodo-presupuesto"
             className="text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-md bg-[#040711]/70 border border-slate-800/80 text-slate-300"
           >
-            Mes Actual
+            {obtenerEtiquetaPeriodoPresupuesto(periodo)}
           </span>
         </div>
         <div id="lista-presupuestos-categorias" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {categoriasCalculadas.map((pItem) => {
             const tokens = getBurnRateTokens(pItem.pct);
             const disponible = pItem.asignado - pItem.consumido;
-            const hoy = new Date();
-            const ultimoDiaMes = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0).getDate();
-            const diasRestantesMes = Math.max(1, ultimoDiaMes - hoy.getDate() + 1);
             const ritmoDiarioPermitido = disponible / diasRestantesMes;
 
             return (
               <div
                 key={pItem.cat}
-                className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-4.5 relative group space-y-2.5 transition-colors duration-200"
+                className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-5 relative group space-y-2.5 transition-colors duration-200"
               >
                 {/* Barra lateral absoluta según burn-rate */}
                 <div
@@ -404,13 +455,20 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
         <div id="lista-presupuestos-habitos" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {habitosPresupuestos.length === 0 ? (
             <div className="col-span-full portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-8 px-6 text-center max-w-md mx-auto w-full">
-              <Flame className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
+              <Flame className="w-6 h-6 text-slate-400 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
               <div className="text-xs font-semibold text-slate-200 mb-1">
                 Sin presupuestos de hábitos vinculados
               </div>
-              <p className="text-[11px] text-slate-400 leading-relaxed">
+              <p className="text-[11px] text-slate-400 leading-relaxed mb-3">
                 Asigna costo estimado a tus hábitos en el módulo correspondiente para monitorear su inversión.
               </p>
+              <button
+                type="button"
+                onClick={onConfigurarTechos}
+                className="min-h-[36px] px-3 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/25 text-[11px] font-semibold transition cursor-pointer"
+              >
+                Ajustar Techos Mensuales
+              </button>
             </div>
           ) : (
             habitosPresupuestos.map((act) => {
@@ -420,7 +478,7 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
               return (
                 <div
                   key={act.id}
-                  className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-4.5 relative group space-y-2.5 transition-colors duration-200"
+                  className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-5 relative group space-y-2.5 transition-colors duration-200"
                 >
                   <div
                     className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-xl ${tokens.barra} pointer-events-none`}
@@ -485,13 +543,20 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
         <div id="lista-fin-presupuesto-proyectos" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-8">
           {proyectosBurnRate.length === 0 ? (
             <div className="col-span-full portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-8 px-6 text-center max-w-md mx-auto w-full">
-              <Building className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
+              <Building className="w-6 h-6 text-slate-400 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
               <div className="text-xs font-semibold text-slate-200 mb-1">
                 No hay proyectos registrados
               </div>
-              <p className="text-[11px] text-slate-400 leading-relaxed">
+              <p className="text-[11px] text-slate-400 leading-relaxed mb-3">
                 Crea proyectos con presupuesto tope (BAC) para monitorear la tasa de consumo de fondos.
               </p>
+              <button
+                type="button"
+                onClick={onConfigurarTechos}
+                className="min-h-[36px] px-3 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/25 text-[11px] font-semibold transition cursor-pointer"
+              >
+                Configurar Techos
+              </button>
             </div>
           ) : (
             proyectosBurnRate.map((p) => {
@@ -500,7 +565,7 @@ const TabPresupuestosComponent: React.FC<TabPresupuestosProps> = ({
               return (
                 <div
                   key={p.id}
-                  className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-4.5 relative group space-y-3 transition-colors duration-200"
+                  className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-5 relative group space-y-3 transition-colors duration-200"
                 >
                   <div
                     className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-xl ${tokens.barra} pointer-events-none`}

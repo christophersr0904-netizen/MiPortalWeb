@@ -38,16 +38,22 @@ export interface TabControlCuotasProps {
   onEliminarCuota?: (cuota: CuotaRecord) => void;
 }
 
+const EMPTY_CUENTAS_TAB: CuentaFinancieraRecord[] = [];
+const EMPTY_TRANSFERENCIAS_TAB: TransferenciaFinancieraRecord[] = [];
+const EMPTY_GASTOS_TAB: GastoRecord[] = [];
+const EMPTY_INGRESOS_TAB: IngresoRecord[] = [];
+const EMPTY_OPTIMISTIC_MAP: Record<string, boolean> = {};
+
 const TabControlCuotasComponent: React.FC<TabControlCuotasProps> = ({
   cuotasRaw,
-  cuentasRaw = [],
-  transferenciasRaw = [],
-  gastosRaw = [],
-  ingresosRaw = [],
+  cuentasRaw = EMPTY_CUENTAS_TAB,
+  transferenciasRaw = EMPTY_TRANSFERENCIAS_TAB,
+  gastosRaw = EMPTY_GASTOS_TAB,
+  ingresosRaw = EMPTY_INGRESOS_TAB,
   montoCuotasPendientes,
   tipoCambioUsd = 3.75,
   tipoCambioEur = 4.10,
-  optimisticConciliados = {},
+  optimisticConciliados = EMPTY_OPTIMISTIC_MAP,
   onSanearCuotas,
   onAbrirModalNuevaCuota,
   onToggleConciliarCuota,
@@ -110,7 +116,7 @@ const TabControlCuotasComponent: React.FC<TabControlCuotasProps> = ({
           <button
             type="button"
             onClick={onSanearCuotas}
-            className="h-9 px-3 bg-[#040711]/70 hover:bg-slate-800/70 text-slate-300 hover:text-white border border-slate-800/80 hover:border-sky-500/40 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[44px] sm:min-h-[36px] px-3 bg-[#040711]/70 hover:bg-slate-800/70 text-slate-300 hover:text-white border border-slate-800/80 hover:border-sky-500/40 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
             title="Auditar y realinear columnas de cuotas desfasadas"
           >
             <Wrench className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
@@ -119,7 +125,7 @@ const TabControlCuotasComponent: React.FC<TabControlCuotasProps> = ({
           <button
             type="button"
             onClick={onAbrirModalNuevaCuota}
-            className="h-9 px-3.5 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[44px] sm:min-h-[36px] px-3.5 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
             <span>Nuevo Plan de Crédito</span>
@@ -214,7 +220,7 @@ const TabControlCuotasComponent: React.FC<TabControlCuotasProps> = ({
             return (
               <div
                 key={c.id}
-                className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-4.5 relative group space-y-3 flex flex-col justify-between transition-colors duration-200"
+                className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-5 relative group space-y-3 flex flex-col justify-between transition-colors duration-200"
               >
                 {/* Barra lateral absoluta según estado de la cuota */}
                 <div
@@ -310,7 +316,7 @@ const TabControlCuotasComponent: React.FC<TabControlCuotasProps> = ({
                         onClick={() => onEditarCuota(c)}
                         title="Editar cuota"
                         aria-label={`Editar cuota ${c.codigo_legado || c.entidad_financiera}`}
-                        className="h-8 w-8 rounded-lg bg-[#040711]/70 hover:bg-slate-800/80 text-slate-400 hover:text-sky-300 border border-slate-800/80 hover:border-sky-500/40 flex items-center justify-center transition-colors cursor-pointer"
+                        className="min-h-[36px] min-w-[36px] rounded-lg bg-[#040711]/70 hover:bg-slate-800/80 text-slate-400 hover:text-sky-300 border border-slate-800/80 hover:border-sky-500/40 flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
                       </button>
@@ -321,7 +327,7 @@ const TabControlCuotasComponent: React.FC<TabControlCuotasProps> = ({
                         onClick={() => onEliminarCuota(c)}
                         title="Eliminar cuota"
                         aria-label={`Eliminar cuota ${c.codigo_legado || c.entidad_financiera}`}
-                        className="h-8 w-8 rounded-lg bg-[#040711]/70 hover:bg-rose-500/15 text-slate-400 hover:text-rose-300 border border-slate-800/80 hover:border-rose-500/40 flex items-center justify-center transition-colors cursor-pointer"
+                        className="min-h-[36px] min-w-[36px] rounded-lg bg-[#040711]/70 hover:bg-rose-500/15 text-slate-400 hover:text-rose-300 border border-slate-800/80 hover:border-rose-500/40 flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
                       </button>
@@ -329,7 +335,7 @@ const TabControlCuotasComponent: React.FC<TabControlCuotasProps> = ({
                     <button
                       type="button"
                       onClick={() => onToggleConciliarCuota(c.id, c.estado_cuota)}
-                      className={`h-8 px-3 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+                      className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
                         esPagado
                           ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35'
                           : 'bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30'

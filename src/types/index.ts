@@ -629,6 +629,7 @@ export interface CuotaRecord {
   fecha_vencimiento: string;
   estado_cuota: 'PAGADO' | 'PENDIENTE' | 'VENCIDO' | string;
   id_evento_calendar?: string;
+  version?: number;
   updated_at: string;
   sync_status: SyncStatus;
 }

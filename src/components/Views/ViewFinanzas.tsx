@@ -3,9 +3,9 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { SPRING_IOS_TIGHT, SPRING_SNAPPY } from '../../constants/motionPresets';
 import { triggerHaptic } from '../../utils/haptics';
-import { crearGastoDetallado, eliminarGasto } from '../../services/gastosService';
-import { eliminarIngreso } from '../../services/ingresosService';
-import { eliminarCuota } from '../../services/cuotasService';
+import { actualizarGasto, eliminarGasto } from '../../services/gastosService';
+import { actualizarIngreso, eliminarIngreso } from '../../services/ingresosService';
+import { conciliarCuotaConGasto, eliminarCuota, revertirCuotaYGasto } from '../../services/cuotasService';
 import { syncManager } from '../../services/syncManager';
 import {
   Wallet,
@@ -37,7 +37,11 @@ import { generateSafeUUID } from '../../utils/uuidGenerator';
 import { ModalGasto } from '../Modals/ModalGasto';
 import { ModalIngreso } from '../Modals/ModalIngreso';
 import { ModalNuevoPlanCuotas } from '../Modals/ModalNuevoPlanCuotas';
-import { ModalTechosPresupuesto, obtenerTechosConfigurados } from '../Modals/ModalTechosPresupuesto';
+import {
+  ModalTechosPresupuesto,
+  obtenerTechosConfigurados,
+  EVENT_TECHOS_UPDATED
+} from '../Modals/ModalTechosPresupuesto';
 import { QuickPayStrip } from '../Finanzas/QuickPayStrip';
 import { ModalPagoRapidoPlantilla } from '../Finanzas/ModalPagoRapidoPlantilla';
 import { ModalGestionPlantillas } from '../Finanzas/ModalGestionPlantillas';
@@ -66,7 +70,38 @@ import { DashboardFinanciero } from '../Finanzas/DashboardFinanciero';
 import { TabControlCuotas } from '../Finanzas/TabControlCuotas';
 import { TabPresupuestos } from '../Finanzas/TabPresupuestos';
 import { useUndoDelete } from '../../hooks/useUndoDelete';
-import type { GastoRecord, IngresoRecord, CuotaRecord, CuentaFinancieraRecord } from '../../types';
+import type {
+  GastoRecord,
+  IngresoRecord,
+  CuotaRecord,
+  CuentaFinancieraRecord,
+  TransferenciaFinancieraRecord,
+  ReglaRecurrenciaFinancieraRecord,
+  ProyectoRecord,
+  ActividadPersonal
+} from '../../types';
+
+interface FinanzasLiveSnapshot {
+  gastos: GastoRecord[];
+  ingresos: IngresoRecord[];
+  cuotas: CuotaRecord[];
+  cuentas: CuentaFinancieraRecord[];
+  transferencias: TransferenciaFinancieraRecord[];
+  reglas: ReglaRecurrenciaFinancieraRecord[];
+  proyectos: ProyectoRecord[];
+  actividades: ActividadPersonal[];
+}
+
+const EMPTY_FINANZAS_DATA: FinanzasLiveSnapshot = {
+  gastos: [],
+  ingresos: [],
+  cuotas: [],
+  cuentas: [],
+  transferencias: [],
+  reglas: [],
+  proyectos: [],
+  actividades: []
+};
 
 function leerCampoTextoExtra(obj: unknown, key: string): string {
   if (!obj || typeof obj !== 'object') return '';
@@ -138,14 +173,27 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
   const [alertasExpandido, setAlertasExpandido] = useState(false);
   const [cuentaEstadoDesdeAlerta, setCuentaEstadoDesdeAlerta] = useState<CuentaFinancieraRecord | null>(null);
   const [idsPorDetallar, setIdsPorDetallar] = useState<string[]>([]);
+  const [techosVersion, setTechosVersion] = useState(0);
   const recurrenciasMaterializadasRef = useRef(false);
+  const conciliandoIdsRef = useRef<Set<string>>(new Set());
+  const saneandoCuotasRef = useRef(false);
+  const tcAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const handleTechosUpdated = () => setTechosVersion((v) => v + 1);
+    window.addEventListener(EVENT_TECHOS_UPDATED, handleTechosUpdated);
+    return () => {
+      window.removeEventListener(EVENT_TECHOS_UPDATED, handleTechosUpdated);
+      tcAbortRef.current?.abort();
+    };
+  }, []);
 
   // Materialización idempotente de pagos/ingresos fijos al montar (1 sola vez, no bloqueante)
   useEffect(() => {
     if (recurrenciasMaterializadasRef.current) return;
     recurrenciasMaterializadasRef.current = true;
     void materializarRecurrenciasPendientes().catch((err) => {
-      console.warn('[ViewFinanzas] Aviso en materialización de recurrencias:', err);
+      if (import.meta.env.DEV) console.warn('[ViewFinanzas] Aviso en materialización de recurrencias:', err);
     });
   }, []);
 
@@ -178,7 +226,10 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
         setIdsPorDetallar(normalizarIdsPorDetallar(detail));
       } else {
         obtenerConfiguracion<string[]>(GASTOS_POR_DETALLAR_CONFIG_KEY, [])
-          .then((raw) => setIdsPorDetallar(normalizarIdsPorDetallar(raw)))
+          .then((raw) => {
+            if (!activo) return;
+            setIdsPorDetallar(normalizarIdsPorDetallar(raw));
+          })
           .catch(() => {});
       }
     };
@@ -222,11 +273,14 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
     if (!filtrosPopoverAbierto) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
         e.stopPropagation();
         setFiltrosPopoverAbierto(false);
       }
     };
     const handleClickOutside = (e: MouseEvent) => {
+      if (esPantallaMovil) return;
       if (filtrosPopoverRef.current && !filtrosPopoverRef.current.contains(e.target as Node)) {
         setFiltrosPopoverAbierto(false);
       }
@@ -237,7 +291,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
       window.removeEventListener('keydown', handleKeyDown, true);
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [filtrosPopoverAbierto]);
+  }, [filtrosPopoverAbierto, esPantallaMovil]);
 
   // Listener para evento custom global 'pmo:clear-filters' (tecla X) (REQ-UI-UX-16-FEAT)
   useEffect(() => {
@@ -291,6 +345,8 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
     if (!tcManualPopoverAbierto) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
         e.stopPropagation();
         setTcManualPopoverAbierto(false);
       }
@@ -317,16 +373,43 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
     return () => clearTimeout(t);
   }, [toastMsg]);
 
-  // Queries reactivos desde Dexie con ordenamiento indexado nativo (REQ-PERF-P2-02)
-  // Utiliza el índice B-Tree 'fecha_gasto' y 'fecha_ingreso' para evitar ordenamientos en memoria
-  const rawGastosLive = useLiveQuery(() => db.gastos.orderBy('fecha_gasto').reverse().toArray(), []) ?? [];
-  const rawIngresosLive = useLiveQuery(() => db.ingresos.orderBy('fecha_ingreso').reverse().toArray(), []) ?? [];
-  const rawCuotasLive = useLiveQuery(() => db.cuotas.orderBy('fecha_vencimiento').toArray(), []) ?? [];
-  const rawCuentasLive = useLiveQuery(() => db.cuentas_financieras.toArray(), []) ?? [];
-  const rawTransferenciasLive = useLiveQuery(() => db.transferencias_financieras.orderBy('fecha').reverse().toArray(), []) ?? [];
-  const rawReglasRecurrenciaLive = useLiveQuery(() => db.reglas_recurrencia_financiera.toArray(), []) ?? [];
-  const rawProyectosLive = useLiveQuery(() => db.proyectos.toArray(), []) ?? [];
-  const rawActividadesLive = useLiveQuery(() => db.actividades_personales.toArray(), []) ?? [];
+  // Consulta consolidada única en Dexie vía Promise.all síncrono (8 -> 1 useLiveQuery, REQ-FINANZAS-13)
+  const finanzasLive =
+    useLiveQuery(
+      async (): Promise<FinanzasLiveSnapshot> => {
+        const [
+          gastos,
+          ingresos,
+          cuotas,
+          cuentas,
+          transferencias,
+          reglas,
+          proyectos,
+          actividades
+        ] = await Promise.all([
+          db.gastos.orderBy('fecha_gasto').reverse().toArray(),
+          db.ingresos.orderBy('fecha_ingreso').reverse().toArray(),
+          db.cuotas.orderBy('fecha_vencimiento').toArray(),
+          db.cuentas_financieras.toArray(),
+          db.transferencias_financieras.orderBy('fecha').reverse().toArray(),
+          db.reglas_recurrencia_financiera.toArray(),
+          db.proyectos.toArray(),
+          db.actividades_personales.toArray()
+        ]);
+        return { gastos, ingresos, cuotas, cuentas, transferencias, reglas, proyectos, actividades };
+      },
+      [],
+      EMPTY_FINANZAS_DATA
+    ) ?? EMPTY_FINANZAS_DATA;
+
+  const rawGastosLive = finanzasLive.gastos;
+  const rawIngresosLive = finanzasLive.ingresos;
+  const rawCuotasLive = finanzasLive.cuotas;
+  const rawCuentasLive = finanzasLive.cuentas;
+  const rawTransferenciasLive = finanzasLive.transferencias;
+  const rawReglasRecurrenciaLive = finanzasLive.reglas;
+  const rawProyectosLive = finanzasLive.proyectos;
+  const rawActividadesLive = finanzasLive.actividades;
 
   const gastosRaw = useMemo(() => rawGastosLive.filter((g) => {
     const idOrigen = g.id_origen_vinculado || '';
@@ -349,7 +432,9 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
   const handleRefreshTC = async () => {
     if (actualizandoTC) return;
     setActualizandoTC(true);
+    tcAbortRef.current?.abort();
     const controller = new AbortController();
+    tcAbortRef.current = controller;
     const timeoutId = window.setTimeout(() => controller.abort(), 4000);
     try {
       const resp = await fetch('https://open.er-api.com/v6/latest/USD', {
@@ -358,16 +443,25 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status}`);
       }
-      const data = (await resp.json()) as { rates?: Record<string, number> };
-      const ratePen = Number(data?.rates?.PEN);
-      const rateEur = Number(data?.rates?.EUR);
-      if (!Number.isFinite(ratePen) || ratePen <= 0) {
-        throw new Error('Cotización PEN inválida');
+      const rawJson: unknown = await resp.json();
+      if (!rawJson || typeof rawJson !== 'object') {
+        throw new Error('Respuesta JSON de cotización inválida');
+      }
+      const rates = (rawJson as { rates?: unknown }).rates;
+      if (!rates || typeof rates !== 'object') {
+        throw new Error('Estructura de tasas de cambio inválida');
+      }
+      const ratesMap = rates as Record<string, unknown>;
+      const ratePen = Number(ratesMap.PEN);
+      const rateEur = Number(ratesMap.EUR);
+      if (!Number.isFinite(ratePen) || ratePen < 0.5 || ratePen > 25) {
+        throw new Error('Cotización PEN fuera de rango');
       }
 
       const nuevoUsd = Number(ratePen.toFixed(3));
-      const nuevoEur = Number.isFinite(rateEur) && rateEur > 0
-        ? Number((ratePen / rateEur).toFixed(3))
+      const eurCalculado = Number.isFinite(rateEur) && rateEur > 0 ? ratePen / rateEur : NaN;
+      const nuevoEur = Number.isFinite(eurCalculado) && eurCalculado >= 0.5 && eurCalculado <= 25
+        ? Number(eurCalculado.toFixed(3))
         : tipoCambioEur;
       const nowIso = new Date().toISOString();
 
@@ -399,8 +493,15 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
     e.preventDefault();
     const usdVal = Number(parseFloat(tcUsdInput).toFixed(3));
     const eurVal = Number(parseFloat(tcEurInput).toFixed(3));
-    if (!Number.isFinite(usdVal) || usdVal <= 0 || !Number.isFinite(eurVal) || eurVal <= 0) {
-      setToastMsg('Ingresa valores numéricos válidos mayores a 0 para USD y EUR.');
+    if (
+      !Number.isFinite(usdVal) ||
+      usdVal < 0.5 ||
+      usdVal > 25 ||
+      !Number.isFinite(eurVal) ||
+      eurVal < 0.5 ||
+      eurVal > 25
+    ) {
+      setToastMsg('Ingresa valores numéricos válidos entre 0.50 y 25.00 para USD y EUR.');
       return;
     }
     const nowIso = new Date().toISOString();
@@ -676,8 +777,13 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
   // ==========================================
   const proximosVencimientos = useMemo(() => {
     const hoy = new Date();
+    hoy.setHours(0, 0, 0, 0);
     const hoyMs = hoy.getTime();
     const oneDayMs = 86400000;
+    const parseLocalMs = (fechaIso: string) => {
+      const limpia = fechaIso.split('T')[0];
+      return new Date(`${limpia}T00:00:00`).getTime();
+    };
 
     const items: Array<{
       id: string;
@@ -699,8 +805,8 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
       if (esPagado) continue;
       const fStr = c.fecha_vencimiento;
       if (!fStr) continue;
-      const fMs = new Date(fStr).getTime();
-      const diffDias = Math.ceil((fMs - hoyMs) / oneDayMs);
+      const fMs = parseLocalMs(fStr);
+      const diffDias = Math.round((fMs - hoyMs) / oneDayMs);
       if (diffDias >= -5 && diffDias <= 15) {
         items.push({
           id: c.id,
@@ -726,8 +832,8 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
       if (est !== 'PENDIENTE' && est !== 'PROGRAMADO') continue;
       const fStr = g.fecha_gasto;
       if (!fStr) continue;
-      const fMs = new Date(fStr).getTime();
-      const diffDias = Math.ceil((fMs - hoyMs) / oneDayMs);
+      const fMs = parseLocalMs(fStr);
+      const diffDias = Math.round((fMs - hoyMs) / oneDayMs);
       if (diffDias >= -5 && diffDias <= 15) {
         items.push({
           id: g.id,
@@ -854,24 +960,21 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
     return count;
   }, [periodo, tipoFlujo, segmento, gastosRaw, ingresosRaw]);
 
-  // Alternar conciliación con UI Optimista instantánea (0ms)
-  const handleToggleConciliar = async (trx: TransaccionUnificada) => {
+  // Alternar conciliación con UI Optimista instantánea (0ms) + lock síncrono por ID
+  const handleToggleConciliar = useCallback(async (trx: TransaccionUnificada) => {
+    if (conciliandoIdsRef.current.has(trx.id)) return;
+    conciliandoIdsRef.current.add(trx.id);
     const nuevoEstado = !trx.esConciliado;
     setOptimisticConciliados((prev) => ({ ...prev, [trx.id]: nuevoEstado }));
 
-    const nowIso = new Date().toISOString();
     try {
       if (trx.tipo === 'INGRESO') {
-        await db.ingresos.update(trx.id, {
-          estado_cobro: nuevoEstado ? 'COBRADO' : 'PENDIENTE',
-          updated_at: nowIso,
-          sync_status: 'pending'
+        await actualizarIngreso(trx.id, {
+          estado_cobro: nuevoEstado ? 'COBRADO' : 'PENDIENTE'
         });
       } else {
-        await db.gastos.update(trx.id, {
-          estado_pago: nuevoEstado ? 'PAGADO' : 'PENDIENTE',
-          updated_at: nowIso,
-          sync_status: 'pending'
+        await actualizarGasto(trx.id, {
+          estado_pago: nuevoEstado ? 'PAGADO' : 'PENDIENTE'
         });
       }
       void syncManager.sincronizarTodo().catch(() => {});
@@ -882,53 +985,30 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
         delete copy[trx.id];
         return copy;
       });
+    } finally {
+      conciliandoIdsRef.current.delete(trx.id);
     }
-  };
+  }, []);
 
-  // Conciliar cuota con UI Optimista instantánea (0ms) + creación idempotente de gasto PAGADO
-  const handleToggleConciliarCuota = async (cuotaId: string, estadoActual: string) => {
+  // Conciliar cuota con UI Optimista instantánea (0ms) + lock síncrono + paridad atómica Cuota <-> Gasto
+  const handleToggleConciliarCuota = useCallback(async (cuotaId: string, estadoActual: string) => {
+    if (conciliandoIdsRef.current.has(cuotaId)) return;
+    conciliandoIdsRef.current.add(cuotaId);
     const estadoReal = (estadoActual || '').toUpperCase() === 'PAGADO';
     const nuevoEstado = !estadoReal;
 
     setOptimisticConciliados((prev) => ({ ...prev, [cuotaId]: nuevoEstado }));
 
     try {
-      await db.cuotas.update(cuotaId, {
-        estado_cuota: nuevoEstado ? 'PAGADO' : 'PENDIENTE',
-        updated_at: new Date().toISOString(),
-        sync_status: 'pending'
-      });
-
       if (nuevoEstado) {
-        const cuota = await db.cuotas.get(cuotaId);
-        if (cuota) {
-          const gastoExistente = await db.gastos
-            .filter((g) => g.id_origen_vinculado === cuota.id && (g.tipo_origen || '').toUpperCase() === 'CUOTA')
-            .first();
-          if (!gastoExistente) {
-            const monedaOrig = cuota.moneda === 'USD' ? 'USD' : 'PEN';
-            const tcAplicado = monedaOrig === 'USD' ? tipoCambioSunat : 1;
-            const montoPen = convertirAPen(Number(cuota.monto_cuota || 0), monedaOrig, tipoCambioSunat, tipoCambioEur);
-            await crearGastoDetallado({
-              tipo_origen: 'CUOTA',
-              id_origen_vinculado: cuota.id,
-              cuenta_id: cuota.cuenta_id ?? null,
-              categoria_gasto: 'Cuotas y Créditos',
-              descripcion_gasto: `Cuota ${cuota.numero_cuota}/${cuota.total_cuotas} - ${cuota.entidad_financiera}`,
-              moneda_original: monedaOrig,
-              monto_original: Number(cuota.monto_cuota || 0),
-              tipo_cambio: tcAplicado,
-              monto_pen: montoPen,
-              fecha_gasto: formatFechaIsoLocal(new Date()),
-              estado_pago: 'PAGADO',
-              metodo_pago: 'Transferencia Bancaria',
-              agendar_calendar: false,
-              agendado_calendar: 'No'
-            });
-          }
-        }
+        await conciliarCuotaConGasto(cuotaId, {
+          tcUsd: tipoCambioSunat,
+          tcEur: tipoCambioEur,
+          fechaPago: formatFechaIsoLocal(new Date())
+        });
+      } else {
+        await revertirCuotaYGasto(cuotaId, 'PENDIENTE');
       }
-
       void syncManager.sincronizarTodo().catch(() => {});
     } catch {
       // Rollback
@@ -937,11 +1017,13 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
         delete copy[cuotaId];
         return copy;
       });
+    } finally {
+      conciliandoIdsRef.current.delete(cuotaId);
     }
-  };
+  }, [tipoCambioSunat, tipoCambioEur]);
 
   // Conciliar gasto desde widget de Dashboard
-  const handleToggleConciliarGasto = (gastoId: string) => {
+  const handleToggleConciliarGasto = useCallback((gastoId: string) => {
     const gasto = gastosRaw.find((g) => g.id === gastoId);
     if (!gasto) return;
     const est = (gasto.estado_pago || '').toUpperCase();
@@ -950,7 +1032,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
       ? optimisticConciliados[gastoId]
       : esConciliadoReal;
 
-    handleToggleConciliar({
+    void handleToggleConciliar({
       id: gastoId,
       tipo: 'GASTO',
       codigo: gasto.codigo_legado || 'GAS',
@@ -962,10 +1044,10 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
       esConciliado,
       raw: gasto
     });
-  };
+  }, [gastosRaw, optimisticConciliados, handleToggleConciliar]);
 
   // Edición de transacciones
-  const handleEditarTrx = (trx: TransaccionUnificada) => {
+  const handleEditarTrx = useCallback((trx: TransaccionUnificada) => {
     if (trx.tipo === 'GASTO') {
       setGastoAEditar(trx.raw as GastoRecord);
       setModalGastoAbierto(true);
@@ -973,10 +1055,10 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
       setIngresoAEditar(trx.raw as IngresoRecord);
       setModalIngresoAbierto(true);
     }
-  };
+  }, []);
 
   // Eliminación con búfer de deshacer y borrado optimista en 0ms
-  const handleEliminarTrx = (trx: TransaccionUnificada) => {
+  const handleEliminarTrx = useCallback((trx: TransaccionUnificada) => {
     if (trx.tipo === 'GASTO') {
       programarEliminacion({
         tabla: 'gastos',
@@ -1000,7 +1082,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
         }
       });
     }
-  };
+  }, [programarEliminacion]);
 
   // Editar y Eliminar Cuotas (con búfer Undo)
   const handleEditarCuota = useCallback((cuota: CuotaRecord) => {
@@ -1022,8 +1104,11 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
   }, [programarEliminacion]);
 
   // Saneamiento real de cuotas: estados vencidos, montos/monedas inválidas e id_credito_padre
-  const handleSanearCuotas = async () => {
-    const todas = await db.cuotas.toArray();
+  const handleSanearCuotas = useCallback(async () => {
+    if (saneandoCuotasRef.current) return;
+    saneandoCuotasRef.current = true;
+    try {
+      const todas = await db.cuotas.toArray();
     const hoyIso = formatFechaIsoLocal(new Date());
     const nowIso = new Date().toISOString();
     const padresPorFirma = new Map<string, string>();
@@ -1075,6 +1160,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
       if (Object.keys(cambios).length > 0) {
         await db.cuotas.update(c.id, {
           ...cambios,
+          version: (c.version || 1) + 1,
           updated_at: nowIso,
           sync_status: 'pending'
         });
@@ -1088,7 +1174,10 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
     } else {
       setToastMsg('Auditoría de cuotas completada: 0 incidencias detectadas.');
     }
-  };
+    } finally {
+      saneandoCuotasRef.current = false;
+    }
+  }, []);
 
   // Matriz canónica de configuración de pestañas reordenada
   const PESTANAS_FINANZAS = useMemo<Array<{
@@ -1162,8 +1251,9 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
   );
 
   const alertasProactivas = useMemo(
-    () =>
-      generarAlertasFinancierasProactivas({
+    () => {
+      void techosVersion;
+      return generarAlertasFinancierasProactivas({
         gastos: gastosRaw,
         ingresos: ingresosRaw,
         cuotas: cuotasRaw,
@@ -1173,8 +1263,10 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
         filasFlujoMensual: filasFlujoMensualAlertas,
         tcUsd: tipoCambioSunat,
         tcEur: tipoCambioEur
-      }),
+      });
+    },
     [
+      techosVersion,
       gastosRaw,
       ingresosRaw,
       cuotasRaw,
@@ -1185,6 +1277,38 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
       tipoCambioEur
     ]
   );
+
+  const handleToggleAlertasExpandido = useCallback(() => {
+    setAlertasExpandido((prev) => !prev);
+  }, []);
+
+  const handleSeleccionarPlantilla = useCallback((tpl: PlantillaGastoRapido) => {
+    setPlantillaActivaPago(tpl);
+  }, []);
+
+  const handleAbrirGestionPlantillas = useCallback(() => {
+    setModalGestionPlantillasAbierto(true);
+  }, []);
+
+  const handleAbrirModalNuevaCuota = useCallback(() => {
+    setCuotaAEditar(null);
+    setModalCuotaAbierto(true);
+  }, []);
+
+  const handleAbrirModalTechos = useCallback(() => {
+    setModalTechosAbierto(true);
+  }, []);
+
+  const handleIrAPresupuesto = useCallback(() => {
+    startTabTransition(() => setTabActiva('presupuesto'));
+  }, []);
+
+  const handleIrATransaccionesProgramadas = useCallback(() => {
+    startTabTransition(() => {
+      setTabActiva('transacciones');
+      setEstadoFlujo('PROGRAMADO');
+    });
+  }, []);
 
   const handleAccionAlerta = useCallback((alerta: AlertaFinanciera) => {
     setAlertasExpandido(false);
@@ -1225,7 +1349,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
   return (
     <div
       id="vista-financiero-wrapper"
-      className="flex-1 bg-[#040711] flex flex-col w-full h-full overflow-y-auto overscroll-contain pb-24 md:pb-8 transition-colors duration-200 custom-scrollbar select-none"
+      className="flex-1 bg-[#040711] flex flex-col w-full h-full overflow-y-auto overscroll-contain pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-8 transition-colors duration-200 custom-scrollbar select-none"
     >
       {/* ================================================================= */}
       {/* TOOLBAR EJECUTIVA UNIFICADA DE FINANZAS (1 FILA MÓVIL + DESKTOP)  */}
@@ -1235,13 +1359,13 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
         <div
           role="toolbar"
           aria-label="Barra móvil de herramientas de Finanzas"
-          className="flex sm:hidden items-center justify-between gap-1.5 h-11 px-2.5 overflow-visible"
+          className="flex sm:hidden items-center justify-between gap-1.5 min-h-[44px] py-1 px-2.5 overflow-visible"
         >
           <select
             aria-label="Periodo financiero móvil"
             value={periodo}
             onChange={(e) => setPeriodo(e.target.value as PeriodoFinanzas)}
-            className="h-8 max-w-[138px] pl-2 pr-5 text-xs bg-white/[0.04] border border-white/[0.08] rounded-lg outline-none text-slate-200 font-medium font-mono tabular-nums cursor-pointer"
+            className="min-h-[36px] max-w-[144px] pl-2 pr-5 text-base sm:text-xs bg-white/[0.04] border border-white/[0.08] rounded-lg outline-none text-slate-200 font-medium font-mono tabular-nums cursor-pointer"
           >
             <option value="MES_ACTUAL" className="bg-[#0B1221] text-slate-200">Mes Actual</option>
             <option value="MES_ANTERIOR" className="bg-[#0B1221] text-slate-200">Mes Anterior</option>
@@ -1256,7 +1380,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
               onClick={() => setBusquedaMovilAbierta((prev) => !prev)}
               aria-label="Buscar movimientos"
               aria-expanded={busquedaMovilAbierta}
-              className={`h-8 w-8 rounded-lg flex items-center justify-center transition cursor-pointer border ${
+              className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center transition cursor-pointer border ${
                 busquedaMovilAbierta || busquedaTrx
                   ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
                   : 'text-slate-400 hover:text-slate-200 bg-white/[0.03] border-white/[0.06]'
@@ -1270,8 +1394,8 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
               onClick={() => setFiltrosPopoverAbierto((prev) => !prev)}
               aria-expanded={filtrosPopoverAbierto}
               aria-label="Filtros financieros"
-              className={`h-8 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer border ${
-                filtrosSecundariosActivosCount > 0 ? 'px-2' : 'w-8'
+              className={`min-h-[36px] rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer border ${
+                filtrosSecundariosActivosCount > 0 ? 'px-2.5' : 'min-w-[36px]'
               } ${
                 filtrosPopoverAbierto || filtrosSecundariosActivosCount > 0
                   ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
@@ -1290,7 +1414,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
               type="button"
               onClick={handleRefreshTC}
               aria-label={`Tipo de cambio USD ${tipoCambioSunat.toFixed(3)}`}
-              className="h-8 px-2 rounded-lg bg-white/[0.03] border border-white/[0.06] text-amber-400 text-[11px] font-mono tabular-nums font-semibold inline-flex items-center gap-1 cursor-pointer"
+              className="min-h-[36px] px-2 rounded-lg bg-white/[0.03] border border-white/[0.06] text-amber-400 text-[11px] font-mono tabular-nums font-semibold inline-flex items-center gap-1 cursor-pointer"
             >
               <RefreshCw
                 className={`w-3 h-3 ${actualizandoTC ? 'animate-spin' : ''}`}
@@ -1305,15 +1429,15 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
         {/* Buscador inline desplegable en móvil */}
         {busquedaMovilAbierta && (
           <div className="sm:hidden px-2.5 pb-2">
-            <div className="relative flex items-center bg-[#0D1526] border border-sky-500/35 rounded-lg h-9">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 pointer-events-none" strokeWidth={1.75} aria-hidden="true" />
+            <div className="relative flex items-center bg-[#0D1526] border border-sky-500/35 rounded-lg min-h-[40px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" strokeWidth={1.75} aria-hidden="true" />
               <input
                 type="text"
                 autoFocus
                 value={busquedaTrx}
                 onChange={(e) => setBusquedaTrx(e.target.value)}
                 placeholder="Buscar gasto, ingreso o categoría..."
-                className="w-full h-full bg-transparent text-slate-200 placeholder-slate-500 text-xs pl-8 pr-8 outline-none"
+                className="w-full h-full bg-transparent text-slate-200 placeholder-slate-400 text-base sm:text-xs pl-8 pr-9 outline-none"
               />
               <button
                 type="button"
@@ -1322,7 +1446,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
                   setBusquedaMovilAbierta(false);
                 }}
                 aria-label="Cerrar buscador"
-                className="h-7 w-7 rounded flex items-center justify-center absolute right-1 text-slate-400 hover:text-slate-100 cursor-pointer"
+                className="min-h-[36px] min-w-[36px] rounded flex items-center justify-center absolute right-0.5 text-slate-400 hover:text-slate-100 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
               </button>
@@ -1349,7 +1473,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
                     triggerHaptic('selection');
                     startTabTransition(() => setTabActiva(tab.id));
                   }}
-                  className={`relative h-8 px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`relative min-h-[36px] px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     estaActiva ? 'text-sky-200' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -1374,7 +1498,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
                   setCuotaAEditar(null);
                   setModalCuotaAbierto(true);
                 }}
-                className="h-8 px-2.5 rounded-lg bg-violet-500/15 text-violet-300 border border-violet-500/30 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[44px] sm:min-h-[36px] px-2.5 rounded-lg bg-violet-500/15 text-violet-300 border border-violet-500/30 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span>Plan</span>
@@ -1384,7 +1508,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
                 <button
                   type="button"
                   onClick={() => setModalGastoAbierto(true)}
-                  className="h-8 px-2 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[11px] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
+                  className="min-h-[44px] sm:min-h-[36px] px-2.5 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[11px] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
                 >
                   <Plus className="w-3 h-3" strokeWidth={1.75} aria-hidden="true" />
                   <span>Gasto</span>
@@ -1392,7 +1516,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
                 <button
                   type="button"
                   onClick={() => setModalIngresoAbierto(true)}
-                  className="h-8 px-2 rounded-lg bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[11px] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
+                  className="min-h-[44px] sm:min-h-[36px] px-2.5 rounded-lg bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[11px] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
                 >
                   <Plus className="w-3 h-3" strokeWidth={1.75} aria-hidden="true" />
                   <span>Ingreso</span>
@@ -1558,13 +1682,18 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
                 )}
               </button>
 
-              {filtrosPopoverAbierto && !esPantallaMovil && (
-                <div
-                  id="popover-filtros-unificados-finanzas"
-                  role="dialog"
-                  aria-label="Filtros de finanzas"
-                  className="absolute right-0 top-full mt-1.5 z-[9990] w-[340px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none"
-                >
+              <AnimatePresence>
+                {filtrosPopoverAbierto && !esPantallaMovil && (
+                  <motion.div
+                    id="popover-filtros-unificados-finanzas"
+                    role="dialog"
+                    aria-label="Filtros de finanzas"
+                    initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                    transition={{ duration: 0.16, ease: [0.32, 0.72, 0, 1] }}
+                    className="absolute right-0 top-full mt-1.5 z-[9990] w-[340px] max-w-[calc(100vw-24px)] bg-[#0D1526] border border-slate-800/80 rounded-xl shadow-cobalt-3 p-3.5 text-slate-200 select-none"
+                  >
                   {/* Cabecera del Popover */}
                   <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">
                     <div className="flex items-center gap-2 min-w-0">
@@ -1728,8 +1857,9 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
                       </div>
                     </div>
                   </div>
-                </div>
-              )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
             {/* Reset Rápido Condicional */}
@@ -1779,56 +1909,62 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
                 <Pencil className="w-3 h-3" strokeWidth={1.75} aria-hidden="true" />
               </button>
 
-              {tcManualPopoverAbierto && (
-                <form
-                  onSubmit={handleGuardarTCManual}
-                  role="dialog"
-                  aria-label="Editar tipo de cambio"
-                  className="absolute right-0 top-full mt-1.5 z-[9990] w-60 bg-[#0B1221]/95 backdrop-blur-xl border border-slate-800/80 rounded-xl shadow-2xl shadow-black/50 p-3 space-y-2.5 text-xs text-slate-200"
-                >
-                  <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
-                    <span className="font-semibold text-slate-100">Tipo de Cambio Manual</span>
-                    <button
-                      type="button"
-                      onClick={() => setTcManualPopoverAbierto(false)}
-                      className="text-slate-400 hover:text-white cursor-pointer"
-                      aria-label="Cerrar editor de tipo de cambio"
-                    >
-                      <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[10px] text-slate-400 mb-1">USD → PEN</label>
-                      <input
-                        type="number"
-                        step="0.001"
-                        min="0.001"
-                        value={tcUsdInput}
-                        onChange={(e) => setTcUsdInput(e.target.value)}
-                        className="w-full h-8 px-2 rounded-lg bg-[#040711] border border-slate-800 text-amber-300 font-mono tabular-nums font-bold outline-none focus:border-sky-500/50"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] text-slate-400 mb-1">EUR → PEN</label>
-                      <input
-                        type="number"
-                        step="0.001"
-                        min="0.001"
-                        value={tcEurInput}
-                        onChange={(e) => setTcEurInput(e.target.value)}
-                        className="w-full h-8 px-2 rounded-lg bg-[#040711] border border-slate-800 text-sky-300 font-mono tabular-nums font-bold outline-none focus:border-sky-500/50"
-                      />
-                    </div>
-                  </div>
-                  <button
-                    type="submit"
-                    className="w-full h-8 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 font-semibold transition cursor-pointer"
+              <AnimatePresence>
+                {tcManualPopoverAbierto && (
+                  <motion.form
+                    onSubmit={handleGuardarTCManual}
+                    role="dialog"
+                    aria-label="Editar tipo de cambio"
+                    initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                    transition={{ duration: 0.16, ease: [0.32, 0.72, 0, 1] }}
+                    className="absolute right-0 top-full mt-1.5 z-[9990] w-60 bg-[#0D1526] border border-slate-800/80 rounded-xl shadow-cobalt-3 p-3 space-y-2.5 text-xs text-slate-200"
                   >
-                    Guardar TC
-                  </button>
-                </form>
-              )}
+                    <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
+                      <span className="font-semibold text-slate-100">Tipo de Cambio Manual</span>
+                      <button
+                        type="button"
+                        onClick={() => setTcManualPopoverAbierto(false)}
+                        className="text-slate-400 hover:text-white cursor-pointer"
+                        aria-label="Cerrar editor de tipo de cambio"
+                      >
+                        <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-1">USD → PEN</label>
+                        <input
+                          type="number"
+                          step="0.001"
+                          min="0.001"
+                          value={tcUsdInput}
+                          onChange={(e) => setTcUsdInput(e.target.value)}
+                          className="w-full h-8 px-2 rounded-lg bg-[#040711] border border-slate-800 text-amber-300 font-mono tabular-nums font-bold outline-none focus:border-sky-500/50"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-1">EUR → PEN</label>
+                        <input
+                          type="number"
+                          step="0.001"
+                          min="0.001"
+                          value={tcEurInput}
+                          onChange={(e) => setTcEurInput(e.target.value)}
+                          className="w-full h-8 px-2 rounded-lg bg-[#040711] border border-slate-800 text-sky-300 font-mono tabular-nums font-bold outline-none focus:border-sky-500/50"
+                        />
+                      </div>
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full h-8 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 font-semibold transition cursor-pointer"
+                    >
+                      Guardar TC
+                    </button>
+                  </motion.form>
+                )}
+              </AnimatePresence>
             </div>
 
             <span
@@ -1894,8 +2030,10 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
             <button
               type="button"
               onClick={() => setAlertasExpandido((prev) => !prev)}
+              aria-label={`Ver ${alertasResumenCount} alertas financieras`}
+              aria-expanded={alertasExpandido}
               title="Expandir centro de alertas financieras"
-              className="shrink-0 h-7 px-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-mono tabular-nums font-bold inline-flex items-center gap-1 cursor-pointer"
+              className="shrink-0 min-h-[36px] min-w-[36px] px-2.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-mono tabular-nums font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
             >
               <AlertTriangle className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span>{alertasResumenCount}</span>
@@ -1977,7 +2115,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
       <CentroAlertasFinancieras
         alertas={alertasProactivas}
         expandido={alertasExpandido}
-        onToggleExpandido={() => setAlertasExpandido((prev) => !prev)}
+        onToggleExpandido={handleToggleAlertasExpandido}
         onAccionAlerta={handleAccionAlerta}
       />
 
@@ -1991,8 +2129,8 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
             <div className="flex-1 min-w-0">
               <QuickPayStrip
                 plantillas={plantillasRapidas}
-                onSeleccionarPlantilla={(tpl) => setPlantillaActivaPago(tpl)}
-                onAbrirGestion={() => setModalGestionPlantillasAbierto(true)}
+                onSeleccionarPlantilla={handleSeleccionarPlantilla}
+                onAbrirGestion={handleAbrirGestionPlantillas}
               />
             </div>
             <button
@@ -2208,10 +2346,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
           tipoCambioEur={tipoCambioEur}
           optimisticConciliados={optimisticConciliados}
           onSanearCuotas={handleSanearCuotas}
-          onAbrirModalNuevaCuota={() => {
-            setCuotaAEditar(null);
-            setModalCuotaAbierto(true);
-          }}
+          onAbrirModalNuevaCuota={handleAbrirModalNuevaCuota}
           onToggleConciliarCuota={handleToggleConciliarCuota}
           onEditarCuota={handleEditarCuota}
           onEliminarCuota={handleEliminarCuota}
@@ -2230,7 +2365,7 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
           tipoCambioUsd={tipoCambioSunat}
           tipoCambioEur={tipoCambioEur}
           periodo={periodo}
-          onConfigurarTechos={() => setModalTechosAbierto(true)}
+          onConfigurarTechos={handleAbrirModalTechos}
         />
       )}
 
@@ -2264,33 +2399,39 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
           radarCategorias={radarCategorias}
           proximosVencimientos={proximosVencimientos}
           optimisticConciliados={optimisticConciliados}
-          onIrAPresupuesto={() => startTabTransition(() => setTabActiva('presupuesto'))}
-          onIrATransaccionesProgramadas={() => {
-            startTabTransition(() => {
-              setTabActiva('transacciones');
-              setEstadoFlujo('PROGRAMADO');
-            });
-          }}
+          filasMensualesPrecalculadas={filasFlujoMensualAlertas}
+          onIrAPresupuesto={handleIrAPresupuesto}
+          onIrATransaccionesProgramadas={handleIrATransaccionesProgramadas}
           onToggleConciliarCuota={handleToggleConciliarCuota}
           onToggleConciliarGasto={handleToggleConciliarGasto}
         />
       )}
 
       {/* BOTTOM SHEET DE FILTROS MÓVIL (<640px) VIA PORTAL */}
-      {filtrosPopoverAbierto && esPantallaMovil && createPortal(
-        <div
-          id="bottom-sheet-filtros-finanzas-backdrop"
-          className="fixed inset-0 z-[10001] bg-slate-950/80 backdrop-blur-sm flex items-end justify-center"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setFiltrosPopoverAbierto(false);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Filtros financieros"
-            className="w-full max-h-[85dvh] overflow-y-auto bg-[#0D1526] border-t border-slate-800/80 rounded-t-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-4 text-slate-200"
-          >
+      {typeof document !== 'undefined' && createPortal(
+        <AnimatePresence>
+          {filtrosPopoverAbierto && esPantallaMovil && (
+            <motion.div
+              id="bottom-sheet-filtros-finanzas-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="fixed inset-0 z-[10001] bg-slate-950/80 backdrop-blur-sm flex items-end justify-center"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setFiltrosPopoverAbierto(false);
+              }}
+            >
+              <motion.div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Filtros financieros"
+                initial={{ y: '100%' }}
+                animate={{ y: 0 }}
+                exit={{ y: '100%' }}
+                transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
+                className="w-full max-h-[85dvh] overflow-y-auto bg-[#0D1526] border-t border-slate-800/80 rounded-t-2xl shadow-cobalt-3 p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-4 text-slate-200"
+              >
             <div className="flex items-center justify-between border-b border-slate-800/60 pb-2.5">
               <div className="flex items-center gap-2">
                 <SlidersHorizontal className="w-4 h-4 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
@@ -2389,8 +2530,10 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
             >
               Aplicar Filtros
             </button>
-          </div>
-        </div>,
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>,
         document.body
       )}
 
@@ -2474,22 +2617,31 @@ export const ViewFinanzas: React.FC<ViewFinanzasProps> = ({
       />
 
       {/* Toast reactivo nativo Cobalt */}
-      {toastMsg && (
-        <div
-          id="toast-finanzas"
-          className="fixed bottom-24 md:bottom-6 right-4 md:right-6 z-50 bg-[#0D1526] border border-slate-800/80 shadow-[0_10px_25px_-5px_rgba(2,6,23,0.85)] text-slate-200 px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 transition-opacity duration-200"
-        >
-          <span className="w-2 h-2 rounded-full bg-emerald-400" />
-          <span>{toastMsg}</span>
-          <button
-            type="button"
-            onClick={() => setToastMsg(null)}
-            className="text-slate-400 hover:text-white ml-2 text-xs"
+      <AnimatePresence>
+        {toastMsg && (
+          <motion.div
+            id="toast-finanzas"
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
+            className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] md:bottom-6 right-4 md:right-6 z-50 bg-[#0D1526] border border-slate-800/80 shadow-cobalt-3 text-slate-200 pl-4 pr-2 py-2 rounded-xl text-xs flex items-center gap-2"
           >
-            ×
-          </button>
-        </div>
-      )}
+            <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+            <span>{toastMsg}</span>
+            <button
+              type="button"
+              onClick={() => setToastMsg(null)}
+              aria-label="Cerrar notificación"
+              className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800/60 ml-1 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

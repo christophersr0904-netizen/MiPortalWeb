@@ -16,7 +16,7 @@ import type {
   CuotaRecord,
   TipoCuentaFinanciera
 } from '../types';
-import { convertirAPen } from './finanzasHelpers';
+import { convertirAPen, DEFAULT_TIPO_CAMBIO } from './finanzasHelpers';
 
 export interface ResumenCuentaFinanciera {
   cuentaId: string;
@@ -82,7 +82,7 @@ export const ETIQUETAS_TIPO_CUENTA: Record<TipoCuentaFinanciera, string> = {
   TARJETA_CREDITO: 'Tarjeta de Crédito'
 };
 
-function convertirAMonedaDestino(
+export function convertirAMonedaDestino(
   monto: number,
   monedaOrigen: string | undefined,
   monedaDestino: 'PEN' | 'USD' | 'EUR',
@@ -93,9 +93,11 @@ function convertirAMonedaDestino(
   if (!Number.isFinite(n)) return 0;
   const orig = (monedaOrigen || 'PEN').toUpperCase();
   if (orig === monedaDestino) return n;
-  const enPen = convertirAPen(n, orig, tcUsd, tcEur);
-  if (monedaDestino === 'USD') return tcUsd > 0 ? enPen / tcUsd : enPen;
-  if (monedaDestino === 'EUR') return tcEur > 0 ? enPen / tcEur : enPen;
+  const tcUsdSeguro = Number.isFinite(tcUsd) && tcUsd > 0 ? tcUsd : DEFAULT_TIPO_CAMBIO.usd;
+  const tcEurSeguro = Number.isFinite(tcEur) && tcEur > 0 ? tcEur : DEFAULT_TIPO_CAMBIO.eur;
+  const enPen = convertirAPen(n, orig, tcUsdSeguro, tcEurSeguro);
+  if (monedaDestino === 'USD') return enPen / tcUsdSeguro;
+  if (monedaDestino === 'EUR') return enPen / tcEurSeguro;
   return enPen;
 }
 
@@ -179,6 +181,7 @@ export function calcularResumenCuenta(
   let transferenciasEntrantes = 0;
   let transferenciasSalientes = 0;
   for (const trf of transferencias) {
+    if (trf.cuenta_origen_id && trf.cuenta_origen_id === trf.cuenta_destino_id) continue;
     if (trf.cuenta_destino_id === cuenta.id) {
       transferenciasEntrantes += convertirAMonedaDestino(
         Number(trf.monto_destino || 0),
@@ -331,11 +334,13 @@ export function calcularEstadoCuentaCiclo(
   cicloInicio: string,
   cicloFin: string,
   tcUsd: number = 3.75,
-  tcEur: number = 4.10
+  tcEur: number = 4.10,
+  fechaFinPagos?: string
 ): EstadoCuentaCicloResumen {
   const moneda = cuenta.moneda || 'PEN';
   const inicioNorm = cicloInicio.split('T')[0];
   const finNorm = cicloFin.split('T')[0];
+  const finPagosNorm = fechaFinPagos ? fechaFinPagos.split('T')[0] : finNorm;
   const movimientos: MovimientoEstadoCuenta[] = [];
 
   let totalConsumos = 0;
@@ -348,6 +353,12 @@ export function calcularEstadoCuentaCiclo(
     if (!fechaStr) return false;
     const f = fechaStr.split('T')[0];
     return f >= inicioNorm && f <= finNorm;
+  };
+
+  const enRangoPagos = (fechaStr?: string): boolean => {
+    if (!fechaStr) return false;
+    const f = fechaStr.split('T')[0];
+    return f >= inicioNorm && f <= finPagosNorm;
   };
 
   for (const g of gastos) {
@@ -429,8 +440,11 @@ export function calcularEstadoCuentaCiclo(
   }
 
   for (const t of transferencias) {
-    if (!enRango(t.fecha)) continue;
-    if (t.cuenta_destino_id === cuenta.id) {
+    if (t.cuenta_origen_id && t.cuenta_origen_id === t.cuenta_destino_id) continue;
+    const esPagoEntrante = t.cuenta_destino_id === cuenta.id;
+    const dentroVentana = esPagoEntrante ? enRangoPagos(t.fecha) : enRango(t.fecha);
+    if (!dentroVentana) continue;
+    if (esPagoEntrante) {
       const montoMon = convertirAMonedaDestino(
         Number(t.monto_destino || 0),
         t.moneda_destino,

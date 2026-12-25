@@ -9,7 +9,7 @@
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { X, FileText, CreditCard, Calendar, ArrowUpRight, ArrowDownRight } from 'lucide-react';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { formatearFechaDdMmYyyy } from '../../utils/timeFormatters';
@@ -74,6 +74,7 @@ export const ModalEstadoCuentaCiclo: React.FC<ModalEstadoCuentaCicloProps> = ({
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -111,26 +112,21 @@ export const ModalEstadoCuentaCiclo: React.FC<ModalEstadoCuentaCicloProps> = ({
     );
   }, [cuenta, gastos, ingresos, cuotas, transferencias, rangoActivo, tipoCambioUsd, tipoCambioEur]);
 
-  if (!cuenta || !estadoCuenta) return null;
+  const esTarjeta = cuenta?.tipo_cuenta === 'TARJETA_CREDITO';
+  const simbolo = cuenta?.moneda === 'USD' ? '$' : cuenta?.moneda === 'EUR' ? '€' : 'S/';
 
-  const esTarjeta = cuenta.tipo_cuenta === 'TARJETA_CREDITO';
-  const simbolo = cuenta.moneda === 'USD' ? '$' : cuenta.moneda === 'EUR' ? '€' : 'S/';
-
-  return createPortal(
-    <div
+  return (
+    <ModalMotionShell
+      isOpen={Boolean(cuenta && estadoCuenta)}
+      onClose={onClose}
       id="modal-estado-cuenta-backdrop"
-      className="fixed inset-0 z-[10002] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      cardId="modal-estado-cuenta-card"
+      ariaLabel={cuenta ? `Estado de cuenta ${cuenta.nombre}` : 'Estado de cuenta'}
+      backdropClassName="fixed inset-0 z-[10002] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      cardClassName="w-full max-w-2xl h-[92dvh] sm:h-auto sm:max-h-[88dvh] flex flex-col bg-[#0D1526] border border-slate-800/80 rounded-t-3xl sm:rounded-2xl shadow-cobalt-3 overflow-hidden text-slate-100"
     >
-      <div
-        id="modal-estado-cuenta-card"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Estado de cuenta ${cuenta.nombre}`}
-        className="w-full max-w-2xl h-[92dvh] sm:h-auto sm:max-h-[88dvh] flex flex-col bg-[#0D1526] border border-slate-800/80 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden text-slate-100"
-      >
+      {cuenta && estadoCuenta && (
+        <>
         {/* Cabecera */}
         <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-800/60 bg-[#090D1A]">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -332,7 +328,7 @@ export const ModalEstadoCuentaCiclo: React.FC<ModalEstadoCuentaCicloProps> = ({
                         <div className={`font-bold ${esPositivo ? 'text-emerald-400' : 'text-rose-400'}`}>
                           {esPositivo ? '+' : '-'}{simbolo} {mov.montoMonedaCuenta.toFixed(2)}
                         </div>
-                        <div className="text-[10px] text-slate-500">{mov.estado}</div>
+                        <div className="text-[10px] text-slate-400">{mov.estado}</div>
                       </div>
                     </div>
                   );
@@ -343,7 +339,7 @@ export const ModalEstadoCuentaCiclo: React.FC<ModalEstadoCuentaCicloProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-3 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-slate-800/60 bg-[#090D1A] flex justify-end">
+        <div className="px-4 py-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-slate-800/60 bg-[#090D1A] flex justify-end">
           <button
             type="button"
             onClick={onClose}
@@ -352,8 +348,8 @@ export const ModalEstadoCuentaCiclo: React.FC<ModalEstadoCuentaCicloProps> = ({
             Cerrar
           </button>
         </div>
-      </div>
-    </div>,
-    document.body
+        </>
+      )}
+    </ModalMotionShell>
   );
 };

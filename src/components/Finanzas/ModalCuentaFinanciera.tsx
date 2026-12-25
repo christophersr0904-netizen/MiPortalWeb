@@ -8,8 +8,8 @@
  * ============================================================================
  */
 
-import React, { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { X, CreditCard, Wallet, Landmark, Save } from 'lucide-react';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import {
@@ -61,6 +61,7 @@ export const ModalCuentaFinanciera: React.FC<ModalCuentaFinancieraProps> = ({
   const [esPredeterminada, setEsPredeterminada] = useState(false);
   const [notas, setNotas] = useState('');
   const [guardando, setGuardando] = useState(false);
+  const submittingRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const esEdicion = Boolean(cuentaEditar);
@@ -109,6 +110,7 @@ export const ModalCuentaFinanciera: React.FC<ModalCuentaFinancieraProps> = ({
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -118,29 +120,37 @@ export const ModalCuentaFinanciera: React.FC<ModalCuentaFinancieraProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
-
-  const parseOpcionalNum = (val: string): number | null => {
+  const parseOpcionalNum = (val: string, min = 0, max = 999_999_999_999.99): number | null => {
     const limpio = val.trim();
     if (!limpio) return null;
     const n = parseFloat(limpio);
-    return Number.isFinite(n) ? n : null;
+    if (!Number.isFinite(n)) return null;
+    return Math.min(max, Math.max(min, n));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (guardando) return;
+    if (submittingRef.current || guardando) return;
     if (!nombre.trim()) {
       setErrorMsg('Ingresa un nombre para la cuenta o tarjeta.');
       return;
     }
 
-    const saldoNum = parseFloat(saldoInicial);
-    const lineaNum = esTarjeta ? parseOpcionalNum(lineaCredito) : null;
-    const corteNum = esTarjeta ? Math.min(31, Math.max(1, parseInt(diaCorte, 10) || 25)) : null;
-    const pagoNum = esTarjeta ? Math.min(31, Math.max(1, parseInt(diaPago, 10) || 10)) : null;
-    const desgValNum = esTarjeta && desgravamenTipo !== 'NINGUNO' ? parseOpcionalNum(desgravamenValor) : null;
+    const saldoRaw = parseFloat(saldoInicial);
+    const saldoNum = Number.isFinite(saldoRaw)
+      ? Math.min(999_999_999_999.99, Math.max(-999_999_999_999.99, saldoRaw))
+      : 0;
+    const lineaNum = esTarjeta ? parseOpcionalNum(lineaCredito, 0, 999_999_999_999.99) : null;
+    const corteParsed = parseInt(diaCorte, 10);
+    const pagoParsed = parseInt(diaPago, 10);
+    const corteNum = esTarjeta ? Math.min(31, Math.max(1, Number.isFinite(corteParsed) ? corteParsed : 25)) : null;
+    const pagoNum = esTarjeta ? Math.min(31, Math.max(1, Number.isFinite(pagoParsed) ? pagoParsed : 10)) : null;
+    const desgMax = desgravamenTipo === 'PORCENTAJE' ? 100 : 999_999.9999;
+    const desgValNum = esTarjeta && desgravamenTipo !== 'NINGUNO' ? parseOpcionalNum(desgravamenValor, 0, desgMax) : null;
+    const membresiaNum = esTarjeta ? parseOpcionalNum(membresiaAnual, 0, 9_999_999_999.99) : null;
+    const teaNum = esTarjeta ? parseOpcionalNum(teaReferencial, 0, 999.99) : null;
 
+    submittingRef.current = true;
     setGuardando(true);
     setErrorMsg(null);
 
@@ -150,15 +160,15 @@ export const ModalCuentaFinanciera: React.FC<ModalCuentaFinancieraProps> = ({
         tipo_cuenta: tipoCuenta,
         entidad_financiera: entidad.trim() || undefined,
         moneda,
-        saldo_inicial: Number.isFinite(saldoNum) ? saldoNum : 0,
+        saldo_inicial: saldoNum,
         linea_credito_total: lineaNum,
         dia_corte: corteNum,
         dia_pago: pagoNum,
         desgravamen_tipo: esTarjeta ? desgravamenTipo : 'NINGUNO',
         desgravamen_valor: desgValNum,
         desgravamen_exonerar_saldo_cero: esTarjeta ? exonerarSaldoCero : true,
-        membresia_anual: esTarjeta ? parseOpcionalNum(membresiaAnual) : null,
-        tea_referencial: esTarjeta ? parseOpcionalNum(teaReferencial) : null,
+        membresia_anual: membresiaNum,
+        tea_referencial: teaNum,
         es_predeterminada: esPredeterminada,
         activa: true,
         notas: notas.trim() || undefined
@@ -173,28 +183,24 @@ export const ModalCuentaFinanciera: React.FC<ModalCuentaFinancieraProps> = ({
       }
       onClose();
     } catch (err) {
-      console.error('[ModalCuentaFinanciera] Error guardando cuenta:', err);
+      if (import.meta.env.DEV) console.error('[ModalCuentaFinanciera] Error guardando cuenta:', err);
       setErrorMsg('No se pudo guardar la cuenta. Intenta nuevamente.');
     } finally {
+      submittingRef.current = false;
       setGuardando(false);
     }
   };
 
-  return createPortal(
-    <div
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
       id="modal-cuenta-financiera-backdrop"
-      className="fixed inset-0 z-[10002] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      cardId="modal-cuenta-financiera-card"
+      ariaLabel={esEdicion ? 'Editar cuenta financiera' : 'Nueva cuenta o tarjeta'}
+      backdropClassName="fixed inset-0 z-[10002] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      cardClassName="w-full max-w-lg max-h-[92dvh] flex flex-col bg-[#0D1526] border border-slate-800/80 rounded-t-3xl sm:rounded-2xl shadow-cobalt-3 overflow-hidden text-slate-100"
     >
-      <div
-        id="modal-cuenta-financiera-card"
-        role="dialog"
-        aria-modal="true"
-        aria-label={esEdicion ? 'Editar cuenta financiera' : 'Nueva cuenta o tarjeta'}
-        className="w-full max-w-lg max-h-[92dvh] flex flex-col bg-[#0D1526] border border-slate-800/80 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden text-slate-100"
-      >
         {/* Cabecera */}
         <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-800/60 bg-[#090D1A]">
           <div className="flex items-center gap-2.5">
@@ -297,6 +303,9 @@ export const ModalCuentaFinanciera: React.FC<ModalCuentaFinancieraProps> = ({
                   step="0.01"
                   inputMode="decimal"
                   value={saldoInicial}
+                  onKeyDown={(e) => {
+                    if (['e', 'E', '+'].includes(e.key)) e.preventDefault();
+                  }}
                   onChange={(e) => setSaldoInicial(e.target.value)}
                   className="w-full min-h-[44px] px-3 rounded-xl bg-[#040711] border border-slate-800 text-slate-100 font-mono tabular-nums font-bold outline-none focus:border-sky-500/60"
                 />
@@ -320,6 +329,9 @@ export const ModalCuentaFinanciera: React.FC<ModalCuentaFinancieraProps> = ({
                       min="0"
                       inputMode="decimal"
                       value={lineaCredito}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
                       onChange={(e) => setLineaCredito(e.target.value)}
                       placeholder="Ej. 8000"
                       className="w-full min-h-[42px] px-3 rounded-xl bg-[#0D1526] border border-slate-800 text-slate-100 font-mono tabular-nums font-bold outline-none focus:border-violet-500/60"
@@ -332,6 +344,9 @@ export const ModalCuentaFinanciera: React.FC<ModalCuentaFinancieraProps> = ({
                       min="1"
                       max="31"
                       value={diaCorte}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E', '.', ','].includes(e.key)) e.preventDefault();
+                      }}
                       onChange={(e) => setDiaCorte(e.target.value)}
                       className="w-full min-h-[42px] px-3 rounded-xl bg-[#0D1526] border border-slate-800 text-slate-100 font-mono tabular-nums font-bold outline-none focus:border-violet-500/60"
                     />
@@ -343,6 +358,9 @@ export const ModalCuentaFinanciera: React.FC<ModalCuentaFinancieraProps> = ({
                       min="1"
                       max="31"
                       value={diaPago}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E', '.', ','].includes(e.key)) e.preventDefault();
+                      }}
                       onChange={(e) => setDiaPago(e.target.value)}
                       className="w-full min-h-[42px] px-3 rounded-xl bg-[#0D1526] border border-slate-800 text-slate-100 font-mono tabular-nums font-bold outline-none focus:border-violet-500/60"
                     />
@@ -371,8 +389,12 @@ export const ModalCuentaFinanciera: React.FC<ModalCuentaFinancieraProps> = ({
                         type="number"
                         step="0.01"
                         min="0"
+                        max={desgravamenTipo === 'PORCENTAJE' ? '100' : undefined}
                         inputMode="decimal"
                         value={desgravamenValor}
+                        onKeyDown={(e) => {
+                          if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                        }}
                         onChange={(e) => setDesgravamenValor(e.target.value)}
                         placeholder={desgravamenTipo === 'FIJO' ? 'Ej. 9.90' : 'Ej. 0.35'}
                         className="w-full min-h-[42px] px-3 rounded-xl bg-[#0D1526] border border-slate-800 text-slate-100 font-mono tabular-nums font-bold outline-none focus:border-violet-500/60"
@@ -401,6 +423,9 @@ export const ModalCuentaFinanciera: React.FC<ModalCuentaFinancieraProps> = ({
                       min="0"
                       inputMode="decimal"
                       value={membresiaAnual}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
                       onChange={(e) => setMembresiaAnual(e.target.value)}
                       placeholder="0.00"
                       className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D1526] border border-slate-800 text-slate-100 font-mono tabular-nums outline-none focus:border-violet-500/60"
@@ -412,8 +437,12 @@ export const ModalCuentaFinanciera: React.FC<ModalCuentaFinancieraProps> = ({
                       type="number"
                       step="0.01"
                       min="0"
+                      max="999.99"
                       inputMode="decimal"
                       value={teaReferencial}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
                       onChange={(e) => setTeaReferencial(e.target.value)}
                       placeholder="Ej. 45.0"
                       className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D1526] border border-slate-800 text-slate-100 font-mono tabular-nums outline-none focus:border-violet-500/60"
@@ -455,8 +484,6 @@ export const ModalCuentaFinanciera: React.FC<ModalCuentaFinancieraProps> = ({
             </button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body
+    </ModalMotionShell>
   );
 };

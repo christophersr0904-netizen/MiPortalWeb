@@ -9,7 +9,9 @@
  */
 
 import React, { memo, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import { TrendingUp, AlertTriangle } from 'lucide-react';
+import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
 import {
   calcularFlujoCajaPorPeriodos,
   type GranularidadFlujoCaja,
@@ -30,6 +32,7 @@ export interface PanelFlujoCajaProps {
   cuentas: CuentaFinancieraRecord[];
   tcUsd: number;
   tcEur: number;
+  filasMensualesPrecalculadas?: FilaFlujoCajaPeriodo[];
 }
 
 const OPCIONES_GRANULARIDAD: Array<{ id: GranularidadFlujoCaja; label: string }> = [
@@ -53,25 +56,37 @@ const PanelFlujoCajaComponent: React.FC<PanelFlujoCajaProps> = ({
   cuotas,
   cuentas,
   tcUsd,
-  tcEur
+  tcEur,
+  filasMensualesPrecalculadas
 }) => {
   const [granularidad, setGranularidad] = useState<GranularidadFlujoCaja>('MENSUAL');
   const [claveSeleccionada, setClaveSeleccionada] = useState<string | null>(null);
 
-  const filas = useMemo(
-    () =>
-      calcularFlujoCajaPorPeriodos({
-        granularidad,
-        saldoLiquidoActualPen,
-        gastos,
-        ingresos,
-        cuotas,
-        cuentas,
-        tcUsd,
-        tcEur
-      }),
-    [granularidad, saldoLiquidoActualPen, gastos, ingresos, cuotas, cuentas, tcUsd, tcEur]
-  );
+  const filas = useMemo(() => {
+    if (granularidad === 'MENSUAL' && filasMensualesPrecalculadas) {
+      return filasMensualesPrecalculadas;
+    }
+    return calcularFlujoCajaPorPeriodos({
+      granularidad,
+      saldoLiquidoActualPen,
+      gastos,
+      ingresos,
+      cuotas,
+      cuentas,
+      tcUsd,
+      tcEur
+    });
+  }, [
+    granularidad,
+    filasMensualesPrecalculadas,
+    saldoLiquidoActualPen,
+    gastos,
+    ingresos,
+    cuotas,
+    cuentas,
+    tcUsd,
+    tcEur
+  ]);
 
   const filaActiva: FilaFlujoCajaPeriodo | null = useMemo(() => {
     if (filas.length === 0) return null;
@@ -181,13 +196,19 @@ const PanelFlujoCajaComponent: React.FC<PanelFlujoCajaProps> = ({
                   setGranularidad(op.id);
                   setClaveSeleccionada(null);
                 }}
-                className={`min-h-[40px] sm:min-h-[32px] px-3 rounded-lg text-xs font-semibold transition cursor-pointer border ${
-                  activo
-                    ? 'bg-sky-500/15 text-sky-200 border-sky-500/35'
-                    : 'text-slate-400 hover:text-slate-200 border-transparent'
+                className={`relative min-h-[40px] sm:min-h-[32px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  activo ? 'text-sky-200' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                {op.label}
+                {activo && (
+                  <motion.span
+                    layoutId="flujo-caja-granularidad-pill"
+                    transition={SPRING_IOS_TIGHT}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 z-0 rounded-lg bg-sky-500/15 border border-sky-500/35"
+                  />
+                )}
+                <span className="relative z-10">{op.label}</span>
               </button>
             );
           })}
@@ -211,15 +232,16 @@ const PanelFlujoCajaComponent: React.FC<PanelFlujoCajaProps> = ({
               <span>Saldo Final Proyectado</span>
             </span>
           </div>
-          <span className="font-mono tabular-nums text-[10px] text-slate-500">Moneda base: PEN</span>
+          <span className="font-mono tabular-nums text-[10px] text-slate-400">Moneda base: PEN</span>
         </div>
 
-        <svg
-          viewBox={`0 0 ${svgMetrics.width} ${svgMetrics.height}`}
-          className="w-full h-44 sm:h-52 select-none"
-          role="img"
-          aria-label="Gráfica temporal de flujo de caja"
-        >
+        <div className="w-full overflow-x-auto custom-scrollbar pb-1">
+          <svg
+            viewBox={`0 0 ${svgMetrics.width} ${svgMetrics.height}`}
+            className="w-full min-w-[540px] h-44 sm:h-52 select-none"
+            role="img"
+            aria-label="Gráfica temporal de flujo de caja"
+          >
           {/* Línea de referencia S/ 0 */}
           <line
             x1={svgMetrics.padL}
@@ -237,8 +259,17 @@ const PanelFlujoCajaComponent: React.FC<PanelFlujoCajaProps> = ({
             return (
               <g
                 key={p.fila.clave}
+                role="button"
+                tabIndex={0}
+                aria-label={`Inspeccionar periodo ${p.fila.etiqueta}`}
                 onClick={() => setClaveSeleccionada(p.fila.clave)}
-                className="cursor-pointer"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setClaveSeleccionada(p.fila.clave);
+                  }
+                }}
+                className="cursor-pointer focus:outline-none"
               >
                 <rect
                   x={p.colX + 2}
@@ -274,7 +305,7 @@ const PanelFlujoCajaComponent: React.FC<PanelFlujoCajaProps> = ({
                   y={svgMetrics.height - 10}
                   textAnchor="middle"
                   fill={esSel ? '#7dd3fc' : p.fila.enDeficit ? '#fda4af' : '#94a3b8'}
-                  fontSize="10"
+                  fontSize="11"
                   fontWeight={esSel || p.fila.esActual ? '700' : '500'}
                   fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                 >
@@ -313,7 +344,8 @@ const PanelFlujoCajaComponent: React.FC<PanelFlujoCajaProps> = ({
               />
             );
           })}
-        </svg>
+          </svg>
+        </div>
 
         {/* Tarjeta Tap-to-Inspect del periodo seleccionado */}
         {filaActiva && (
@@ -381,7 +413,15 @@ const PanelFlujoCajaComponent: React.FC<PanelFlujoCajaProps> = ({
               return (
                 <tr
                   key={`row-${f.clave}`}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setClaveSeleccionada(f.clave)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setClaveSeleccionada(f.clave);
+                    }
+                  }}
                   className={`cursor-pointer transition-colors ${
                     f.enDeficit
                       ? 'bg-rose-950/25 hover:bg-rose-950/35'

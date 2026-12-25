@@ -8,9 +8,9 @@
  * ============================================================================
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { X, ArrowLeftRight, CreditCard, Check } from 'lucide-react';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { crearTransferenciaFinanciera } from '../../services/cuentasFinancierasService';
 import { formatFechaIsoLocal } from '../../utils/timeFormatters';
@@ -51,6 +51,7 @@ export const ModalTransferenciaFinanciera: React.FC<ModalTransferenciaFinanciera
   const [fecha, setFecha] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [guardando, setGuardando] = useState(false);
+  const submittingRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const cuentasActivas = useMemo(() => cuentas.filter((c) => c.activa !== false), [cuentas]);
@@ -89,6 +90,7 @@ export const ModalTransferenciaFinanciera: React.FC<ModalTransferenciaFinanciera
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -142,8 +144,6 @@ export const ModalTransferenciaFinanciera: React.FC<ModalTransferenciaFinanciera
     return Number(enPen.toFixed(2));
   }, [montoOrigenNum, cuentaOrigen, cuentaDestino, tipoCambio, tipoCambioUsd, tipoCambioEur]);
 
-  if (!isOpen) return null;
-
   const resumenDestino = cuentaDestino ? resumenesPorCuenta.get(cuentaDestino.id) : undefined;
   const deudaActualDestino = resumenDestino?.esTarjetaCredito ? resumenDestino.deudaCorriente : 0;
 
@@ -164,7 +164,7 @@ export const ModalTransferenciaFinanciera: React.FC<ModalTransferenciaFinanciera
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (guardando) return;
+    if (submittingRef.current || guardando) return;
     if (!cuentaOrigen || !cuentaDestino) {
       setErrorMsg('Selecciona cuenta de origen y cuenta de destino.');
       return;
@@ -173,11 +173,20 @@ export const ModalTransferenciaFinanciera: React.FC<ModalTransferenciaFinanciera
       setErrorMsg('La cuenta de origen y destino deben ser diferentes.');
       return;
     }
-    if (!Number.isFinite(montoOrigenNum) || montoOrigenNum <= 0) {
-      setErrorMsg('Ingresa un monto mayor a cero.');
+    if (!Number.isFinite(montoOrigenNum) || montoOrigenNum <= 0 || montoOrigenNum > 999_999_999_999.99) {
+      setErrorMsg('Ingresa un monto válido mayor a cero.');
+      return;
+    }
+    if (esBimoneda && (!Number.isFinite(tipoCambio) || tipoCambio <= 0 || tipoCambio > 999_999.9999)) {
+      setErrorMsg('Ingresa un tipo de cambio válido mayor a cero.');
+      return;
+    }
+    if (!Number.isFinite(montoDestinoCalculado) || montoDestinoCalculado <= 0) {
+      setErrorMsg('El monto calculado en destino debe ser mayor a cero.');
       return;
     }
 
+    submittingRef.current = true;
     setGuardando(true);
     setErrorMsg(null);
     try {
@@ -207,28 +216,24 @@ export const ModalTransferenciaFinanciera: React.FC<ModalTransferenciaFinanciera
       );
       onClose();
     } catch (err) {
-      console.error('[ModalTransferenciaFinanciera] Error:', err);
+      if (import.meta.env.DEV) console.error('[ModalTransferenciaFinanciera] Error:', err);
       setErrorMsg('No se pudo registrar la operación.');
     } finally {
+      submittingRef.current = false;
       setGuardando(false);
     }
   };
 
-  return createPortal(
-    <div
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
       id="modal-transferencia-backdrop"
-      className="fixed inset-0 z-[10002] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      cardId="modal-transferencia-card"
+      ariaLabel="Registrar transferencia o pago de tarjeta"
+      backdropClassName="fixed inset-0 z-[10002] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      cardClassName="w-full max-w-md max-h-[92dvh] flex flex-col bg-[#0D1526] border border-slate-800/80 rounded-t-3xl sm:rounded-2xl shadow-cobalt-3 overflow-hidden text-slate-100"
     >
-      <div
-        id="modal-transferencia-card"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Registrar transferencia o pago de tarjeta"
-        className="w-full max-w-md max-h-[92dvh] flex flex-col bg-[#0D1526] border border-slate-800/80 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden text-slate-100"
-      >
         <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-800/60 bg-[#090D1A]">
           <div className="flex items-center gap-2.5">
             <span className="w-8 h-8 rounded-xl bg-violet-500/15 border border-violet-500/30 text-violet-300 flex items-center justify-center">
@@ -292,8 +297,15 @@ export const ModalTransferenciaFinanciera: React.FC<ModalTransferenciaFinanciera
             <label className="block text-slate-400 font-semibold mb-1">Cuenta Origen</label>
             <select
               value={cuentaOrigenId}
-              onChange={(e) => setCuentaOrigenId(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-xl bg-[#040711] border border-slate-800 text-slate-100 outline-none focus:border-sky-500/60 cursor-pointer"
+              onChange={(e) => {
+                const nuevoOrigen = e.target.value;
+                setCuentaOrigenId(nuevoOrigen);
+                if (nuevoOrigen === cuentaDestinoId) {
+                  const alternativa = cuentasActivas.find((c) => c.id !== nuevoOrigen);
+                  setCuentaDestinoId(alternativa ? alternativa.id : '');
+                }
+              }}
+              className="w-full min-h-[44px] px-3 rounded-xl bg-[#040711] border border-slate-800 text-base sm:text-xs text-slate-100 outline-none focus:border-sky-500/60 cursor-pointer"
             >
               {cuentasOrigenDisponibles.map((c) => (
                 <option key={c.id} value={c.id} className="bg-[#0D1526]">
@@ -321,7 +333,7 @@ export const ModalTransferenciaFinanciera: React.FC<ModalTransferenciaFinanciera
             <select
               value={cuentaDestinoId}
               onChange={(e) => setCuentaDestinoId(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-xl bg-[#040711] border border-slate-800 text-slate-100 outline-none focus:border-sky-500/60 cursor-pointer"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-[#040711] border border-slate-800 text-base sm:text-xs text-slate-100 outline-none focus:border-sky-500/60 cursor-pointer"
             >
               {cuentasActivas
                 .filter((c) => c.id !== cuentaOrigenId)
@@ -345,6 +357,9 @@ export const ModalTransferenciaFinanciera: React.FC<ModalTransferenciaFinanciera
                 inputMode="decimal"
                 required
                 value={montoOrigen}
+                onKeyDown={(e) => {
+                  if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                }}
                 onChange={(e) => setMontoOrigen(e.target.value)}
                 placeholder="0.00"
                 className="w-full min-h-[44px] px-3 rounded-xl bg-[#040711] border border-slate-800 text-slate-100 font-mono tabular-nums font-bold text-base outline-none focus:border-sky-500/60"
@@ -370,11 +385,14 @@ export const ModalTransferenciaFinanciera: React.FC<ModalTransferenciaFinanciera
                   step="0.001"
                   min="0.001"
                   value={tipoCambio}
+                  onKeyDown={(e) => {
+                    if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                  }}
                   onChange={(e) => {
                     const v = parseFloat(e.target.value);
                     if (Number.isFinite(v) && v > 0) setTipoCambio(v);
                   }}
-                  className="mt-1 w-24 h-8 px-2 rounded-lg bg-[#0D1526] border border-slate-800 text-amber-300 font-mono tabular-nums font-bold outline-none"
+                  className="mt-1 w-24 min-h-[36px] sm:h-8 px-2 rounded-lg bg-[#0D1526] border border-slate-800 text-base sm:text-xs text-amber-300 font-mono tabular-nums font-bold outline-none"
                 />
               </div>
               <div className="text-right font-mono tabular-nums">
@@ -393,7 +411,7 @@ export const ModalTransferenciaFinanciera: React.FC<ModalTransferenciaFinanciera
               value={descripcion}
               onChange={(e) => setDescripcion(e.target.value)}
               placeholder="Ej. Pago total ciclo actual"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-[#040711] border border-slate-800 text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500/60"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-[#040711] border border-slate-800 text-base sm:text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-sky-500/60"
             />
           </div>
 
@@ -415,8 +433,6 @@ export const ModalTransferenciaFinanciera: React.FC<ModalTransferenciaFinanciera
             </button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body
+    </ModalMotionShell>
   );
 };

@@ -13,6 +13,9 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
 import { completarActividadPersonalLocal, type ModoResolucionMora } from '../services/habitosService';
 import { actualizarTarea } from '../services/tareasService';
+import { actualizarGasto } from '../services/gastosService';
+import { actualizarIngreso } from '../services/ingresosService';
+import { conciliarCuotaConGasto, revertirCuotaYGasto } from '../services/cuotasService';
 import { syncManager } from '../services/syncManager';
 import { esElementoArchivado, getProp, validarDoDSubtareas } from '../utils/entityNormalizer';
 import { evaluarOcurrenciaEnFecha } from '../utils/recurrenceEngine';
@@ -90,7 +93,6 @@ export async function ejecutarToggleItemAgenda(
     return { ok: false };
   }
 
-  const nowIso = new Date().toISOString();
   const marcarCompletado = !item.completado;
   const realId = item.raw?.id || item.id.split('_')[0];
 
@@ -127,27 +129,22 @@ export async function ejecutarToggleItemAgenda(
       await completarActividadPersonalLocal(actRaw, marcarCompletado, modoMora);
     } else if (item.tipo === 'GASTO') {
       const nuevoEstado = marcarCompletado ? 'PAGADO' : 'PENDIENTE';
-      await db.gastos.update(realId, {
+      await actualizarGasto(realId, {
         estado_pago: nuevoEstado,
-        fecha_ejecucion_real: marcarCompletado ? fechaActual : '',
-        sync_status: 'pending',
-        updated_at: nowIso
+        fecha_ejecucion_real: marcarCompletado ? fechaActual : ''
       });
     } else if (item.tipo === 'INGRESO') {
       const nuevoEstado = marcarCompletado ? 'COBRADO' : 'PENDIENTE';
-      await db.ingresos.update(realId, {
+      await actualizarIngreso(realId, {
         estado_cobro: nuevoEstado,
-        fecha_ejecucion_real: marcarCompletado ? fechaActual : '',
-        sync_status: 'pending',
-        updated_at: nowIso
+        fecha_ejecucion_real: marcarCompletado ? fechaActual : ''
       });
     } else if (item.tipo === 'CUOTA') {
-      const nuevoEstado = marcarCompletado ? 'PAGADO' : 'PENDIENTE';
-      await db.cuotas.update(realId, {
-        estado_cuota: nuevoEstado,
-        sync_status: 'pending',
-        updated_at: nowIso
-      });
+      if (marcarCompletado) {
+        await conciliarCuotaConGasto(realId, { fechaPago: fechaActual });
+      } else {
+        await revertirCuotaYGasto(realId, 'PENDIENTE');
+      }
     }
 
     marcarMutacionLocalCockpit();
@@ -812,14 +809,15 @@ export function useDailySchedule(horizonte: HorizonteAgenda = 'HOY') {
     });
   }, [itemsBase, fechaActual, horaActual]);
 
-  // 4. Métricas de Ritmo Horario
+  // 4. Métricas de Ritmo Horario (excluyendo eventos sintéticos informativos de TC)
   const metricas: MetricRitmoHorario = useMemo(() => {
-    const totalItems = items.length;
-    const completadasTotal = items.filter((i) => i.completado).length;
+    const itemsComputables = items.filter((i) => !esEventoTarjetaSintetico(i));
+    const totalItems = itemsComputables.length;
+    const completadasTotal = itemsComputables.filter((i) => i.completado).length;
     const porcentajeTotal = totalItems > 0 ? Math.round((completadasTotal / totalItems) * 100) : 0;
 
     // Entidades programadas hasta el momento presente de hoy
-    const itemsHoyHastaAhora = items.filter((i) => {
+    const itemsHoyHastaAhora = itemsComputables.filter((i) => {
       if (i.fecha < fechaActual) return true;
       if (i.fecha === fechaActual) return i.horaInicio <= horaActual;
       return false;
