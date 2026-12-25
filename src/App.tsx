@@ -245,6 +245,7 @@ const getVistaDesdeHash = (): VistaGlobal => {
 };
 
 const VistaCargandoFallback: React.FC = () => <SkeletonVistaCobalt />;
+const EMPTY_TAREAS_FOCO: TareaRecord[] = [];
 
 /** Barra de estado flotante compacta para tareas en progreso y Pomodoro global (REQ-OPS-28 / REQ-KANBAN-08 / REQ-CALENDARIO-05). */
 const BarraFocoTareasEnProgreso: React.FC<{
@@ -275,8 +276,8 @@ const BarraFocoTareasEnProgreso: React.FC<{
     useLiveQuery(
       () => db.tareas.where('estado_tarea').equals('03_En_Proceso').toArray(),
       [],
-      []
-    ) ?? [];
+      EMPTY_TAREAS_FOCO
+    ) ?? EMPTY_TAREAS_FOCO;
 
   const tareasActivas = React.useMemo(
     () =>
@@ -513,13 +514,16 @@ export const App: React.FC = () => {
   const [proyectoCodigoKanbanInicial, setProyectoCodigoKanbanInicial] = useState<string | null>(null);
   const [subtabHabitosInicial, setSubtabHabitosInicial] = useState<'tablero' | 'metas' | 'dashboard' | null>(null);
 
-  const handleNavegarACalendarioConFecha = (fecha: string, tareaId?: string) => {
-    const fechaLimpia = String(fecha || '').split('T')[0].trim();
-    if (fechaLimpia) {
-      setCalendarioDeepLink({ fecha: fechaLimpia, tareaId });
-    }
-    handleCambiarVista('calendario');
-  };
+  const handleNavegarACalendarioConFecha = React.useCallback(
+    (fecha: string, tareaId?: string) => {
+      const fechaLimpia = String(fecha || '').split('T')[0].trim();
+      if (fechaLimpia) {
+        setCalendarioDeepLink({ fecha: fechaLimpia, tareaId });
+      }
+      handleCambiarVista('calendario');
+    },
+    [handleCambiarVista]
+  );
 
   const handleVerDetalle360 = (proyectoId: string, hitoCodigo?: string) => {
     setProyectoSeleccionadoId(proyectoId);
@@ -695,16 +699,16 @@ export const App: React.FC = () => {
         await inicializarDatosSemillaSiVacio();
         if (isHud) {
           await syncManager.sincronizarTodo().catch((err) => {
-            console.warn('[App] Error en syncManager.sincronizarTodo al arrancar modo HUD:', err);
+            if (import.meta.env.DEV) console.warn('[App] Error en syncManager.sincronizarTodo al arrancar modo HUD:', err);
           });
         } else if (typeof navigator !== 'undefined' && navigator.onLine) {
           // REQ-SYNC-41-EXEC / REQ-BUGFIX-72-EXEC: En arranque web normal, sincronización bidireccional segura (Pull -> Push)
           syncManager.sincronizarTodo().catch((err) => {
-            console.warn('[App] Error en syncManager.sincronizarTodo al arrancar web:', err);
+            if (import.meta.env.DEV) console.warn('[App] Error en syncManager.sincronizarTodo al arrancar web:', err);
           });
         }
       } catch (err) {
-        console.warn('[App] Error al inicializar semilla de datos:', err);
+        if (import.meta.env.DEV) console.warn('[App] Error al inicializar semilla de datos:', err);
       }
     })();
 

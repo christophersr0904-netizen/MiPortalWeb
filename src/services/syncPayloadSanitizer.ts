@@ -256,6 +256,9 @@ export function sanitizarHitoPayload(
     criterio_aceptacion_dod: raw.criterio_dod?.trim() || null,
     dependencia_hito_id: isUuid(raw.dependencia_hito_id) ? raw.dependencia_hito_id : null,
     entregable_verificable_link: raw.entregable_link?.trim() || null,
+    agendado_calendar:
+      raw.agendado_calendar === 'Sí' || raw.agendado_calendar === 'Si' ? 'Sí' : 'No',
+    id_evento_calendar: raw.id_evento_calendar?.trim() || null,
     sync_status: 'synced',
     updated_at: sanitizeTimestamp(raw.updated_at) || new Date().toISOString()
   };
@@ -1198,6 +1201,7 @@ export function sanitizarCuotaPayload(raw: CuotaRecord, userId: string = DEFAULT
     moneda: raw.moneda || 'PEN',
     fecha_vencimiento: sanitizeDate(raw.fecha_vencimiento) || formatFechaIsoLocal(new Date()),
     estado_cuota: raw.estado_cuota || 'PENDIENTE',
+    id_evento_calendar: raw.id_evento_calendar?.trim() || null,
     sync_status: 'synced',
     updated_at: sanitizeTimestamp(raw.updated_at) || new Date().toISOString()
   };

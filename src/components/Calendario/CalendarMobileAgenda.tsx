@@ -64,6 +64,7 @@ interface CalendarMobileAgendaProps {
   onSelectDay: (fechaIso: string) => void;
   onSelectEvent: (evento: CalendarEventItem, anchor: PopoverAnchorPosition) => void;
   onToggleCompletar?: (evento: CalendarEventItem) => void;
+  onAgendarNuevo?: () => void;
   ocultarTiraSuperior?: boolean;
 }
 
@@ -169,7 +170,7 @@ export const CalendarMobileWeekStrip: React.FC<CalendarMobileWeekStripProps> = (
             <button
               type="button"
               onClick={() => navegarMes(-1)}
-              className="w-7 h-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+              className="min-w-[36px] min-h-[36px] rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
               aria-label="Mes anterior"
             >
               <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -177,7 +178,7 @@ export const CalendarMobileWeekStrip: React.FC<CalendarMobileWeekStripProps> = (
             <button
               type="button"
               onClick={() => navegarMes(1)}
-              className="w-7 h-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+              className="min-w-[36px] min-h-[36px] rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
               aria-label="Mes siguiente"
             >
               <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -306,7 +307,7 @@ export const CalendarMobileWeekStrip: React.FC<CalendarMobileWeekStripProps> = (
   );
 };
 
-export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
+const CalendarMobileAgendaComponent: React.FC<CalendarMobileAgendaProps> = ({
   fechasSemana,
   fechaSeleccionada,
   hoyIso,
@@ -318,6 +319,7 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
   onSelectDay,
   onSelectEvent,
   onToggleCompletar,
+  onAgendarNuevo,
   ocultarTiraSuperior = false
 }) => {
   const bucket = eventosPorFecha.get(fechaSeleccionada);
@@ -360,14 +362,19 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
             e.stopPropagation();
           }
         }}
-        className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition active:scale-90 cursor-pointer ${ev.completado
-            ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-            : 'border-white/30 bg-transparent hover:border-sky-400 hover:bg-sky-500/15 text-transparent'
-          }`}
+        className="min-w-[36px] min-h-[36px] -m-2 flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 rounded-full"
       >
-        {ev.completado && (
-          <Check className="w-3 h-3" strokeWidth={2.5} aria-hidden="true" />
-        )}
+        <span
+          className={`w-5 h-5 rounded-full border flex items-center justify-center transition-colors active:scale-90 ${
+            ev.completado
+              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+              : 'border-white/35 bg-transparent hover:border-sky-400 hover:bg-sky-500/15 text-transparent'
+          }`}
+        >
+          {ev.completado && (
+            <Check className="w-3 h-3" strokeWidth={2.5} aria-hidden="true" />
+          )}
+        </span>
       </button>
     );
   };
@@ -386,7 +393,7 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
       )}
 
       {/* Lista Cronológica del Día Seleccionado */}
-      <div className="flex-1 overflow-y-auto custom-scrollbar space-y-2.5 pb-20">
+      <div className="flex-1 overflow-y-auto custom-scrollbar space-y-2.5 pb-[calc(8.5rem+env(safe-area-inset-bottom,0px))]">
         {mostrarCapaSueno && (
           <button
             type="button"
@@ -428,25 +435,37 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
             {formatearFechaCortaEs(fechaSeleccionada)}
           </h3>
-          <span className="font-mono tabular-nums text-[11px] text-slate-500">
+          <span className="font-mono tabular-nums text-[11px] text-slate-400">
             {allDayEvents.length + timedEvents.length} compromisos
           </span>
         </div>
 
         {sinEventos ? (
-          <div className="py-12 px-4 rounded-2xl bg-[#0D1526]/60 border border-white/[0.06] flex flex-col items-center justify-center text-center gap-2">
-            <CalendarDays className="w-7 h-7 text-slate-600" strokeWidth={1.75} aria-hidden="true" />
-            <p className="text-xs font-semibold text-slate-400">
+          <div className="py-12 px-4 rounded-2xl bg-[#0D1526]/60 border border-white/[0.06] flex flex-col items-center justify-center text-center gap-2.5">
+            <CalendarDays className="w-7 h-7 text-slate-500" strokeWidth={1.75} aria-hidden="true" />
+            <p className="text-xs font-semibold text-slate-300">
               Agenda despejada para este día
             </p>
-            <p className="text-[11px] text-slate-500">
-              Toca otro día en la tira superior o pulsa + para agendar.
+            <p className="text-[11px] text-slate-400">
+              Toca otro día en la tira superior o agenda un bloque para este día.
             </p>
+            {onAgendarNuevo && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('light');
+                  onAgendarNuevo();
+                }}
+                className="min-h-[40px] px-3.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer active:scale-95"
+              >
+                <span>+ Agendar evento</span>
+              </button>
+            )}
           </div>
         ) : (
           <>
             {allDayEvents.length > 0 && (
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 cv-auto">
                 <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500 px-1">
                   Todo el día · Hitos y Finanzas
                 </div>
@@ -507,7 +526,7 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
             )}
 
             {timedEvents.length > 0 && (
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 cv-auto">
                 <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500 px-1">
                   Bloques Horarios
                 </div>
@@ -614,3 +633,6 @@ export const CalendarMobileAgenda: React.FC<CalendarMobileAgendaProps> = ({
     </div>
   );
 };
+
+export const CalendarMobileAgenda = React.memo(CalendarMobileAgendaComponent);
+CalendarMobileAgenda.displayName = 'CalendarMobileAgenda';

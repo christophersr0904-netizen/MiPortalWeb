@@ -56,7 +56,7 @@ function resolverBordePrioridad(prioridad?: string, esVencida?: boolean): string
   return 'border-l-sky-400/85';
 }
 
-export const CalendarBacklogPanel: React.FC<CalendarBacklogPanelProps> = ({
+const CalendarBacklogPanelComponent: React.FC<CalendarBacklogPanelProps> = ({
   tareasVencidas,
   tareasSinHora,
   onClose,
@@ -100,6 +100,8 @@ export const CalendarBacklogPanel: React.FC<CalendarBacklogPanelProps> = ({
     return (
       <div
         key={t.id}
+        role="button"
+        tabIndex={0}
         draggable
         onDragStart={(e) => {
           const payload: CalendarDragPayload = {
@@ -115,8 +117,14 @@ export const CalendarBacklogPanel: React.FC<CalendarBacklogPanelProps> = ({
         }}
         onDragEnd={onDragEndItem}
         onDoubleClick={() => onAbrirTarea?.(t.id)}
-        className={`p-2.5 rounded-xl bg-slate-900/70 hover:bg-slate-800/80 border border-white/[0.05] hover:border-white/[0.10] border-l-[2.5px] ${bordePrio} cursor-grab active:cursor-grabbing transition-[background-color,border-color] duration-150 group select-none`}
-        title="Arrastra a la grilla horaria para agendar · Doble clic para editar"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onAbrirTarea?.(t.id);
+          }
+        }}
+        className={`p-2.5 rounded-xl bg-slate-900/70 hover:bg-slate-800/80 border border-white/[0.05] hover:border-white/[0.10] border-l-[2.5px] ${bordePrio} cursor-grab active:cursor-grabbing transition-[background-color,border-color] duration-150 group select-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70`}
+        title="Arrastra a la grilla horaria para agendar · Doble clic o Enter para editar"
       >
         <div className="flex items-start gap-1.5">
           <GripVertical
@@ -136,12 +144,12 @@ export const CalendarBacklogPanel: React.FC<CalendarBacklogPanelProps> = ({
                 {durLabel}
               </span>
             </div>
-            <div className="flex items-center justify-between gap-2 mt-1.5 text-[10px] font-mono tabular-nums text-slate-500">
+            <div className="flex items-center justify-between gap-2 mt-1.5 text-[10px] font-mono tabular-nums text-slate-400">
               <span className="truncate">{t.codigo_legado || 'TAR'}</span>
               {fechaIso && (
                 <span
                   className={`inline-flex items-center gap-1 shrink-0 ${
-                    esVencida ? 'text-amber-300/90' : 'text-slate-500'
+                    esVencida ? 'text-amber-300/90' : 'text-slate-400'
                   }`}
                 >
                   <Calendar className="w-3 h-3" strokeWidth={1.75} aria-hidden="true" />
@@ -195,7 +203,8 @@ export const CalendarBacklogPanel: React.FC<CalendarBacklogPanelProps> = ({
             value={busqueda}
             onChange={(e) => setBusqueda(e.target.value)}
             placeholder="Filtrar pendientes..."
-            className="w-full h-7 bg-[#040711] border border-white/[0.07] focus:border-sky-500/50 rounded-lg pl-7 pr-6 text-xs text-slate-200 placeholder-slate-500 focus:outline-none transition"
+            aria-label="Filtrar tareas pendientes"
+            className="w-full h-7 bg-[#040711] border border-white/[0.07] focus:border-sky-500/50 rounded-lg pl-7 pr-6 text-xs text-slate-200 placeholder-slate-400 focus:outline-none transition-colors"
           />
           {busqueda && (
             <button
@@ -214,12 +223,21 @@ export const CalendarBacklogPanel: React.FC<CalendarBacklogPanelProps> = ({
       <div className="flex-1 overflow-y-auto custom-scrollbar p-2.5 space-y-3">
         {totalFiltrado === 0 ? (
           <div className="py-10 px-3 text-center flex flex-col items-center gap-2">
-            <Inbox className="w-5 h-5 text-slate-600" strokeWidth={1.75} aria-hidden="true" />
+            <Inbox className="w-5 h-5 text-slate-500" strokeWidth={1.75} aria-hidden="true" />
             <p className="text-xs font-medium text-slate-400">
               {busqueda
                 ? 'Sin coincidencias en pendientes'
                 : 'Todas tus tareas están agendadas al día'}
             </p>
+            {busqueda && (
+              <button
+                type="button"
+                onClick={() => setBusqueda('')}
+                className="min-h-[32px] px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-[11px] font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+              >
+                Limpiar filtro
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -249,7 +267,7 @@ export const CalendarBacklogPanel: React.FC<CalendarBacklogPanelProps> = ({
                 </button>
 
                 <CollapsibleMotion isOpen={vencidasAbierto && vencidasFiltradas.length > 0} id="cal-backlog-vencidas">
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 cv-auto">
                     {vencidasFiltradas.map((t) => renderTarjeta(t, true))}
                   </div>
                 </CollapsibleMotion>
@@ -278,7 +296,7 @@ export const CalendarBacklogPanel: React.FC<CalendarBacklogPanelProps> = ({
 
               <CollapsibleMotion isOpen={sinHoraAbierto} id="cal-backlog-sin-hora">
                 {sinHoraFiltradas.length > 0 ? (
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 cv-auto">
                     {sinHoraFiltradas.map((t) => renderTarjeta(t, false))}
                   </div>
                 ) : (
@@ -299,3 +317,6 @@ export const CalendarBacklogPanel: React.FC<CalendarBacklogPanelProps> = ({
     </aside>
   );
 };
+
+export const CalendarBacklogPanel = React.memo(CalendarBacklogPanelComponent);
+CalendarBacklogPanel.displayName = 'CalendarBacklogPanel';

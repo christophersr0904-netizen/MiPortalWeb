@@ -420,12 +420,17 @@ export function calcularDiasArchivado(param: unknown, fechaReferencia?: Date): n
     if (fVal instanceof Date) {
       d = new Date(fVal.getFullYear(), fVal.getMonth(), fVal.getDate());
     } else {
-      const clean = String(fVal).split('T')[0].split(' ')[0].trim();
+      const rawStr = String(fVal).trim();
+      const tieneTimestampConZona =
+        rawStr.includes('T') && (rawStr.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(rawStr));
+      const clean = tieneTimestampConZona
+        ? formatFechaIsoLocal(new Date(rawStr))
+        : rawStr.split('T')[0].split(' ')[0].trim();
       const parts = clean.split('-');
       if (parts.length === 3) {
         d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
       } else {
-        d = new Date(String(fVal));
+        d = new Date(rawStr);
         d = new Date(d.getFullYear(), d.getMonth(), d.getDate());
       }
     }

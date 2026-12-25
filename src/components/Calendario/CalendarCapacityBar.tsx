@@ -32,7 +32,7 @@ function formatearHorasCompactas(horas: number): string {
   return Number.isInteger(redondeado) ? `${redondeado}h` : `${redondeado.toFixed(1)}h`;
 }
 
-export const CalendarCapacityBar: React.FC<CalendarCapacityBarProps> = ({
+const CalendarCapacityBarComponent: React.FC<CalendarCapacityBarProps> = ({
   carga,
   capacidadActualHoras,
   eventosDelDia,
@@ -74,8 +74,9 @@ export const CalendarCapacityBar: React.FC<CalendarCapacityBarProps> = ({
               setEditandoCapacidad((prev) => !prev);
             }}
             aria-expanded={editandoCapacidad}
+            aria-label="Ajustar capacidad diaria"
             title="Ajustar capacidad diaria"
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/[0.04] hover:bg-sky-500/15 border border-white/[0.08] hover:border-sky-500/30 font-mono tabular-nums text-xs font-semibold text-sky-300 transition cursor-pointer"
+            className="min-h-[36px] sm:min-h-[26px] inline-flex items-center gap-1 px-2 sm:px-1.5 py-0.5 rounded-md bg-white/[0.04] hover:bg-sky-500/15 border border-white/[0.08] hover:border-sky-500/30 font-mono tabular-nums text-xs font-semibold text-sky-300 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
           >
             <span>{formatearHorasCompactas(capacidad)}</span>
             <SlidersHorizontal className="w-3 h-3 opacity-75" strokeWidth={1.75} aria-hidden="true" />
@@ -146,7 +147,7 @@ export const CalendarCapacityBar: React.FC<CalendarCapacityBarProps> = ({
               triggerHaptic('light');
               onMoverSugerenciaAManana(sugerencia);
             }}
-            className="min-h-[34px] px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 transition cursor-pointer active:scale-95"
+            className="min-h-[36px] px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
           >
             <span>Mover</span>
             <ArrowRight className="w-3 h-3" strokeWidth={1.75} aria-hidden="true" />
@@ -156,3 +157,6 @@ export const CalendarCapacityBar: React.FC<CalendarCapacityBarProps> = ({
     </div>
   );
 };
+
+export const CalendarCapacityBar = React.memo(CalendarCapacityBarComponent);
+CalendarCapacityBar.displayName = 'CalendarCapacityBar';

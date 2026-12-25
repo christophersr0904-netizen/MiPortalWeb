@@ -19,11 +19,47 @@ declare const Deno: {
   };
 };
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS'
-};
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://miportalweb-aft.pages.dev',
+  'https://miportalweb.pages.dev',
+  'capacitor://localhost'
+];
+
+function esOrigenPermitido(origin: string | null): boolean {
+  if (!origin) return false;
+  const clean = origin.trim();
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(clean)) return true;
+  if (DEFAULT_ALLOWED_ORIGINS.includes(clean)) return true;
+  const extraRaw = Deno.env.get('ALLOWED_ORIGINS') || '';
+  if (extraRaw) {
+    const extras = extraRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (extras.includes(clean)) return true;
+  }
+  return false;
+}
+
+function construirCorsHeaders(origin: string | null): Record<string, string> {
+  const allowedOrigin = esOrigenPermitido(origin) ? origin! : DEFAULT_ALLOWED_ORIGINS[0];
+  return {
+    'Access-Control-Allow-Origin': allowedOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Vary': 'Origin'
+  };
+}
+
+function esRedirectUriPermitido(redirectUri: string): boolean {
+  if (redirectUri === 'postmessage') return true;
+  try {
+    const parsed = new URL(redirectUri);
+    return esOrigenPermitido(parsed.origin);
+  } catch {
+    return false;
+  }
+}
 
 const DEFAULT_USER_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -36,6 +72,16 @@ interface RequestPayload {
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {
+  const origin = req.headers.get('Origin');
+  const corsHeaders = construirCorsHeaders(origin);
+
+  if (origin && !esOrigenPermitido(origin)) {
+    return new Response(JSON.stringify({ error: 'Origen no autorizado.' }), {
+      status: 403,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
   // Manejo de preflight CORS
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -50,6 +96,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+  const anonKey = Deno.env.get('SUPABASE_ANON_KEY') || '';
   const clientId = Deno.env.get('GOOGLE_CLIENT_ID') || '';
   const clientSecret = Deno.env.get('GOOGLE_CLIENT_SECRET') || '';
 
@@ -67,7 +114,31 @@ Deno.serve(async (req: Request): Promise<Response> => {
   try {
     const body: RequestPayload = await req.json().catch(() => ({ action: 'status' }));
     const action = body.action || 'status';
-    const targetUserId = body.userId && body.userId.trim() ? body.userId.trim() : DEFAULT_USER_ID;
+
+    // Prevención de IDOR: resolver identidad desde JWT si existe sesión autenticada;
+    // en modo Local-First sin sesión, permitir únicamente DEFAULT_USER_ID.
+    const authHeader = req.headers.get('Authorization') || '';
+    const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
+    let authenticatedUserId: string | null = null;
+    if (bearerToken && bearerToken !== anonKey) {
+      const { data: userData, error: authErr } = await supabase.auth.getUser(bearerToken);
+      if (!authErr && userData?.user?.id) {
+        authenticatedUserId = userData.user.id;
+      }
+    }
+
+    const requestedUserId = typeof body.userId === 'string' ? body.userId.trim() : '';
+    let targetUserId: string;
+    if (authenticatedUserId) {
+      targetUserId = authenticatedUserId;
+    } else if (requestedUserId && requestedUserId !== DEFAULT_USER_ID) {
+      return new Response(
+        JSON.stringify({ error: 'Acceso denegado para el usuario solicitado.' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    } else {
+      targetUserId = DEFAULT_USER_ID;
+    }
 
     // ------------------------------------------------------------------------
     // 1. ACTION: 'status' — Consulta si existe integración conectada
@@ -80,7 +151,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         .maybeSingle();
 
       if (error && error.code !== 'PGRST116') {
-        console.warn('[gcal-auth] Error consultando status:', error);
+        console.warn('[gcal-auth] Error consultando status:', error.code || 'unknown');
       }
 
       const connected = Boolean(data && data.refresh_token);
@@ -130,7 +201,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
         );
       }
 
-      const redirectUri = body.redirectUri || 'postmessage';
+      const redirectUri = typeof body.redirectUri === 'string' && body.redirectUri.trim()
+        ? body.redirectUri.trim()
+        : 'postmessage';
+      if (!esRedirectUriPermitido(redirectUri)) {
+        return new Response(
+          JSON.stringify({ error: 'Parámetro "redirectUri" no permitido.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
       const tokenParams = new URLSearchParams({
         code: body.code,
         client_id: clientId,
@@ -190,8 +269,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
           const userinfo = await userinfoRes.json();
           userEmail = userinfo.email || null;
         }
-      } catch (uiErr) {
-        console.warn('[gcal-auth] No se pudo obtener userinfo:', uiErr);
+      } catch {
+        console.warn('[gcal-auth] No se pudo obtener userinfo de Google.');
       }
 
       // Upsert atómico en google_calendar_integrations
@@ -277,7 +356,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
       const refreshData = await refreshRes.json();
       if (!refreshRes.ok || !refreshData.access_token) {
-        console.warn('[gcal-auth] Fallo al renovar refresh_token:', refreshData);
+        const errCode = typeof refreshData?.error === 'string' ? refreshData.error : 'refresh_failed';
+        console.warn('[gcal-auth] Fallo al renovar refresh_token:', errCode);
         if (refreshData.error === 'invalid_grant') {
           // Token revocado por el usuario en Google Account Settings
           await supabase.from('google_calendar_integrations').delete().eq('user_id', targetUserId);
@@ -320,10 +400,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
       JSON.stringify({ error: `Acción desconocida: ${action}` }),
       { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
-  } catch (err: any) {
-    console.error('[gcal-auth] Excepción no controlada:', err);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Error interno en gcal-auth.';
+    console.error('[gcal-auth] Excepción no controlada:', message);
     return new Response(
-      JSON.stringify({ error: err.message || 'Error interno en gcal-auth.' }),
+      JSON.stringify({ error: 'Error interno en gcal-auth.' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

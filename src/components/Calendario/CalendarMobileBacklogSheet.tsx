@@ -79,13 +79,14 @@ export const CalendarMobileBacklogSheet: React.FC<CalendarMobileBacklogSheetProp
     setFechaManual(fechaSeleccionada);
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
       }
     };
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => window.removeEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, fechaSeleccionada, onClose]);
 
   const query = busqueda.trim().toLowerCase();
@@ -169,7 +170,7 @@ export const CalendarMobileBacklogSheet: React.FC<CalendarMobileBacklogSheetProp
                   MAV
                 </span>
               )}
-              <span className="font-mono tabular-nums text-[10px] text-slate-500">
+              <span className="font-mono tabular-nums text-[10px] text-slate-400">
                 {tarea.codigo_legado}
               </span>
               <span className="font-mono tabular-nums text-[10px] text-slate-400 inline-flex items-center gap-0.5">
@@ -188,7 +189,7 @@ export const CalendarMobileBacklogSheet: React.FC<CalendarMobileBacklogSheetProp
             type="button"
             disabled={procesando}
             onClick={() => void handleAgendarEnHueco(tarea)}
-            className="flex-1 min-h-[40px] px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 disabled:opacity-50"
+            className="flex-1 min-h-[44px] sm:min-h-[36px] px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-95 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <span>{procesando ? 'Agendando...' : 'En hueco libre'}</span>
@@ -206,7 +207,7 @@ export const CalendarMobileBacklogSheet: React.FC<CalendarMobileBacklogSheetProp
               }
             }}
             aria-expanded={selectorAbierto}
-            className={`min-h-[40px] px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 ${
+            className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
               selectorAbierto
                 ? 'bg-sky-500/20 border-sky-500/40 text-sky-200'
                 : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-slate-300'
@@ -224,20 +225,20 @@ export const CalendarMobileBacklogSheet: React.FC<CalendarMobileBacklogSheetProp
               value={fechaManual}
               onChange={(e) => setFechaManual(e.target.value)}
               aria-label="Fecha para agendar"
-              className="flex-1 min-w-[120px] min-h-[40px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500/60"
+              className="flex-1 min-w-[120px] min-h-[40px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-base sm:text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500/60"
             />
             <input
               type="time"
               value={horaManual}
               onChange={(e) => setHoraManual(e.target.value)}
               aria-label="Hora para agendar"
-              className="w-24 min-h-[40px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500/60"
+              className="w-24 min-h-[40px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-base sm:text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500/60"
             />
             <button
               type="button"
               disabled={procesando}
               onClick={() => void handleAgendarManual(tarea)}
-              className="min-h-[40px] px-3 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/40 text-sky-100 text-xs font-semibold transition cursor-pointer active:scale-95 disabled:opacity-50"
+              className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/40 text-sky-100 text-xs font-semibold transition-colors cursor-pointer active:scale-95 disabled:opacity-50"
             >
               Agendar
             </button>
@@ -258,16 +259,25 @@ export const CalendarMobileBacklogSheet: React.FC<CalendarMobileBacklogSheetProp
             exit={{ opacity: 0, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
             onClick={onClose}
             aria-hidden="true"
-            className="fixed inset-0 z-[9994] bg-slate-950/60 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[10001] bg-slate-950/70"
           />
           <motion.div
             key="backlog-sheet-card"
             role="dialog"
+            aria-modal="true"
             aria-label="Tareas por agendar"
+            drag="y"
+            dragConstraints={{ top: 0 }}
+            dragElastic={0.2}
+            onDragEnd={(_, info) => {
+              if (info.offset.y > 90 || info.velocity.y > 400) {
+                onClose();
+              }
+            }}
             initial={{ opacity: 0, y: '100%' }}
             animate={{ opacity: 1, y: 0, transition: SPRING_IOS_TIGHT }}
             exit={{ opacity: 0, y: '100%', transition: { duration: 0.16, ease: EASE_IOS_EXIT } }}
-            className="fixed inset-x-0 bottom-0 z-[9995] rounded-t-2xl bg-[#0D1526] border-t border-slate-800/60 shadow-2xl shadow-black/60 px-4 pt-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))] max-h-[85dvh] flex flex-col gap-3 text-slate-100 transform-gpu"
+            className="fixed inset-x-0 bottom-0 z-[10002] rounded-t-2xl bg-[#0D1526] border-t border-slate-800/80 shadow-cobalt-3 px-4 pt-2.5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] max-h-[85dvh] flex flex-col gap-3 text-slate-100 transform-gpu"
           >
             <div
               aria-hidden="true"
@@ -309,18 +319,27 @@ export const CalendarMobileBacklogSheet: React.FC<CalendarMobileBacklogSheetProp
                   onChange={(e) => setBusqueda(e.target.value)}
                   placeholder="Filtrar tareas pendientes..."
                   aria-label="Filtrar tareas por agendar"
-                  className="w-full min-h-[38px] bg-[#040711]/80 border border-slate-800/70 focus:border-sky-500/60 rounded-xl pl-8 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:outline-none"
+                  className="w-full min-h-[40px] bg-[#040711]/80 border border-slate-800/70 focus:border-sky-500/60 rounded-xl pl-8 pr-3 text-base sm:text-xs text-slate-100 placeholder-slate-400 focus:outline-none"
                 />
               </div>
             )}
 
             <div className="flex-1 overflow-y-auto custom-scrollbar space-y-3 pr-0.5">
               {vencidasFiltradas.length === 0 && sinHoraFiltradas.length === 0 ? (
-                <div className="py-10 text-center space-y-1.5">
-                  <Inbox className="w-7 h-7 text-slate-600 mx-auto" strokeWidth={1.75} aria-hidden="true" />
-                  <p className="text-xs font-semibold text-slate-400">
-                    Sin tareas pendientes de agendar
+                <div className="py-10 text-center space-y-2">
+                  <Inbox className="w-7 h-7 text-slate-500 mx-auto" strokeWidth={1.75} aria-hidden="true" />
+                  <p className="text-xs font-semibold text-slate-300">
+                    {query ? 'Sin coincidencias para tu búsqueda' : 'Sin tareas pendientes de agendar'}
                   </p>
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => setBusqueda('')}
+                      className="min-h-[36px] px-3 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold cursor-pointer"
+                    >
+                      Limpiar filtro
+                    </button>
+                  )}
                 </div>
               ) : (
                 <>

@@ -320,6 +320,22 @@ export type CalendarUndoEntry =
     snapshot: MetaPlanUndoSnapshot;
   }
   | {
+    accion?: 'restaurar';
+    entidad: 'externo_gcal';
+    id: string;
+    etiqueta: string;
+    snapshot: {
+      titulo: string;
+      fecha: string;
+      horaInicio?: string;
+      duracionMinutos?: number;
+      allDay?: boolean;
+      descripcion?: string;
+      ubicacion?: string;
+      etag?: string;
+    };
+  }
+  | {
     accion: 'crear';
     entidad: 'tarea' | 'actividad' | 'gasto' | 'ingreso';
     id: string;
@@ -801,7 +817,7 @@ export async function devolverTareaABacklogLocal(tareaId: string): Promise<boole
     void syncManager.sincronizarTodo().catch(() => { });
     return true;
   } catch (err) {
-    console.error('[useCalendarEngine] Error al devolver tarea a Por Agendar:', err);
+    if (import.meta.env.DEV) console.error('[useCalendarEngine] Error al devolver tarea a Por Agendar:', err);
     return false;
   }
 }
@@ -877,7 +893,7 @@ export async function reprogramarFinanzaLocal(
     void syncManager.sincronizarTodo().catch(() => { });
     return true;
   } catch (err) {
-    console.error(`[useCalendarEngine] Error al reprogramar ${tipo}:`, err);
+    if (import.meta.env.DEV) console.error(`[useCalendarEngine] Error al reprogramar ${tipo}:`, err);
     return false;
   }
 }
@@ -955,7 +971,7 @@ export async function crearEventoRapidoLocal(
       createdId = nuevaActividad.id;
       codigoLegado = nuevaActividad.codigo_legado;
       calendarResult = await sincronizarCreacionCalendar(nuevaActividad).catch((err) => {
-        console.warn('[useCalendarEngine] Error al sincronizar actividad rápida con Google Calendar:', err);
+        if (import.meta.env.DEV) console.warn('[useCalendarEngine] Error al sincronizar actividad rápida con Google Calendar:', err);
         return undefined;
       });
       void syncManager.sincronizarTodo().catch(() => { });
@@ -1015,7 +1031,7 @@ export async function crearEventoRapidoLocal(
 
     return { ok: true, createdId, codigoLegado, calendarResult };
   } catch (err) {
-    console.error('[useCalendarEngine] Error al crear evento rápido:', err);
+    if (import.meta.env.DEV) console.error('[useCalendarEngine] Error al crear evento rápido:', err);
     return { ok: false };
   }
 }
@@ -1065,6 +1081,7 @@ export async function aplicarUndoEntryLocal(entry: CalendarUndoEntry): Promise<b
     }
 
     if (entry.entidad === 'tarea') {
+      const prevTarea = await db.tareas.get(entry.id).catch(() => undefined);
       await db.tareas.update(entry.id, {
         fecha_programada: entry.snapshot.fecha_programada,
         hora_inicio: entry.snapshot.hora_inicio,
@@ -1073,6 +1090,7 @@ export async function aplicarUndoEntryLocal(entry: CalendarUndoEntry): Promise<b
         fecha_completado: entry.snapshot.fecha_completado,
         hora_completado: entry.snapshot.hora_completado,
         updated_at: nowIso,
+        version: (prevTarea?.version || 1) + 1,
         sync_status: 'pending'
       });
 
@@ -1104,25 +1122,44 @@ export async function aplicarUndoEntryLocal(entry: CalendarUndoEntry): Promise<b
         await revertirCuotaYGasto(entry.id, est);
       }
     } else if (entry.entidad === 'hito') {
+      const prevHito = await db.hitos_wbs.get(entry.id).catch(() => undefined);
       await db.hitos_wbs.update(entry.id, {
         estado: entry.snapshot.estado,
         fecha_real_fin: entry.snapshot.fecha_real_fin,
         updated_at: nowIso,
+        version: (prevHito?.version || 1) + 1,
         sync_status: 'pending'
       });
     } else if (entry.entidad === 'hito_plan') {
+      const prevHitoPlan = await db.planes_accion_hitos.get(entry.id).catch(() => undefined);
       await db.planes_accion_hitos.update(entry.id, {
         completado: entry.snapshot.completado,
         updated_at: nowIso,
+        version: (prevHitoPlan?.version || 1) + 1,
         sync_status: 'pending'
       });
     } else if (entry.entidad === 'meta_plan') {
+      const prevMeta = await db.metas_planes.get(entry.id).catch(() => undefined);
       await db.metas_planes.update(entry.id, {
         estado: entry.snapshot.estado,
         updated_at: nowIso,
+        version: (prevMeta?.version || 1) + 1,
         sync_status: 'pending'
       });
+    } else if (entry.entidad === 'externo_gcal') {
+      const restaurado = await actualizarEventoExternoGoogleCalendar(entry.id, {
+        titulo: entry.snapshot.titulo,
+        fecha: entry.snapshot.fecha,
+        horaInicio: entry.snapshot.allDay ? undefined : entry.snapshot.horaInicio,
+        duracionMinutos: entry.snapshot.allDay ? undefined : entry.snapshot.duracionMinutos,
+        allDay: entry.snapshot.allDay,
+        descripcion: entry.snapshot.descripcion,
+        ubicacion: entry.snapshot.ubicacion,
+        etag: entry.snapshot.etag
+      });
+      return Boolean(restaurado);
     } else {
+      const prevAct = await db.actividades_personales.get(entry.id).catch(() => undefined);
       await db.actividades_personales.update(entry.id, {
         fecha_programada: entry.snapshot.fecha_programada,
         hora_inicio: entry.snapshot.hora_inicio,
@@ -1133,6 +1170,7 @@ export async function aplicarUndoEntryLocal(entry: CalendarUndoEntry): Promise<b
         proxima_fecha_programada: entry.snapshot.proxima_fecha_programada,
         historial_fechas: entry.snapshot.historial_fechas,
         updated_at: nowIso,
+        version: (prevAct?.version || 1) + 1,
         sync_status: 'pending'
       });
 
@@ -1171,7 +1209,7 @@ export async function aplicarUndoEntryLocal(entry: CalendarUndoEntry): Promise<b
     void syncManager.sincronizarTodo().catch(() => { });
     return true;
   } catch (err) {
-    console.error('[useCalendarEngine] Error al restaurar snapshot Undo:', err);
+    if (import.meta.env.DEV) console.error('[useCalendarEngine] Error al restaurar snapshot Undo:', err);
     return false;
   }
 }
@@ -1290,8 +1328,10 @@ export async function toggleCompletarEventoLocal(
         estado: nuevoEstado,
         fecha_real_fin: nuevoEstado === '03_Completado' ? hoyIso : undefined,
         updated_at: nowIso,
+        version: (prevHito.version || 1) + 1,
         sync_status: 'pending'
       });
+      void syncManager.syncPendingRecords().catch(() => {});
     } else if (item.rawRef.kind === 'hito_plan') {
       const prevHitoPlan = (await db.planes_accion_hitos.get(item.sourceId)) ?? item.rawRef.record;
       onPushUndo?.({
@@ -1317,8 +1357,10 @@ export async function toggleCompletarEventoLocal(
       await db.metas_planes.update(item.sourceId, {
         estado: nuevoEstado,
         updated_at: nowIso,
+        version: (prevMeta.version || 1) + 1,
         sync_status: 'pending'
       });
+      void syncManager.syncPendingRecords().catch(() => {});
     } else if (item.rawRef.kind === 'cuota') {
       const prevCuota = (await db.cuotas.get(item.sourceId)) ?? item.rawRef.record;
       onPushUndo?.({
@@ -1377,7 +1419,7 @@ export async function toggleCompletarEventoLocal(
     void syncManager.sincronizarTodo().catch(() => { });
     return { ok: true };
   } catch (err) {
-    console.error('[useCalendarEngine] Error al actualizar estado del evento:', err);
+    if (import.meta.env.DEV) console.error('[useCalendarEngine] Error al actualizar estado del evento:', err);
     return { ok: false };
   }
 }
@@ -1489,13 +1531,16 @@ export async function reprogramarEventoLocal(
         }
       });
 
+      const nextVersion = (prevAct.version || 1) + 1;
       await db.actividades_personales.update(evento.sourceId, {
         fecha_programada: fechaNorm,
         hora_inicio: rangoCalc.horaInicio,
         duracion_horas: duracionHorasFinal,
         updated_at: nowIso,
+        version: nextVersion,
         sync_status: 'pending'
       });
+      void syncManager.syncPendingRecords().catch(() => {});
 
       const actActualizada: ActividadPersonal = {
         ...prevAct,
@@ -1503,6 +1548,7 @@ export async function reprogramarEventoLocal(
         hora_inicio: rangoCalc.horaInicio,
         duracion_horas: duracionHorasFinal,
         updated_at: nowIso,
+        version: nextVersion,
         sync_status: 'pending'
       };
       void propagarCambioAGoogleCalendar(evento.rawRef.kind, actActualizada);
@@ -1545,7 +1591,7 @@ export async function reprogramarEventoLocal(
     void syncManager.sincronizarTodo().catch(() => { });
     return { ok: true };
   } catch (err) {
-    console.error('[useCalendarEngine] Error al reprogramar evento:', err);
+    if (import.meta.env.DEV) console.error('[useCalendarEngine] Error al reprogramar evento:', err);
     return { ok: false };
   }
 }
@@ -1799,7 +1845,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
             (() => {
               const p = inicioIso.split('-').map(Number);
               if (p.length !== 3) return inicioIso;
-              const d = new Date(p[0], p[1] - 1, p[2] - 45);
+              const d = new Date(p[0], p[1] - 1, p[2] - 65);
               return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
             })(),
             rangoFinUpper,
@@ -1826,7 +1872,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
             (() => {
               const p = inicioIso.split('-').map(Number);
               if (p.length !== 3) return inicioIso;
-              const d = new Date(p[0], p[1] - 1, p[2] - 45);
+              const d = new Date(p[0], p[1] - 1, p[2] - 65);
               return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
             })(),
             rangoFinUpper,
@@ -1837,7 +1883,17 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
           .toArray(),
         db.ingresos
           .where('fecha_ingreso')
-          .between(inicioIso, rangoFinUpper, true, true)
+          .between(
+            (() => {
+              const p = inicioIso.split('-').map(Number);
+              if (p.length !== 3) return inicioIso;
+              const d = new Date(p[0], p[1] - 1, p[2] - 65);
+              return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            })(),
+            rangoFinUpper,
+            true,
+            true
+          )
           .filter((i) => String(i.estado_cobro || '').toUpperCase() !== '05_ARCHIVADO')
           .toArray(),
         db.registros_sueno
@@ -2022,18 +2078,29 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     };
   }, [sincronizarGoogleCalendarBidireccional]);
 
-  // CRUD Reactivo sobre eventos externos de Google Calendar (REQ-CALENDARIO-04)
+  // Locks síncronos anti-doble clic (REQ-CALENDARIO-12)
+  const actionLocksRef = useRef<Set<string>>(new Set());
+  const undoBusyRef = useRef<boolean>(false);
+
+  // CRUD Reactivo sobre eventos externos de Google Calendar (REQ-CALENDARIO-04 / CALENDARIO-12)
   const crearEventoGCal = useCallback(
     async (payload: PayloadCrearEventoExternoGCal): Promise<GoogleCalendarExternalEvent | null> => {
-      const creado = await crearEventoExternoGoogleCalendar(payload);
-      if (!creado) return null;
-      const rangeKey = `${inicioIso}::${finIso}`;
-      setEventosExternosGcal((prev) => {
-        const next = [...prev.filter((e) => e.id !== creado.id), creado];
-        cacheExternosRef.current.set(rangeKey, next);
-        return next;
-      });
-      return creado;
+      const lockKey = 'gcal:create';
+      if (actionLocksRef.current.has(lockKey)) return null;
+      actionLocksRef.current.add(lockKey);
+      try {
+        const creado = await crearEventoExternoGoogleCalendar(payload);
+        if (!creado) return null;
+        const rangeKey = `${inicioIso}::${finIso}`;
+        setEventosExternosGcal((prev) => {
+          const next = [...prev.filter((e) => e.id !== creado.id), creado];
+          cacheExternosRef.current.set(rangeKey, next);
+          return next;
+        });
+        return creado;
+      } finally {
+        actionLocksRef.current.delete(lockKey);
+      }
     },
     [inicioIso, finIso]
   );
@@ -2043,71 +2110,100 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       eventId: string,
       payload: PayloadActualizarEventoExternoGCal
     ): Promise<GoogleCalendarExternalEvent | null> => {
+      const lockKey = `gcal:edit:${eventId}`;
+      if (actionLocksRef.current.has(lockKey)) return null;
+      actionLocksRef.current.add(lockKey);
       const rangeKey = `${inicioIso}::${finIso}`;
-      const snapshotPrevio = eventosExternosGcal;
-      const durMin = Math.max(15, Math.round(payload.duracionMinutos ?? 60));
+      const durMin = Math.max(5, Math.min(1440, Math.round(payload.duracionMinutos ?? 60)));
+      let itemPrevio: GoogleCalendarExternalEvent | null = null;
 
-      // Actualización optimista en memoria
-      setEventosExternosGcal((prev) => {
-        const next = prev.map((ev) =>
-          ev.id === eventId
-            ? {
-                ...ev,
-                ...(payload.titulo !== undefined ? { summary: payload.titulo.trim() || ev.summary } : {}),
-                ...(payload.ubicacion !== undefined ? { location: payload.ubicacion.trim() } : {}),
-                ...(payload.descripcion !== undefined ? { description: payload.descripcion } : {}),
-                fecha: payload.fecha,
-                allDay: Boolean(payload.allDay),
-                horaInicio: payload.allDay ? undefined : payload.horaInicio || ev.horaInicio,
-                horaFin: payload.allDay
-                  ? undefined
-                  : sumarMinutosAHora(payload.horaInicio || ev.horaInicio || '09:00', durMin),
-                duracionMinutos: payload.allDay ? undefined : durMin
-              }
-            : ev
-        );
-        cacheExternosRef.current.set(rangeKey, next);
-        return next;
-      });
+      try {
+        // Actualización optimista funcional capturando solo el ítem afectado
+        setEventosExternosGcal((prev) => {
+          const found = prev.find((ev) => ev.id === eventId) || null;
+          itemPrevio = found;
+          const next = prev.map((ev) =>
+            ev.id === eventId
+              ? {
+                  ...ev,
+                  ...(payload.titulo !== undefined ? { summary: payload.titulo.trim() || ev.summary } : {}),
+                  ...(payload.ubicacion !== undefined ? { location: payload.ubicacion.trim() } : {}),
+                  ...(payload.descripcion !== undefined ? { description: payload.descripcion } : {}),
+                  fecha: payload.fecha,
+                  allDay: Boolean(payload.allDay),
+                  horaInicio: payload.allDay ? undefined : payload.horaInicio || ev.horaInicio,
+                  horaFin: payload.allDay
+                    ? undefined
+                    : sumarMinutosAHora(payload.horaInicio || ev.horaInicio || '09:00', durMin),
+                  duracionMinutos: payload.allDay ? undefined : durMin
+                }
+              : ev
+          );
+          cacheExternosRef.current.set(rangeKey, next);
+          return next;
+        });
 
-      const actualizado = await actualizarEventoExternoGoogleCalendar(eventId, payload);
-      if (!actualizado) {
-        // Rollback si falla la red o API v3
-        cacheExternosRef.current.set(rangeKey, snapshotPrevio);
-        setEventosExternosGcal(snapshotPrevio);
-        return null;
+        const actualizado = await actualizarEventoExternoGoogleCalendar(eventId, payload);
+        if (!actualizado) {
+          // Rollback funcional del único ítem afectado (sin pisar mutaciones concurrentes)
+          if (itemPrevio) {
+            const restored = itemPrevio;
+            setEventosExternosGcal((prev) => {
+              const next = prev.map((ev) => (ev.id === eventId ? restored : ev));
+              cacheExternosRef.current.set(rangeKey, next);
+              return next;
+            });
+          }
+          return null;
+        }
+
+        setEventosExternosGcal((prev) => {
+          const next = prev.map((ev) => (ev.id === eventId ? actualizado : ev));
+          cacheExternosRef.current.set(rangeKey, next);
+          return next;
+        });
+        return actualizado;
+      } finally {
+        actionLocksRef.current.delete(lockKey);
       }
-
-      setEventosExternosGcal((prev) => {
-        const next = prev.map((ev) => (ev.id === eventId ? actualizado : ev));
-        cacheExternosRef.current.set(rangeKey, next);
-        return next;
-      });
-      return actualizado;
     },
-    [eventosExternosGcal, inicioIso, finIso]
+    [inicioIso, finIso]
   );
 
   const eliminarEventoGCal = useCallback(
     async (eventId: string): Promise<boolean> => {
+      const lockKey = `gcal:delete:${eventId}`;
+      if (actionLocksRef.current.has(lockKey)) return false;
+      actionLocksRef.current.add(lockKey);
       const rangeKey = `${inicioIso}::${finIso}`;
-      const snapshotPrevio = eventosExternosGcal;
+      let itemEliminado: GoogleCalendarExternalEvent | null = null;
 
-      setEventosExternosGcal((prev) => {
-        const next = prev.filter((ev) => ev.id !== eventId);
-        cacheExternosRef.current.set(rangeKey, next);
-        return next;
-      });
+      try {
+        setEventosExternosGcal((prev) => {
+          itemEliminado = prev.find((ev) => ev.id === eventId) || null;
+          const next = prev.filter((ev) => ev.id !== eventId);
+          cacheExternosRef.current.set(rangeKey, next);
+          return next;
+        });
 
-      const ok = await eliminarEventoExternoGoogleCalendar(eventId);
-      if (!ok) {
-        cacheExternosRef.current.set(rangeKey, snapshotPrevio);
-        setEventosExternosGcal(snapshotPrevio);
-        return false;
+        const ok = await eliminarEventoExternoGoogleCalendar(eventId);
+        if (!ok) {
+          if (itemEliminado) {
+            const restored = itemEliminado;
+            setEventosExternosGcal((prev) => {
+              const next = [...prev.filter((ev) => ev.id !== eventId), restored];
+              cacheExternosRef.current.set(rangeKey, next);
+              return next;
+            });
+          }
+          return false;
+        }
+        return true;
+      } finally {
+        actionLocksRef.current.delete(lockKey);
       }
-      return true;
     },
-    [eventosExternosGcal, inicioIso, finIso]
+    [inicioIso, finIso]
   );
 
   useEffect(() => {
@@ -2160,16 +2256,18 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     inFlightRangeRef.current = rangeKey;
     setGcalExternoEstado('loading');
 
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
     const cargarExternos = async () => {
       if (esManual && !estadoPrevio.conectado) {
         await consultarEstadoGoogleCalendarBackend().catch(() => { });
       }
-      return listarEventosExternosGoogleCalendar(inicioIso, finIso);
+      return listarEventosExternosGoogleCalendar(inicioIso, finIso, controller?.signal);
     };
 
     void cargarExternos()
       .then((items) => {
-        if (cancelado) return;
+        if (cancelado || controller?.signal.aborted) return;
         const estadoAuth = obtenerEstadoConexionGoogleCalendar();
         if (estadoAuth.conectado) {
           cacheExternosRef.current.set(rangeKey, items);
@@ -2188,6 +2286,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
 
     return () => {
       cancelado = true;
+      controller?.abort();
     };
   }, [inicioIso, finIso, refreshTickGcal]);
 
@@ -2487,7 +2586,7 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     // 10. Siestas registradas (REQ-SUENO-03: solo siestas entran como bloques; las franjas AMANECER/NOCHE van en capa de fondo)
     const eventosSiestas = construirEventosSiestaCalendario(
       Array.from(mapaRegistrosSuenoRango.values()),
-      new Set(fechas)
+      fechasSet
     );
     items.push(...eventosSiestas);
 
@@ -2622,21 +2721,30 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     ok: boolean;
     mensaje?: string;
   }> => {
-    if (undoStackRef.current.length === 0) {
+    if (undoBusyRef.current || undoStackRef.current.length === 0) {
       return { ok: false };
     }
-    const stackCopia = [...undoStackRef.current];
-    const ultimo = stackCopia.pop();
-    if (!ultimo) return { ok: false };
+    undoBusyRef.current = true;
+    try {
+      const stackCopia = [...undoStackRef.current];
+      const ultimo = stackCopia.pop();
+      if (!ultimo) return { ok: false };
 
-    undoStackRef.current = stackCopia;
-    setUndoStackSize(stackCopia.length);
+      undoStackRef.current = stackCopia;
+      setUndoStackSize(stackCopia.length);
 
-    const ok = await aplicarUndoEntryLocal(ultimo);
-    return ok ? { ok: true, mensaje: ultimo.etiqueta } : { ok: false };
+      const ok = await aplicarUndoEntryLocal(ultimo);
+      if (ok && ultimo.entidad === 'externo_gcal') {
+        cacheExternosRef.current.clear();
+        setRefreshTickGcal((prev) => prev + 1);
+      }
+      return ok ? { ok: true, mensaje: ultimo.etiqueta } : { ok: false };
+    } finally {
+      undoBusyRef.current = false;
+    }
   }, []);
 
-  // Toggle rápido de completado en Dexie + DoD + Servicios Canónicos + Undo (REQ-CALENDARIO-01)
+  // Toggle rápido de completado en Dexie + DoD + Servicios Canónicos + Undo (REQ-CALENDARIO-01 / 12)
   const toggleCompletarEvento = useCallback(
     async (
       item: CalendarEventItem,
@@ -2645,12 +2753,21 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       if (item.entidad === 'sueno') {
         return { ok: false };
       }
-      return toggleCompletarEventoLocal(item, opciones, pushUndoEntry);
+      const lockKey = `toggle:${item.entidad}:${item.sourceId}`;
+      if (actionLocksRef.current.has(lockKey)) {
+        return { ok: false };
+      }
+      actionLocksRef.current.add(lockKey);
+      try {
+        return await toggleCompletarEventoLocal(item, opciones, pushUndoEntry);
+      } finally {
+        actionLocksRef.current.delete(lockKey);
+      }
     },
     [pushUndoEntry]
   );
 
-  // Reprogramación optimista en Dexie por Drag & Drop o Resize + Protección Recurrencias + GCal Externo + Undo (REQ-CALENDARIO-01 / 04)
+  // Reprogramación optimista en Dexie por Drag & Drop o Resize + Protección Recurrencias + GCal Externo + Undo (REQ-CALENDARIO-01 / 04 / 12)
   const reprogramarEvento = useCallback(
     async (
       evento: CalendarEventItem,
@@ -2662,35 +2779,61 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
       if (evento.entidad === 'sueno') {
         return { ok: false };
       }
-      if (evento.rawRef.kind === 'externo_gcal') {
-        const rec = evento.rawRef.record;
-        const durFinal = nuevaDuracionMinutos ?? evento.duracionMinutos ?? 60;
-        const rangoCalc = calcularRangoReprogramado(horaAMinutos(nuevaHoraInicio), durFinal);
-        const actualizado = await editarEventoGCal(rec.id, {
-          titulo: rec.summary,
-          fecha: nuevaFecha,
-          horaInicio: evento.allDay ? undefined : rangoCalc.horaInicio,
-          duracionMinutos: evento.allDay ? undefined : rangoCalc.duracionMinutos,
-          allDay: evento.allDay,
-          descripcion: rec.description,
-          ubicacion: rec.location,
-          etag: rec.etag
-        });
-        return { ok: Boolean(actualizado) };
+      const lockKey = `reprog:${evento.entidad}:${evento.sourceId}`;
+      if (actionLocksRef.current.has(lockKey)) {
+        return { ok: false };
       }
-      return reprogramarEventoLocal(
-        evento,
-        nuevaFecha,
-        nuevaHoraInicio,
-        nuevaDuracionMinutos,
-        alcance,
-        pushUndoEntry
-      );
+      actionLocksRef.current.add(lockKey);
+      try {
+        if (evento.rawRef.kind === 'externo_gcal') {
+          const rec = evento.rawRef.record;
+          const durFinal = nuevaDuracionMinutos ?? evento.duracionMinutos ?? 60;
+          const rangoCalc = calcularRangoReprogramado(horaAMinutos(nuevaHoraInicio), durFinal);
+          const actualizado = await editarEventoGCal(rec.id, {
+            titulo: rec.summary,
+            fecha: nuevaFecha,
+            horaInicio: evento.allDay ? undefined : rangoCalc.horaInicio,
+            duracionMinutos: evento.allDay ? undefined : rangoCalc.duracionMinutos,
+            allDay: evento.allDay,
+            descripcion: rec.description,
+            ubicacion: rec.location,
+            etag: rec.etag
+          });
+          if (actualizado) {
+            pushUndoEntry({
+              entidad: 'externo_gcal',
+              id: rec.id,
+              etiqueta: `Reprogramación de ${rec.summary}`,
+              snapshot: {
+                titulo: rec.summary,
+                fecha: rec.fecha,
+                horaInicio: rec.horaInicio,
+                duracionMinutos: rec.duracionMinutos,
+                allDay: rec.allDay,
+                descripcion: rec.description,
+                ubicacion: rec.location,
+                etag: actualizado.etag
+              }
+            });
+          }
+          return { ok: Boolean(actualizado) };
+        }
+        return await reprogramarEventoLocal(
+          evento,
+          nuevaFecha,
+          nuevaHoraInicio,
+          nuevaDuracionMinutos,
+          alcance,
+          pushUndoEntry
+        );
+      } finally {
+        actionLocksRef.current.delete(lockKey);
+      }
     },
     [editarEventoGCal, pushUndoEntry]
   );
 
-  // Agendar tarea desde el panel lateral "Por Agendar" hacia un bloque horario + Undo + GCal (REQ-FEAT-CAL-02 / CAL-07)
+  // Agendar tarea desde el panel lateral "Por Agendar" hacia un bloque horario + Undo + GCal (REQ-FEAT-CAL-02 / CAL-07 / CAL-12)
   const agendarTareaDesdeBacklog = useCallback(
     async (
       tareaId: string,
@@ -2700,6 +2843,9 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     ): Promise<boolean> => {
       const fechaNorm = normalizarFechaIso(fecha);
       if (!tareaId || !fechaNorm) return false;
+      const lockKey = `backlog:agendar:${tareaId}`;
+      if (actionLocksRef.current.has(lockKey)) return false;
+      actionLocksRef.current.add(lockKey);
 
       try {
         const tareaActual = await db.tareas.get(tareaId);
@@ -2732,8 +2878,10 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
         void syncManager.sincronizarTodo().catch(() => { });
         return true;
       } catch (err) {
-        console.error('[useCalendarEngine] Error al agendar tarea desde backlog:', err);
+        if (import.meta.env.DEV) console.error('[useCalendarEngine] Error al agendar tarea desde backlog:', err);
         return false;
+      } finally {
+        actionLocksRef.current.delete(lockKey);
       }
     },
     [pushUndoEntry]
@@ -2764,26 +2912,33 @@ export function useCalendarEngine(vistaInicial: CalendarViewMode = 'semana') {
     [preferenciasCalendario.monedaPredeterminada, pushUndoEntry]
   );
 
-  // Devolver tarea agendada a "Por Agendar" limpiando su hora_inicio + Undo (REQ-UX-CAL-05 / CAL-07)
+  // Devolver tarea agendada a "Por Agendar" limpiando su hora_inicio + Undo (REQ-UX-CAL-05 / CAL-07 / CAL-12)
   const devolverTareaABacklog = useCallback(
     async (tareaId: string): Promise<boolean> => {
       if (!tareaId) return false;
-      const tareaActual = await db.tareas.get(tareaId);
-      if (tareaActual) {
-        pushUndoEntry({
-          entidad: 'tarea',
-          id: tareaId,
-          etiqueta: `Devolver ${tareaActual.codigo_legado || 'tarea'} a Por Agendar`,
-          snapshot: {
-            fecha_programada: tareaActual.fecha_programada,
-            hora_inicio: tareaActual.hora_inicio,
-            horas_estimadas: tareaActual.horas_estimadas,
-            estado_tarea: tareaActual.estado_tarea,
-            fecha_completado: tareaActual.fecha_completado
-          }
-        });
+      const lockKey = `backlog:devolver:${tareaId}`;
+      if (actionLocksRef.current.has(lockKey)) return false;
+      actionLocksRef.current.add(lockKey);
+      try {
+        const tareaActual = await db.tareas.get(tareaId);
+        if (tareaActual) {
+          pushUndoEntry({
+            entidad: 'tarea',
+            id: tareaId,
+            etiqueta: `Devolver ${tareaActual.codigo_legado || 'tarea'} a Por Agendar`,
+            snapshot: {
+              fecha_programada: tareaActual.fecha_programada,
+              hora_inicio: tareaActual.hora_inicio,
+              horas_estimadas: tareaActual.horas_estimadas,
+              estado_tarea: tareaActual.estado_tarea,
+              fecha_completado: tareaActual.fecha_completado
+            }
+          });
+        }
+        return await devolverTareaABacklogLocal(tareaId);
+      } finally {
+        actionLocksRef.current.delete(lockKey);
       }
-      return devolverTareaABacklogLocal(tareaId);
     },
     [pushUndoEntry]
   );

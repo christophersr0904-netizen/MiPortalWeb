@@ -68,3 +68,19 @@ export function obtenerEtiquetaZonaHorariaLocal(date: Date = new Date()): string
   }
   return `GMT${signo}${horas}:${String(minutos).padStart(2, '0')}`;
 }
+
+/**
+ * Valida estrictamente que una URL externa (Google Meet, htmlLink de Google Calendar, etc.)
+ * utilice protocolo HTTPS seguro, bloqueando esquemas peligrosos como `javascript:` o `data:`.
+ */
+export function esUrlHttpsSegura(url?: string | null): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}

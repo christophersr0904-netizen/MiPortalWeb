@@ -68,6 +68,7 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -75,10 +76,10 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
     };
 
     document.addEventListener('mousedown', handleMouseDown);
-    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleMouseDown);
-      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen, onClose]);
 
@@ -130,7 +131,7 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
             transition: { duration: 0.11, ease: EASE_IOS_EXIT }
           }}
           style={{ transformOrigin: 'top left' }}
-          className="fixed inset-x-3 top-28 mx-auto max-w-[320px] md:absolute md:inset-x-auto md:left-0 md:top-full md:mt-1.5 md:w-[276px] md:mx-0 bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 z-[9990] text-slate-200 select-none transform-gpu will-change-[transform,opacity]"
+          className="fixed inset-x-3 top-28 mx-auto max-w-[320px] md:absolute md:inset-x-auto md:left-0 md:top-full md:mt-1.5 md:w-[276px] md:mx-0 bg-[#0D1526] border border-slate-800/80 rounded-xl shadow-cobalt-3 p-3.5 z-[9990] text-slate-200 select-none transform-gpu will-change-[transform,opacity]"
         >
       {/* Cabecera de navegación interna + cierre unificado */}
       <div className="flex items-center justify-between gap-1 mb-2.5">
@@ -138,7 +139,7 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
           <button
             type="button"
             onClick={() => (modo === 'dias' ? navegarMes(-1) : navegarAnio(-1))}
-            className="h-6 w-6 rounded-md text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer shrink-0"
+            className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-6 sm:w-6 rounded-md text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
             aria-label={modo === 'dias' ? 'Mes anterior' : 'Año anterior'}
             title={modo === 'dias' ? 'Mes anterior' : 'Año anterior'}
           >
@@ -148,7 +149,7 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
           <button
             type="button"
             onClick={() => setModo((prev) => (prev === 'dias' ? 'meses' : 'dias'))}
-            className="px-2 py-0.5 rounded-md text-xs font-semibold text-slate-100 hover:text-sky-300 hover:bg-white/[0.05] transition cursor-pointer font-mono tabular-nums truncate"
+            className="min-h-[36px] sm:min-h-0 px-2 py-0.5 rounded-md text-xs font-semibold text-slate-100 hover:text-sky-300 hover:bg-white/[0.05] transition-colors cursor-pointer font-mono tabular-nums truncate focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
             title={
               modo === 'dias'
                 ? 'Cambiar a selector rápido de Mes y Año'
@@ -161,7 +162,7 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
           <button
             type="button"
             onClick={() => (modo === 'dias' ? navegarMes(1) : navegarAnio(1))}
-            className="h-6 w-6 rounded-md text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer shrink-0"
+            className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-6 sm:w-6 rounded-md text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
             aria-label={modo === 'dias' ? 'Mes siguiente' : 'Año siguiente'}
             title={modo === 'dias' ? 'Mes siguiente' : 'Año siguiente'}
           >
@@ -172,7 +173,7 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
         <button
           type="button"
           onClick={onClose}
-          className="h-6 w-6 rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer shrink-0"
+          className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-6 sm:w-6 rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
           aria-label="Cerrar selector de fecha"
           title="Cerrar (Esc)"
         >
@@ -187,7 +188,7 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
             {LETRAS_DIAS.map((letra) => (
               <div
                 key={letra}
-                className="text-center text-[10px] font-mono font-medium text-slate-500 py-0.5"
+                className="text-center text-[10px] font-mono font-medium text-slate-400 py-0.5"
               >
                 {letra}
               </div>
@@ -209,14 +210,14 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
                     onSelectDate(fIso);
                     onClose();
                   }}
-                  className={`h-7 rounded-lg font-mono tabular-nums text-[11px] flex items-center justify-center transition cursor-pointer ${
+                  className={`min-h-[36px] sm:min-h-0 sm:h-7 rounded-lg font-mono tabular-nums text-[11px] flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
                     esSeleccionado
                       ? 'bg-sky-500 text-white font-bold shadow-[0_0_10px_rgba(56,189,248,0.4)]'
                       : esHoy
                       ? 'ring-1 ring-sky-400/70 bg-sky-500/12 text-sky-300 font-semibold hover:bg-sky-500/20'
                       : esDelMes
                       ? 'text-slate-200 hover:bg-white/[0.07]'
-                      : 'text-slate-600 hover:text-slate-400 hover:bg-white/[0.03]'
+                      : 'text-slate-500 hover:text-slate-300 hover:bg-white/[0.03]'
                   }`}
                 >
                   {d}
@@ -235,7 +236,7 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
                 key={mesLabel}
                 type="button"
                 onClick={() => handleSeleccionarMes(idx)}
-                className={`py-2 rounded-lg text-xs font-medium transition cursor-pointer ${
+                className={`min-h-[36px] sm:min-h-0 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
                   esMesAncla
                     ? 'bg-sky-500/15 text-sky-300 border border-sky-500/35 font-semibold'
                     : 'text-slate-300 hover:text-sky-200 hover:bg-white/[0.06] border border-transparent'
@@ -250,7 +251,7 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
 
       {/* Pie: Ir a Hoy */}
       <div className="mt-3 pt-2.5 border-t border-white/[0.06] flex items-center justify-between gap-2">
-        <span className="text-[10px] font-mono text-slate-500 truncate">
+        <span className="text-[10px] font-mono text-slate-400 truncate">
           {modo === 'dias' ? 'Clic en mes para cambiar año' : 'Selecciona un mes'}
         </span>
         <button
@@ -259,7 +260,7 @@ export const CalendarDatePickerPopover: React.FC<CalendarDatePickerPopoverProps>
             onIrAHoy();
             onClose();
           }}
-          className="h-7 px-2 rounded-lg text-[11px] font-medium text-sky-300 hover:text-sky-200 hover:bg-sky-500/12 inline-flex items-center gap-1.5 transition cursor-pointer shrink-0"
+          className="min-h-[36px] sm:min-h-0 sm:h-7 px-2.5 sm:px-2 rounded-lg text-[11px] font-medium text-sky-300 hover:text-sky-200 hover:bg-sky-500/12 inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
         >
           <Calendar className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
           <span>Ir a Hoy</span>

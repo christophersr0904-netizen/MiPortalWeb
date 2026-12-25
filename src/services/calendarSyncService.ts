@@ -13,6 +13,7 @@ import { db } from '../db/db';
 import type { ActividadPersonal, AlcanceRecurrencia, TareaRecord, HitoWbsRecord, GastoRecord, IngresoRecord, CuotaRecord, DesktopWidgetBridge } from '../types';
 import { syncManager } from './syncManager';
 import { esElementoArchivado } from '../utils/entityNormalizer';
+import { generateSafeUUID } from '../utils/uuidGenerator';
 import {
   construirEventoGoogleCalendarV3,
   construirRRuleRFC5545,
@@ -80,6 +81,7 @@ export type AgendableCalendarInput =
 
 interface GoogleCodeResponse {
   code?: string;
+  state?: string;
   error?: string;
   error_description?: string;
 }
@@ -100,6 +102,7 @@ interface GoogleCodeClientConfig {
   client_id: string;
   scope: string;
   ux_mode?: 'popup' | 'redirect';
+  state?: string;
   callback: (resp: GoogleCodeResponse) => Promise<void> | void;
   error_callback?: (err: GoogleAuthError) => void;
 }
@@ -332,20 +335,45 @@ function escribirLocalStorage(key: string, value: string | null): void {
   }
 }
 
+function leerSessionStorage(key: string): string | null {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      return sessionStorage.getItem(key);
+    }
+  } catch {
+    // Ignorar en entornos restringidos
+  }
+  return null;
+}
+
+function escribirSessionStorage(key: string, value: string | null): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      if (value === null) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, value);
+    }
+  } catch {
+    // Ignorar en entornos restringidos
+  }
+}
+
 export function setGoogleCalendarAccessToken(token: string | null, expiresInSeconds = 3500): void {
+  // Limpiar siempre claves heredadas de localStorage para reducir superficie ante XSS persistente
+  escribirLocalStorage(GCAL_TOKEN_STORAGE_KEY, null);
+  escribirLocalStorage(GCAL_EXPIRES_STORAGE_KEY, null);
   if (!token) {
     accessTokenMemoria = null;
     expiresAtMemoria = 0;
-    escribirLocalStorage(GCAL_TOKEN_STORAGE_KEY, null);
-    escribirLocalStorage(GCAL_EXPIRES_STORAGE_KEY, null);
+    escribirSessionStorage(GCAL_TOKEN_STORAGE_KEY, null);
+    escribirSessionStorage(GCAL_EXPIRES_STORAGE_KEY, null);
     emitirCambioEstado();
     return;
   }
   const exp = Date.now() + Math.max(60, expiresInSeconds) * 1000;
   accessTokenMemoria = token;
   expiresAtMemoria = exp;
-  escribirLocalStorage(GCAL_TOKEN_STORAGE_KEY, token);
-  escribirLocalStorage(GCAL_EXPIRES_STORAGE_KEY, String(exp));
+  escribirSessionStorage(GCAL_TOKEN_STORAGE_KEY, token);
+  escribirSessionStorage(GCAL_EXPIRES_STORAGE_KEY, String(exp));
   emitirCambioEstado();
 }
 
@@ -378,8 +406,14 @@ function obtenerTokenSincrono(): string | null {
     return accessTokenMemoria;
   }
 
-  const tokenStorage = leerLocalStorage(GCAL_TOKEN_STORAGE_KEY);
-  const expRaw = leerLocalStorage(GCAL_EXPIRES_STORAGE_KEY);
+  // Limpiar defensivamente cualquier token heredado en localStorage
+  if (leerLocalStorage(GCAL_TOKEN_STORAGE_KEY) !== null || leerLocalStorage(GCAL_EXPIRES_STORAGE_KEY) !== null) {
+    escribirLocalStorage(GCAL_TOKEN_STORAGE_KEY, null);
+    escribirLocalStorage(GCAL_EXPIRES_STORAGE_KEY, null);
+  }
+
+  const tokenStorage = leerSessionStorage(GCAL_TOKEN_STORAGE_KEY);
+  const expRaw = leerSessionStorage(GCAL_EXPIRES_STORAGE_KEY);
   const expStorage = expRaw ? parseInt(expRaw, 10) : 0;
   if (tokenStorage && (!expStorage || Date.now() + margenMs < expStorage)) {
     accessTokenMemoria = tokenStorage;
@@ -460,7 +494,9 @@ export async function consultarEstadoGoogleCalendarBackend(): Promise<{ conectad
       }
     }
   } catch (err) {
-    console.warn('[CalendarSync] Error al consultar estado en Edge Function:', err);
+    if (import.meta.env.DEV) {
+      console.warn('[CalendarSync] Error al consultar estado en Edge Function:', err);
+    }
   }
 
   const est = obtenerEstadoConexionGoogleCalendar();
@@ -484,7 +520,9 @@ export async function desconectarGoogleCalendar(): Promise<{ success: boolean; e
         body: JSON.stringify({ action: 'disconnect' })
       });
     } catch (err) {
-      console.warn('[CalendarSync] Error al desconectar en backend:', err);
+      if (import.meta.env.DEV) {
+        console.warn('[CalendarSync] Error al desconectar en backend:', err);
+      }
     }
   }
 
@@ -517,20 +555,23 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   });
 }
 
+// Lock single-flight para deduplicar refreshes concurrentes de token contra gcal-auth (REQ-CALENDARIO-12)
+let promesaRefreshBackendEnCurso: Promise<string | null> | null = null;
+
 /**
  * REQ-GCAL-BACKEND-02: Obtiene un Bearer access_token vigente.
- * Prioriza token en memoria/localStorage. Si ha vencido o expira en menos de 5 min,
+ * Prioriza token en memoria/sessionStorage. Si ha vencido o expira en menos de 5 min,
  * solicita silenciosamente uno nuevo a la Edge Function usando el refresh_token persistido (CERO popups).
  */
 export async function obtenerTokenGoogleCalendar(
   opciones?: { forzarBackend?: boolean; forceRefresh?: boolean }
 ): Promise<string | null> {
   const tokenLocal = opciones?.forceRefresh ? null : obtenerTokenSincrono();
-  const expRaw = leerLocalStorage(GCAL_EXPIRES_STORAGE_KEY);
+  const expRaw = leerSessionStorage(GCAL_EXPIRES_STORAGE_KEY);
   const expStorage = expRaw ? parseInt(expRaw, 10) : 0;
   const cincoMinutosMs = 5 * 60 * 1000;
 
-  // 1. Token válido en memoria/localStorage con más de 5 minutos de vigencia
+  // 1. Token válido en memoria/sessionStorage con más de 5 minutos de vigencia
   if (tokenLocal && (!expStorage || Date.now() + cincoMinutosMs < expStorage)) {
     return tokenLocal;
   }
@@ -551,38 +592,56 @@ export async function obtenerTokenGoogleCalendar(
     (!esEntornoTest && !backendDesconectadoEnSesion);
 
   if (url && puedeConsultarBackend) {
-    try {
-      const headers = await obtenerHeadersGcalAuth();
-      const res = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          action: 'token',
-          ...(opciones?.forceRefresh ? { force_refresh: true } : {})
-        })
-      });
+    if (promesaRefreshBackendEnCurso) {
+      const tokenCompartido = await promesaRefreshBackendEnCurso;
+      if (tokenCompartido) return tokenCompartido;
+    } else {
+      const ejecutarRefreshBackend = async (): Promise<string | null> => {
+        try {
+          const headers = await obtenerHeadersGcalAuth();
+          const res = await fetch(url, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              action: 'token',
+              ...(opciones?.forceRefresh ? { force_refresh: true } : {})
+            })
+          });
 
-      if (res && res.ok) {
-        const data = await res.json();
-        if (data?.access_token) {
-          backendDesconectadoEnSesion = false;
-          escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, '1');
-          const expiresIn = resolverExpiresInSegundos(data);
-          setGoogleCalendarAccessToken(data.access_token, expiresIn);
-          if (data.email) {
-            escribirLocalStorage(GCAL_HINT_STORAGE_KEY, data.email);
-          } else if (!hintStorage) {
-            void resolverYGuardarHint(data.access_token);
+          if (res && res.ok) {
+            const data = await res.json();
+            if (data?.access_token) {
+              backendDesconectadoEnSesion = false;
+              escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, '1');
+              const expiresIn = resolverExpiresInSegundos(data);
+              setGoogleCalendarAccessToken(data.access_token, expiresIn);
+              if (data.email) {
+                escribirLocalStorage(GCAL_HINT_STORAGE_KEY, data.email);
+              } else if (!hintStorage) {
+                void resolverYGuardarHint(data.access_token);
+              }
+              return data.access_token;
+            }
+            if (data?.connected === false) {
+              backendDesconectadoEnSesion = true;
+              escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, null);
+            }
           }
-          return data.access_token;
+        } catch (err) {
+          if (import.meta.env.DEV) {
+            console.warn('[CalendarSync] Error al renovar token desde backend:', err);
+          }
         }
-        if (data?.connected === false) {
-          backendDesconectadoEnSesion = true;
-          escribirLocalStorage(GCAL_BACKEND_LINKED_KEY, null);
-        }
+        return null;
+      };
+
+      promesaRefreshBackendEnCurso = ejecutarRefreshBackend();
+      try {
+        const tokenBackend = await promesaRefreshBackendEnCurso;
+        if (tokenBackend) return tokenBackend;
+      } finally {
+        promesaRefreshBackendEnCurso = null;
       }
-    } catch (err) {
-      console.warn('[CalendarSync] Error al renovar token desde backend:', err);
     }
   }
 
@@ -655,7 +714,9 @@ async function resolverYGuardarHint(token: string): Promise<void> {
       }
     }
   } catch (err) {
-    console.warn('[CalendarSync] No se pudo resolver hint de email:', err);
+    if (import.meta.env.DEV) {
+      console.warn('[CalendarSync] No se pudo resolver hint de email:', err);
+    }
   }
 }
 
@@ -714,15 +775,24 @@ export async function autorizarGoogleCalendarOAuth(silencioso = false): Promise<
           requiereConfigClientId?: boolean;
           error?: string;
         }>((resolve) => {
+          const expectedState = generateSafeUUID();
           const codeClient = win.google!.accounts!.oauth2!.initCodeClient!({
             client_id: clientId,
             scope: GCAL_SCOPE,
             ux_mode: 'popup',
+            state: expectedState,
             callback: async (resp: GoogleCodeResponse) => {
               if (resp?.error || !resp?.code) {
                 resolve({
                   success: false,
                   error: resp?.error_description || resp?.error || 'Autorización denegada por el usuario.'
+                });
+                return;
+              }
+              if (resp.state && resp.state !== expectedState) {
+                resolve({
+                  success: false,
+                  error: 'Validación de seguridad OAuth (state) fallida. Intenta nuevamente.'
                 });
                 return;
               }
@@ -958,7 +1028,7 @@ async function persistirEventIdEnDexie(actividad: AgendableCalendarInput, eventI
     } else if (tipo === 'HITO' && db.hitos_wbs && typeof db.hitos_wbs.update === 'function') {
       await db.hitos_wbs.update(actividadId, {
         id_evento_calendar: eid,
-        agendado_calendar: eventId ? 'Si' : 'No',
+        agendado_calendar: eventId ? 'Sí' : 'No',
         updated_at: now,
         sync_status: 'pending'
       });
@@ -1106,18 +1176,22 @@ export async function sincronizarCreacionCalendar(
         }
       }
 
-      if (response.status === 401) {
+      if (response.status === 401 || response.status === 403) {
         limpiarTokenGoogleCalendar(false);
-        console.warn('[CalendarSync] HTTP 401 al crear evento en Google Calendar; sesión expirada.');
+        if (import.meta.env.DEV) {
+          console.warn(`[CalendarSync] HTTP ${response.status} al crear evento en Google Calendar; sesión expirada o revocada.`);
+        }
         return {
           ...construirResultadoAuthRequerida(actividad, rrule, eventoV3),
-          error: 'Sesión de Google Calendar expirada. Vuelve a conectar.'
+          error: 'Sesión de Google Calendar expirada o sin permisos. Vuelve a conectar.'
         };
       }
 
       if (!response.ok) {
         const errBody = await response.text().catch(() => '');
-        console.warn(`[CalendarSync] HTTP ${response.status} al crear evento en Google Calendar:`, errBody.slice(0, 200));
+        if (import.meta.env.DEV) {
+          console.warn(`[CalendarSync] HTTP ${response.status} al crear evento en Google Calendar:`, errBody.slice(0, 200));
+        }
         return {
           success: false,
           mode: 'API_V3',
@@ -1230,12 +1304,14 @@ async function ejecutarActualizacionSinLock(
       }
     }
 
-    if (response.status === 401) {
+    if (response.status === 401 || response.status === 403) {
       limpiarTokenGoogleCalendar(false);
-      console.warn('[CalendarSync] HTTP 401 al actualizar evento en Google Calendar; sesión expirada.');
+      if (import.meta.env.DEV) {
+        console.warn(`[CalendarSync] HTTP ${response.status} al actualizar evento en Google Calendar; sesión expirada o revocada.`);
+      }
       return {
         ...construirResultadoAuthRequerida(actividad, rrule, eventoV3),
-        error: 'Sesión de Google Calendar expirada. Vuelve a conectar.'
+        error: 'Sesión de Google Calendar expirada o sin permisos. Vuelve a conectar.'
       };
     }
 
@@ -1451,17 +1527,18 @@ export async function sincronizarEliminacionCalendar(
         }
       }
 
-      if (response.status === 401) {
+      if (response.status === 401 || response.status === 403) {
         limpiarTokenGoogleCalendar();
         return {
           ...construirResultadoAuthRequerida(actConExcepcion, rrule, eventoConExdate),
           eventId,
-          error: 'Sesión de Google Calendar expirada. Vuelve a conectar.'
+          error: 'Sesión de Google Calendar expirada o sin permisos. Vuelve a conectar.'
         };
       }
 
       if (response.status === 410 || response.status === 404) {
         eliminarGoogleEventId(actividad);
+        await persistirEventIdEnDexie(actividad, null);
         return { success: true, mode: 'API_V3', eventId };
       }
 
@@ -1542,7 +1619,7 @@ export async function sincronizarEliminacionCalendar(
         }
       }
 
-      if (response.status === 401) {
+      if (response.status === 401 || response.status === 403) {
         limpiarTokenGoogleCalendar();
         return {
           ...construirResultadoAuthRequerida(actRecortada, rrule, eventoRecortado),
@@ -1600,19 +1677,19 @@ export async function sincronizarEliminacionCalendar(
       }
     }
 
-    if (response.status === 401) {
+    if (response.status === 401 || response.status === 403) {
       limpiarTokenGoogleCalendar();
       const recInput = actividad as unknown as ActividadRecurrenciaInput;
       const eventoFallback = construirEventoGoogleCalendarV3(recInput);
       return {
         ...construirResultadoAuthRequerida(recInput, construirRRuleRFC5545(recInput), eventoFallback),
         eventId,
-        error: 'Sesión de Google Calendar expirada. Vuelve a conectar.'
+        error: 'Sesión de Google Calendar expirada o sin permisos. Vuelve a conectar.'
       };
     }
 
-    // 200, 204 o 410 Gone se consideran eliminación exitosa
-    if (response.ok || response.status === 204 || response.status === 410) {
+    // 200, 204, 404 Not Found o 410 Gone se consideran eliminación exitosa
+    if (response.ok || response.status === 204 || response.status === 410 || response.status === 404) {
       eliminarGoogleEventId(actividad);
       await persistirEventIdEnDexie(actividad, null);
       return {
@@ -1989,14 +2066,16 @@ export function normalizarEventosExternosGoogleCalendar(
  */
 export async function listarEventosExternosGoogleCalendar(
   fechaInicioIso: string,
-  fechaFinIso: string
+  fechaFinIso: string,
+  signal?: AbortSignal
 ): Promise<GoogleCalendarExternalEvent[]> {
   if (!fechaInicioIso || !fechaFinIso) return [];
+  if (signal?.aborted) return [];
   if (typeof navigator !== 'undefined' && !navigator.onLine) return [];
 
   try {
     let token = await obtenerTokenGoogleCalendar();
-    if (!token) return [];
+    if (!token || signal?.aborted) return [];
 
     const timeMinDate = new Date(`${fechaInicioIso}T00:00:00`);
     const timeMaxDate = new Date(`${fechaFinIso}T23:59:59`);
@@ -2007,6 +2086,7 @@ export async function listarEventosExternosGoogleCalendar(
     const MAX_PAGES = 10;
 
     for (let pagina = 0; pagina < MAX_PAGES; pagina++) {
+      if (signal?.aborted) return [];
       const params = new URLSearchParams({
         timeMin: timeMinDate.toISOString(),
         timeMax: timeMaxDate.toISOString(),
@@ -2022,6 +2102,7 @@ export async function listarEventosExternosGoogleCalendar(
       const ejecutarGet = (bearer: string) =>
         fetch(endpoint, {
           method: 'GET',
+          signal,
           headers: {
             Authorization: `Bearer ${bearer}`,
             Accept: 'application/json'
@@ -2494,6 +2575,17 @@ async function fetchGoogleCalendarConRetry401(
     }
   }
 
+  // Backoff acotado ante HTTP 429 (máximo 1 reintento respetando Retry-After en 1000..5000ms)
+  if (response.status === 429) {
+    const retryAfterHeader = response.headers?.get?.('Retry-After');
+    const retrySec = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+    const delayMs = Number.isFinite(retrySec) && retrySec > 0
+      ? Math.min(5000, Math.max(1000, Math.round(retrySec * 1000)))
+      : 1500;
+    await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    response = await fetch(url, buildInit(token));
+  }
+
   if (response.status === 401 || response.status === 403) {
     limpiarTokenGoogleCalendar(false);
     return response;
@@ -2582,8 +2674,9 @@ export async function actualizarEventoExternoGoogleCalendar(
   }
 
   try {
-    const response = await fetchGoogleCalendarConRetry401(
-      `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
+    const endpoint = `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`;
+    let response = await fetchGoogleCalendarConRetry401(
+      endpoint,
       (bearer) => ({
         method: 'PATCH',
         headers: {
@@ -2595,6 +2688,22 @@ export async function actualizarEventoExternoGoogleCalendar(
         body: JSON.stringify(body)
       })
     );
+
+    // Si hay conflicto de etag (HTTP 412 Precondition Failed), reintentar 1 vez sin If-Match obsoleto
+    if (response && response.status === 412 && payload.etag) {
+      response = await fetchGoogleCalendarConRetry401(
+        endpoint,
+        (bearer) => ({
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${bearer}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json'
+          },
+          body: JSON.stringify(body)
+        })
+      );
+    }
 
     if (!response || !response.ok) return null;
     const updated = (await response.json()) as GoogleCalendarApiEventItem;
@@ -2822,6 +2931,7 @@ export async function reconciliarCambiosRemotosPmoDesdeGoogleCalendar(
             ...(delta.horaInicio ? { hora_inicio: delta.horaInicio } : {}),
             ...(delta.duracionHoras !== undefined ? { duracion_horas: delta.duracionHoras } : {}),
             updated_at: item.updated || new Date().toISOString(),
+            version: (act.version || 1) + 1,
             sync_status: 'pending'
           });
           actualizados++;
@@ -2844,6 +2954,7 @@ export async function reconciliarCambiosRemotosPmoDesdeGoogleCalendar(
             ...(delta.fecha ? { fecha_gasto: delta.fecha } : {}),
             ...(delta.horaInicio ? { hora_inicio: delta.horaInicio } : {}),
             updated_at: item.updated || new Date().toISOString(),
+            version: (gasto.version || 1) + 1,
             sync_status: 'pending'
           });
           actualizados++;
@@ -2866,6 +2977,47 @@ export async function reconciliarCambiosRemotosPmoDesdeGoogleCalendar(
             ...(delta.fecha ? { fecha_ingreso: delta.fecha } : {}),
             ...(delta.horaInicio ? { hora_inicio: delta.horaInicio } : {}),
             updated_at: item.updated || new Date().toISOString(),
+            version: (ingreso.version || 1) + 1,
+            sync_status: 'pending'
+          });
+          actualizados++;
+        }
+        continue;
+      }
+
+      // 5. Buscar en hitos_wbs (REQ-CALENDARIO-12)
+      const hito = await db.hitos_wbs.get(pmoId).catch(() => undefined);
+      if (hito) {
+        const delta = evaluarDeltaRemotoPmo(item, {
+          titulo: hito.nombre_elemento,
+          fecha: hito.fecha_limite,
+          updated_at: hito.updated_at
+        });
+        if (delta.aplicar) {
+          await db.hitos_wbs.update(hito.id, {
+            ...(delta.titulo ? { nombre_elemento: delta.titulo } : {}),
+            ...(delta.fecha ? { fecha_limite: delta.fecha } : {}),
+            updated_at: item.updated || new Date().toISOString(),
+            version: (hito.version || 1) + 1,
+            sync_status: 'pending'
+          });
+          actualizados++;
+        }
+        continue;
+      }
+
+      // 6. Buscar en cuotas (REQ-CALENDARIO-12)
+      const cuota = await db.cuotas.get(pmoId).catch(() => undefined);
+      if (cuota) {
+        const delta = evaluarDeltaRemotoPmo(item, {
+          fecha: cuota.fecha_vencimiento,
+          updated_at: cuota.updated_at
+        });
+        if (delta.aplicar && delta.fecha) {
+          await db.cuotas.update(cuota.id, {
+            fecha_vencimiento: delta.fecha,
+            updated_at: item.updated || new Date().toISOString(),
+            version: (cuota.version || 1) + 1,
             sync_status: 'pending'
           });
           actualizados++;

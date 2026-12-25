@@ -139,13 +139,17 @@ const BloqueEventoTimelineMemo: React.FC<BloqueEventoTimelineProps> = memo(
               triggerHaptic('light');
               onToggleCompletar(ev);
             }}
-            className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition cursor-pointer ${
-              ev.completado
-                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                : 'border-white/30 text-transparent hover:border-sky-400'
-            }`}
+            className="min-w-[36px] min-h-[36px] -m-2.5 flex items-center justify-center shrink-0 cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
           >
-            {ev.completado && <Check className="w-2.5 h-2.5" strokeWidth={2.5} aria-hidden="true" />}
+            <span
+              className={`w-4 h-4 rounded-full border flex items-center justify-center transition-colors ${
+                ev.completado
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                  : 'border-white/35 text-transparent hover:border-sky-400'
+              }`}
+            >
+              {ev.completado && <Check className="w-2.5 h-2.5" strokeWidth={2.5} aria-hidden="true" />}
+            </span>
           </button>
         )}
 
@@ -332,13 +336,17 @@ const CalendarMobileTimelineComponent: React.FC<CalendarMobileTimelineProps> = (
                           triggerHaptic('light');
                           onToggleCompletar(ev);
                         }}
-                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition cursor-pointer ${
-                          ev.completado
-                            ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                            : 'border-white/30 text-transparent hover:border-sky-400'
-                        }`}
+                        className="min-w-[36px] min-h-[36px] -m-2.5 flex items-center justify-center shrink-0 cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
                       >
-                        {ev.completado && <Check className="w-2.5 h-2.5" strokeWidth={2.5} aria-hidden="true" />}
+                        <span
+                          className={`w-4 h-4 rounded-full border flex items-center justify-center transition-colors ${
+                            ev.completado
+                              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                              : 'border-white/35 text-transparent hover:border-sky-400'
+                          }`}
+                        >
+                          {ev.completado && <Check className="w-2.5 h-2.5" strokeWidth={2.5} aria-hidden="true" />}
+                        </span>
                       </button>
                     )}
                     <span
@@ -362,7 +370,7 @@ const CalendarMobileTimelineComponent: React.FC<CalendarMobileTimelineProps> = (
       {/* Línea de tiempo horaria vertical 05:00–23:59 */}
       <div
         ref={scrollContainerRef}
-        className="flex-1 overflow-y-auto custom-scrollbar relative pb-20"
+        className="flex-1 overflow-y-auto custom-scrollbar relative pb-[calc(8.5rem+env(safe-area-inset-bottom,0px))]"
       >
         <div
           className="relative flex"
@@ -379,7 +387,7 @@ const CalendarMobileTimelineComponent: React.FC<CalendarMobileTimelineProps> = (
                 }}
                 className="absolute inset-x-0 pr-1.5 flex items-start justify-end"
               >
-                <span className="-mt-2 font-mono tabular-nums text-[10px] text-slate-500">
+                <span className="-mt-2 font-mono tabular-nums text-[10px] text-slate-400">
                   {String(hora).padStart(2, '0')}:00
                 </span>
               </div>
@@ -428,7 +436,7 @@ const CalendarMobileTimelineComponent: React.FC<CalendarMobileTimelineProps> = (
                           tabInicial: 'HOY'
                         });
                       }}
-                      className="pointer-events-auto relative z-[2] m-1 min-h-[36px] px-2 rounded-lg bg-[#0D1526]/90 border border-indigo-500/30 hover:border-indigo-400/60 text-indigo-200 text-[11px] font-mono tabular-nums inline-flex items-center gap-1.5 transition cursor-pointer"
+                      className="pointer-events-auto relative z-[1] m-1 min-h-[36px] px-2 rounded-lg bg-[#0D1526]/90 border border-indigo-500/30 hover:border-indigo-400/60 text-indigo-200 text-[11px] font-mono tabular-nums inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       {franja.tramo === 'AMANECER' ? (
                         <Sunrise className="w-3.5 h-3.5 text-indigo-300 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -494,40 +502,55 @@ const CalendarMobileTimelineComponent: React.FC<CalendarMobileTimelineProps> = (
             {/* Línea en vivo de la hora actual aislada */}
             <LineaHoraActualTimeline esHoy={esHoy} />
 
-            {/* Marcadores ligeros de Ejecución Real fuera de horario (no bloquean Hueco Libre — REQ-CALENDARIO-09) */}
-            {marcadoresEjecucion.map((marcador) => {
-              const minEjec = horaAMinutos(marcador.horaEjecucion);
-              const topPx = Math.max(
-                0,
-                Math.min(ALTURA_TOTAL_PX - 20, (minEjec - HORA_INICIO_TIMELINE * 60) * PX_POR_MINUTO)
+            {/* Marcadores ligeros de Ejecución Real fuera de horario (escalonados si coinciden <=25m — REQ-CALENDARIO-09 / 14) */}
+            {(() => {
+              const ordenados = [...marcadoresEjecucion].sort(
+                (a, b) => horaAMinutos(a.horaEjecucion) - horaAMinutos(b.horaEjecucion)
               );
-              const detalleToast = `Ejecutado ${marcador.horaEjecucion}: ${marcador.titulo} · Prog. ${marcador.fechaProgramada}${marcador.horaProgramada ? ' ' + marcador.horaProgramada : ''}`;
-              return (
-                <div
-                  key={marcador.id}
-                  style={{ top: `${topPx}px` }}
-                  className="absolute inset-x-0 z-[4] pointer-events-none flex items-center -translate-y-1/2"
-                >
-                  <div className="flex-1 border-t border-dashed border-emerald-400/35" />
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      triggerHaptic('selection');
-                      mostrarToastCobalt(detalleToast, 'info', 3500);
-                    }}
-                    title={detalleToast}
-                    aria-label={detalleToast}
-                    className="pointer-events-auto mr-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#040711]/95 border border-emerald-500/40 text-emerald-300 active:scale-95 transition cursor-pointer"
+              let ultimoMin = -999;
+              let nivelCarril = 0;
+              return ordenados.map((marcador) => {
+                const minEjec = horaAMinutos(marcador.horaEjecucion);
+                if (minEjec - ultimoMin <= 25) {
+                  nivelCarril = (nivelCarril + 1) % 3;
+                } else {
+                  nivelCarril = 0;
+                }
+                ultimoMin = minEjec;
+                const offsetRightPx = 6 + nivelCarril * 64;
+                const topPx = Math.max(
+                  0,
+                  Math.min(ALTURA_TOTAL_PX - 20, (minEjec - HORA_INICIO_TIMELINE * 60) * PX_POR_MINUTO)
+                );
+                const detalleToast = `Ejecutado ${marcador.horaEjecucion}: ${marcador.titulo} · Prog. ${marcador.fechaProgramada}${marcador.horaProgramada ? ' ' + marcador.horaProgramada : ''}`;
+                return (
+                  <div
+                    key={marcador.id}
+                    style={{ top: `${topPx}px` }}
+                    className="absolute inset-x-0 z-[4] pointer-events-none flex items-center -translate-y-1/2"
                   >
-                    <CheckCircle2 className="w-2.5 h-2.5 shrink-0 text-emerald-400" strokeWidth={1.75} aria-hidden="true" />
-                    <span className="font-mono tabular-nums text-[9.5px] leading-none">
-                      {marcador.horaEjecucion}
-                    </span>
-                  </button>
-                </div>
-              );
-            })}
+                    <div className="flex-1 border-t border-dashed border-emerald-400/35" />
+                    <button
+                      type="button"
+                      style={{ marginRight: `${offsetRightPx}px` }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        triggerHaptic('selection');
+                        mostrarToastCobalt(detalleToast, 'info', 3500);
+                      }}
+                      title={detalleToast}
+                      aria-label={detalleToast}
+                      className="pointer-events-auto min-h-[28px] inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#040711]/95 border border-emerald-500/40 text-emerald-300 active:scale-95 transition-colors cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-2.5 h-2.5 shrink-0 text-emerald-400" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="font-mono tabular-nums text-[9.5px] leading-none">
+                        {marcador.horaEjecucion}
+                      </span>
+                    </button>
+                  </div>
+                );
+              });
+            })()}
           </div>
         </div>
       </div>

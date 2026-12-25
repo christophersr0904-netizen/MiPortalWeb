@@ -43,6 +43,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import type { CalendarEntityType, CalendarEventItem } from '../../hooks/useCalendarEngine';
+import { esUrlHttpsSegura } from '../../utils/calendarConfigHelpers';
 import type { PayloadActualizarEventoExternoGCal } from '../../services/calendarSyncService';
 import type { SiestaRecord, TipoEntidadVinculable } from '../../types';
 import {
@@ -185,6 +186,11 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
     if (!evento) return;
 
     const handleMouseDown = (e: MouseEvent) => {
+      if (esMovil) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest?.('[role="dialog"], [data-portal-popover="true"]')) {
+        if (!popoverRef.current?.contains(targetEl)) return;
+      }
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         onClose();
       }
@@ -192,6 +198,7 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -199,12 +206,12 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
     };
 
     document.addEventListener('mousedown', handleMouseDown);
-    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleMouseDown);
-      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [evento, onClose]);
+  }, [evento, onClose, esMovil]);
 
   const activo = Boolean(evento && anchor);
   const estilo = evento ? CALENDAR_ENTITY_STYLES[evento.entidad] : CALENDAR_ENTITY_STYLES.tarea;
@@ -312,14 +319,23 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
               exit={{ opacity: 0, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
               onClick={onClose}
               aria-hidden="true"
-              className="fixed inset-0 z-[9994] bg-slate-950/60 backdrop-blur-[2px]"
+              className="fixed inset-0 z-[10001] bg-slate-950/70"
             />
           )}
           <motion.div
             key={`cal-event-popover-${evento.id}`}
             ref={popoverRef}
             role="dialog"
+            aria-modal={esMovil ? 'true' : undefined}
             aria-label={`Detalle de ${evento.titulo}`}
+            drag={esMovil ? 'y' : false}
+            dragConstraints={{ top: 0 }}
+            dragElastic={0.2}
+            onDragEnd={(_, info) => {
+              if (esMovil && (info.offset.y > 90 || info.velocity.y > 400)) {
+                onClose();
+              }
+            }}
             initial={esMovil ? { opacity: 0, y: '100%' } : { opacity: 0, scale: 0.97, y: 4 }}
             animate={
               esMovil
@@ -344,8 +360,8 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
             style={esMovil ? undefined : { top, left, width }}
             className={
               esMovil
-                ? `fixed inset-x-0 bottom-0 z-[9995] rounded-t-2xl bg-[#0D1526] border-t border-slate-800/60 border-l-[3px] ${bordeIzq} shadow-2xl shadow-black/60 px-4 pt-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))] max-h-[85dvh] overflow-y-auto text-slate-200 select-none transform-gpu will-change-[transform,opacity]`
-                : `fixed z-[9995] bg-[#0B1221]/95 backdrop-blur-xl border border-white/[0.08] border-l-[3px] ${bordeIzq} rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none transform-gpu will-change-[transform,opacity]`
+                ? `fixed inset-x-0 bottom-0 z-[10002] rounded-t-2xl bg-[#0D1526] border-t border-slate-800/80 border-l-[3px] ${bordeIzq} shadow-cobalt-3 px-4 pt-2.5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] max-h-[85dvh] overflow-y-auto text-slate-200 select-none transform-gpu will-change-[transform,opacity]`
+                : `fixed z-[10002] bg-[#0D1526] border border-slate-800/80 border-l-[3px] ${bordeIzq} rounded-xl shadow-cobalt-3 p-3.5 text-slate-200 select-none transform-gpu will-change-[transform,opacity]`
             }
           >
             {esMovil && (
@@ -364,7 +380,7 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
           {evento.codigoLegado && (
             <>
               <span className="text-slate-600 text-[10px]">·</span>
-              <span className="font-mono tabular-nums text-[10px] text-slate-500 truncate">
+              <span className="font-mono tabular-nums text-[10px] text-slate-400 truncate">
                 {evento.codigoLegado}
               </span>
             </>
@@ -388,7 +404,7 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="h-6 w-6 rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer shrink-0"
+          className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-6 sm:w-6 rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
           aria-label="Cerrar detalle"
           title="Cerrar (Esc)"
         >
@@ -444,12 +460,12 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
             </div>
           )}
 
-          {evento.rawRef.record.hangoutLink && (
+          {esUrlHttpsSegura(evento.rawRef.record.hangoutLink) && (
             <a
               href={evento.rawRef.record.hangoutLink}
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full h-8 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-medium flex items-center justify-center gap-1.5 transition"
+              className="w-full min-h-[44px] sm:min-h-0 sm:h-8 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
             >
               <Video className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
               <span>Unirse a la reunión</span>
@@ -626,7 +642,7 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
                 onChange={(e) => setGcalTituloEdit(e.target.value)}
                 placeholder="Título del evento..."
                 aria-label="Título del evento Google Calendar"
-                className="w-full min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] focus:border-sky-500/60 rounded-lg px-2.5 text-xs text-slate-100 focus:outline-none"
+                className="w-full min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] focus:border-sky-500/60 rounded-lg px-2.5 text-base sm:text-xs text-slate-100 focus:outline-none"
               />
               <div className="grid grid-cols-2 gap-1.5">
                 <input
@@ -634,7 +650,7 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
                   value={gcalFechaEdit}
                   onChange={(e) => setGcalFechaEdit(e.target.value)}
                   aria-label="Fecha evento Google Calendar"
-                  className="w-full min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
+                  className="w-full min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-base sm:text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
                 />
                 {!evento.allDay && (
                   <input
@@ -642,7 +658,7 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
                     value={gcalHoraEdit}
                     onChange={(e) => setGcalHoraEdit(e.target.value)}
                     aria-label="Hora evento Google Calendar"
-                    className="w-full min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
+                    className="w-full min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-base sm:text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
                   />
                 )}
               </div>
@@ -651,15 +667,24 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
                   <div className="relative w-24 shrink-0">
                     <input
                       type="number"
-                      min="15"
-                      max="480"
+                      min="5"
+                      max="1440"
                       step="15"
                       value={gcalDuracionEdit}
-                      onChange={(e) => setGcalDuracionEdit(Math.max(15, Number(e.target.value) || 60))}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
+                      onChange={(e) => {
+                        const parsed = Number(e.target.value);
+                        const durSegura = Number.isFinite(parsed)
+                          ? Math.min(1440, Math.max(5, Math.round(parsed)))
+                          : 60;
+                        setGcalDuracionEdit(durSegura);
+                      }}
                       aria-label="Duración en minutos"
-                      className="w-full min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] rounded-lg pl-2 pr-6 text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
+                      className="w-full min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] rounded-lg pl-2 pr-6 text-base sm:text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
                     />
-                    <span className="absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[10px] text-slate-500 pointer-events-none">
+                    <span className="absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[10px] text-slate-400 pointer-events-none">
                       m
                     </span>
                   </div>
@@ -670,7 +695,7 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
                   onChange={(e) => setGcalUbicacionEdit(e.target.value)}
                   placeholder="Ubicación (opcional)"
                   aria-label="Ubicación del evento"
-                  className="flex-1 min-w-0 min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none"
+                  className="flex-1 min-w-0 min-h-[38px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 text-base sm:text-xs text-slate-100 placeholder-slate-400 focus:outline-none"
                 />
               </div>
               <div className="flex items-center justify-end gap-1.5">
@@ -716,13 +741,13 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
           {/* Barra inferior: Editar, Eliminar (confirmación segura) y Abrir en Google Calendar */}
           <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
             {confirmandoEliminarGcal && onEliminarEventoGCal ? (
-              <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-2">
+              <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] text-rose-200">¿Eliminar de Google Calendar?</span>
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => setConfirmandoEliminarGcal(false)}
-                    className="h-7 px-2 rounded-md bg-white/[0.06] text-slate-300 text-[11px] cursor-pointer"
+                    className="min-h-[36px] sm:min-h-0 sm:h-7 px-2.5 sm:px-2 rounded-md bg-white/[0.06] text-slate-300 text-[11px] cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
                   >
                     No
                   </button>
@@ -739,7 +764,7 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
                         setProcesandoGcal(false);
                       }
                     }}
-                    className="h-7 px-2.5 rounded-md bg-rose-500/25 hover:bg-rose-500/35 border border-rose-500/40 text-rose-100 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                    className="min-h-[36px] sm:min-h-0 sm:h-7 px-2.5 rounded-md bg-rose-500/25 hover:bg-rose-500/35 border border-rose-500/40 text-rose-100 text-[11px] font-semibold cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
                   >
                     {procesandoGcal ? '...' : 'Sí, eliminar'}
                   </button>
@@ -776,12 +801,12 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
               </div>
             )}
 
-            {evento.rawRef.record.htmlLink && (
+            {esUrlHttpsSegura(evento.rawRef.record.htmlLink) && (
               <a
                 href={evento.rawRef.record.htmlLink}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full h-8 px-3 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.07] text-slate-300 hover:text-sky-300 text-xs font-medium flex items-center justify-center gap-1.5 transition"
+                className="w-full min-h-[44px] sm:min-h-0 sm:h-8 px-3 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.07] text-slate-300 hover:text-sky-300 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
               >
                 <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span>Abrir en Google Calendar</span>
@@ -795,7 +820,7 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
             <button
               type="button"
               onClick={() => onIniciarPomodoro(evento)}
-              className="w-full h-8 px-3 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 hover:text-sky-200 text-xs font-medium flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
+              className="w-full min-h-[44px] sm:min-h-0 sm:h-8 px-3 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 hover:text-sky-200 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
               title="Iniciar sesión Pomodoro de enfoque para este bloque"
             >
               <Play className="w-3.5 h-3.5 fill-current" strokeWidth={1.75} aria-hidden="true" />
@@ -803,31 +828,33 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
             </button>
           )}
 
-          <div className="grid grid-cols-2 gap-1">
-            <button
-              type="button"
-              disabled={procesandoCompletado}
-              onClick={() => onToggleCompletar(evento)}
-              title={evento.completado ? 'Marcar como pendiente' : 'Marcar como completado'}
-              className={`h-7 px-2 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
-                evento.completado
-                  ? 'bg-transparent hover:bg-white/[0.06] border-transparent hover:border-white/[0.07] text-slate-300'
-                  : 'bg-transparent hover:bg-emerald-500/12 border-transparent hover:border-emerald-500/25 text-emerald-300'
-              }`}
-            >
-              {evento.completado ? (
-                <Circle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              ) : (
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              )}
-              <span>{evento.completado ? 'Reabrir' : 'Completar'}</span>
-            </button>
+          <div className={evento.rawRef.kind === 'tarjeta_tc' ? 'grid grid-cols-1 gap-1' : 'grid grid-cols-2 gap-1'}>
+            {evento.rawRef.kind !== 'tarjeta_tc' && (
+              <button
+                type="button"
+                disabled={procesandoCompletado}
+                onClick={() => onToggleCompletar(evento)}
+                title={evento.completado ? 'Marcar como pendiente' : 'Marcar como completado'}
+                className={`min-h-[40px] sm:min-h-0 sm:h-7 px-2 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                  evento.completado
+                    ? 'bg-transparent hover:bg-white/[0.06] border-transparent hover:border-white/[0.07] text-slate-300'
+                    : 'bg-transparent hover:bg-emerald-500/12 border-transparent hover:border-emerald-500/25 text-emerald-300'
+                }`}
+              >
+                {evento.completado ? (
+                  <Circle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                )}
+                <span>{evento.completado ? 'Reabrir' : 'Completar'}</span>
+              </button>
+            )}
 
             <button
               type="button"
               onClick={() => onVerEditar(evento)}
               title="Abrir ficha completa para ver o editar"
-              className="h-7 px-2 rounded-lg bg-transparent hover:bg-white/[0.06] border border-transparent hover:border-white/[0.07] text-slate-300 hover:text-sky-300 text-[11px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer"
+              className="min-h-[40px] sm:min-h-0 sm:h-7 px-2 rounded-lg bg-transparent hover:bg-white/[0.06] border border-transparent hover:border-white/[0.07] text-slate-300 hover:text-sky-300 text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
             >
               <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span>Ver / Editar</span>
@@ -915,14 +942,14 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
                     value={fechaManual}
                     onChange={(e) => setFechaManual(e.target.value)}
                     aria-label="Nueva fecha"
-                    className="flex-1 min-w-[118px] min-h-[40px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] focus:border-sky-500/60 rounded-lg px-2 text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
+                    className="flex-1 min-w-[118px] min-h-[40px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] focus:border-sky-500/60 rounded-lg px-2 text-base sm:text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
                   />
                   <input
                     type="time"
                     value={horaManual}
                     onChange={(e) => setHoraManual(e.target.value)}
                     aria-label="Nueva hora"
-                    className="w-24 min-h-[40px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] focus:border-sky-500/60 rounded-lg px-2 text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
+                    className="w-24 min-h-[40px] md:min-h-[30px] bg-white/[0.04] border border-white/[0.1] focus:border-sky-500/60 rounded-lg px-2 text-base sm:text-xs font-mono tabular-nums text-slate-100 focus:outline-none"
                   />
                   <button
                     type="button"
@@ -968,7 +995,7 @@ export const CalendarEventPopover: React.FC<CalendarEventPopoverProps> = ({
               setNotasExpandido((prev) => !prev);
             }}
             aria-expanded={notasExpandido}
-            className="w-full min-h-[34px] px-2 rounded-lg hover:bg-white/[0.04] flex items-center justify-between text-[11px] font-medium text-slate-300 transition cursor-pointer"
+            className="w-full min-h-[36px] px-2 rounded-lg hover:bg-white/[0.04] flex items-center justify-between text-[11px] font-medium text-slate-300 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
           >
             <span className="inline-flex items-center gap-1.5">
               <FileText className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />

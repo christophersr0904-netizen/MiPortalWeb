@@ -22,7 +22,7 @@ export function obtenerAtajosHabilitados(propHabilitado: boolean = true): boolea
       return raw === 'true';
     }
   } catch (e) {
-    console.error('Error al leer pmo_shortcuts_enabled:', e);
+    if (import.meta.env.DEV) console.error('Error al leer pmo_shortcuts_enabled:', e);
   }
   return propHabilitado;
 }
@@ -37,7 +37,7 @@ export function obtenerAtajosPersonalizados(): Record<string, string> {
       }
     }
   } catch (e) {
-    console.error('Error al leer pmo_custom_shortcuts:', e);
+    if (import.meta.env.DEV) console.error('Error al leer pmo_custom_shortcuts:', e);
   }
   return {};
 }
@@ -284,7 +284,7 @@ export function useGlobalShortcuts({
           case 'sync':
             window.dispatchEvent(new CustomEvent('pmo:sync-triggered'));
             syncManager.sincronizarTodo().catch((err) => {
-              console.warn('[useGlobalShortcuts] Error en sync personalizado:', err);
+              if (import.meta.env.DEV) console.warn('[useGlobalShortcuts] Error en sync personalizado:', err);
             });
             return;
           case 'clear-filters':
@@ -346,7 +346,7 @@ export function useGlobalShortcuts({
           window.dispatchEvent(new CustomEvent('pmo:sync-triggered'));
           // Disparar sincronización bidireccional global
           syncManager.sincronizarTodo().catch((err) => {
-            console.warn('[useGlobalShortcuts] Error en sync al pulsar R:', err);
+            if (import.meta.env.DEV) console.warn('[useGlobalShortcuts] Error en sync al pulsar R:', err);
           });
           break;
 

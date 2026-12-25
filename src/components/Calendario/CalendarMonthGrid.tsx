@@ -7,7 +7,9 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Check, X } from 'lucide-react';
+import { DURATION_MICRO, EASE_IOS, EASE_IOS_EXIT } from '../../constants/motionPresets';
 import type {
   CalendarEventItem,
   PositionedCalendarEvent
@@ -40,7 +42,7 @@ interface CalendarMonthGridProps {
   onSelectDay: (fechaIso: string) => void;
 }
 
-export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
+const CalendarMonthGridComponent: React.FC<CalendarMonthGridProps> = ({
   fechas,
   mesActivo,
   hoyIso,
@@ -67,6 +69,7 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         setDiaExpandido(null);
@@ -74,10 +77,10 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
     };
 
     document.addEventListener('mousedown', handleMouseDown);
-    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleMouseDown);
-      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
     };
   }, [diaExpandido]);
 
@@ -144,8 +147,17 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
           return (
             <div
               key={fechaIso}
+              role="button"
+              tabIndex={0}
+              aria-label={`Ver día ${formatearFechaCortaEs(fechaIso)}`}
               onClick={() => onSelectDay(fechaIso)}
-              className={`border-r border-b border-white/[0.05] p-1.5 flex flex-col gap-1 min-h-0 overflow-hidden transition-colors cursor-pointer ${
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelectDay(fechaIso);
+                }
+              }}
+              className={`border-r border-b border-white/[0.05] p-1.5 flex flex-col gap-1 min-h-0 overflow-hidden transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-400/70 ${
                 esHoy
                   ? 'bg-sky-500/[0.05]'
                   : !esMesActual
@@ -237,19 +249,34 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
         })}
       </div>
 
-      {/* Popover Flotante Unificado para +N más (REQ-UX-CAL-11) */}
-      {diaExpandido && popoverCoords && (
-        <div
-          ref={overflowPopoverRef}
-          role="dialog"
-          aria-label={`Eventos del ${formatearFechaCortaEs(diaExpandido.fechaIso)}`}
-          style={{
-            top: popoverCoords.top,
-            left: popoverCoords.left,
-            width: 280
-          }}
-          className="fixed z-[9990] bg-[#0B1221]/95 backdrop-blur-md border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3 text-slate-200 select-none motion-ios-popover"
-        >
+      {/* Popover Flotante Unificado para +N más (REQ-UX-CAL-11 / REQ-CALENDARIO-14) */}
+      <AnimatePresence>
+        {diaExpandido && popoverCoords && (
+          <motion.div
+            key={`month-overflow-${diaExpandido.fechaIso}`}
+            ref={overflowPopoverRef}
+            role="dialog"
+            aria-label={`Eventos del ${formatearFechaCortaEs(diaExpandido.fechaIso)}`}
+            initial={{ opacity: 0, scale: 0.97, y: 4 }}
+            animate={{
+              opacity: 1,
+              scale: 1,
+              y: 0,
+              transition: { duration: DURATION_MICRO, ease: EASE_IOS }
+            }}
+            exit={{
+              opacity: 0,
+              scale: 0.97,
+              y: 3,
+              transition: { duration: 0.11, ease: EASE_IOS_EXIT }
+            }}
+            style={{
+              top: popoverCoords.top,
+              left: popoverCoords.left,
+              width: 280
+            }}
+            className="fixed z-[9990] bg-[#0D1526] border border-slate-800/80 rounded-xl shadow-cobalt-3 p-3 text-slate-200 select-none transform-gpu will-change-[transform,opacity]"
+          >
           <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-white/[0.06]">
             <button
               type="button"
@@ -322,8 +349,12 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
               );
             })}
           </div>
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };
+
+export const CalendarMonthGrid = React.memo(CalendarMonthGridComponent);
+CalendarMonthGrid.displayName = 'CalendarMonthGrid';

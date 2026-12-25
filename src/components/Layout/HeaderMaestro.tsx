@@ -35,6 +35,21 @@ import {
   type EstadoConexionGoogleCalendar
 } from '../../services/calendarSyncService';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
+import type {
+  TareaRecord,
+  ProyectoRecord,
+  ActividadPersonal,
+  GastoRecord,
+  IngresoRecord
+} from '../../types';
+
+const EMPTY_BOVEDA_ARCHIVADOS: [
+  TareaRecord[],
+  ProyectoRecord[],
+  ActividadPersonal[],
+  GastoRecord[],
+  IngresoRecord[]
+] = [[], [], [], [], []];
 
 export type VistaGlobal = 'kanban' | 'calendario' | 'portafolio' | 'habitos' | 'financiero' | 'detalle' | 'notas';
 
@@ -89,6 +104,16 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
   // Menú de Herramientas y Configuración (REQ-UI-UX-17-FEAT / REQ-ELECTRON-COCKPIT-02)
   const [menuHerramientasAbierto, setMenuHerramientasAbierto] = useState(false);
   const menuHerramientasRef = useRef<HTMLDivElement>(null);
+  const oauthHeaderBusyRef = useRef(false);
+  const syncAnimTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (syncAnimTimerRef.current !== null) {
+        window.clearTimeout(syncAnimTimerRef.current);
+      }
+    };
+  }, []);
 
   const [gcalEstado, setGcalEstado] = useState<EstadoConexionGoogleCalendar>(() => obtenerEstadoConexionGoogleCalendar());
   const esDesktopWidget =
@@ -136,25 +161,31 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
     return unsubscribe;
   }, []);
 
+  const programarFinAnimSync = () => {
+    if (syncAnimTimerRef.current !== null) {
+      window.clearTimeout(syncAnimTimerRef.current);
+    }
+    syncAnimTimerRef.current = window.setTimeout(() => {
+      setRecargandoAnim(false);
+      syncAnimTimerRef.current = null;
+    }, 750);
+  };
+
   const handleEjecutarSync = async () => {
     setRecargandoAnim(true);
     try {
       await syncManager.sincronizarTodo();
     } catch (err) {
-      console.warn('[HeaderMaestro] Error en sincronización manual:', err);
+      if (import.meta.env.DEV) console.warn('[HeaderMaestro] Error en sincronización manual:', err);
     } finally {
-      setTimeout(() => {
-        setRecargandoAnim(false);
-      }, 750);
+      programarFinAnimSync();
     }
   };
 
   useEffect(() => {
     const handleSyncEvent = () => {
       setRecargandoAnim(true);
-      setTimeout(() => {
-        setRecargandoAnim(false);
-      }, 750);
+      programarFinAnimSync();
     };
     window.addEventListener('pmo:sync-triggered', handleSyncEvent);
     return () => {
@@ -164,44 +195,43 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
 
   const estaSincronizando = sincronizando || recargandoAnim || syncingVisualDebounced;
 
-  // Queries reactivas para badges superiores
-  const totalKanban = useLiveQuery(
-    () => db.tareas.filter((t) => t.estado_tarea !== '04_Completado' && t.estado_tarea !== '05_Archivado').count(),
+  // Consolidación de badges superiores en 1 useLiveQuery (Promise.all síncrono — REQ-CALENDARIO-13)
+  const badgesHeader = useLiveQuery(
+    () =>
+      Promise.all([
+        db.tareas.filter((t) => t.estado_tarea !== '04_Completado' && t.estado_tarea !== '05_Archivado').count(),
+        db.proyectos.filter((p) => p.estado_proyecto !== '04_Cerrado' && p.estado_proyecto !== '05_Archivado').count(),
+        db.notas.count()
+      ]),
     []
-  ) ?? 0;
+  );
+  const totalKanban = badgesHeader?.[0] ?? 0;
+  const totalPortafolio = badgesHeader?.[1] ?? 0;
+  const totalNotas = badgesHeader?.[2] ?? 0;
 
-  const totalPortafolio = useLiveQuery(
-    () => db.proyectos.filter((p) => p.estado_proyecto !== '04_Cerrado' && p.estado_proyecto !== '05_Archivado').count(),
-    []
-  ) ?? 0;
+  // Consolidación de Bóveda de Archivados en 1 useLiveQuery con bypass cuando el drawer está cerrado (REQ-CALENDARIO-13)
+  const bovedaArchivados = useLiveQuery(
+    () => {
+      if (!isDrawerOpen) {
+        return Promise.resolve(EMPTY_BOVEDA_ARCHIVADOS);
+      }
+      return Promise.all([
+        db.tareas.filter((t) => esElementoArchivado(t, 'tareas')).toArray(),
+        db.proyectos.filter((p) => esElementoArchivado(p, 'proyectos')).toArray(),
+        db.actividades_personales.filter((a) => esElementoArchivado(a, 'actividades')).toArray(),
+        db.gastos.filter((g) => esElementoArchivado(g, 'gastos')).toArray(),
+        db.ingresos.filter((i) => esElementoArchivado(i, 'ingresos')).toArray()
+      ]);
+    },
+    [isDrawerOpen],
+    EMPTY_BOVEDA_ARCHIVADOS
+  ) ?? EMPTY_BOVEDA_ARCHIVADOS;
 
-  const totalNotas = useLiveQuery(() => db.notas.count(), []) ?? 0;
-
-  // Queries reactivas para la Bóveda de Archivados aplicando regla canónica (+10 días)
-  const tareasArchivadas = useLiveQuery(
-    () => db.tareas.filter((t) => esElementoArchivado(t, 'tareas')).toArray(),
-    []
-  ) ?? [];
-
-  const proyectosArchivados = useLiveQuery(
-    () => db.proyectos.filter((p) => esElementoArchivado(p, 'proyectos')).toArray(),
-    []
-  ) ?? [];
-
-  const actividadesArchivadas = useLiveQuery(
-    () => db.actividades_personales.filter((a) => esElementoArchivado(a, 'actividades')).toArray(),
-    []
-  ) ?? [];
-
-  const gastosArchivados = useLiveQuery(
-    () => db.gastos.filter((g) => esElementoArchivado(g, 'gastos')).toArray(),
-    []
-  ) ?? [];
-
-  const ingresosArchivados = useLiveQuery(
-    () => db.ingresos.filter((i) => esElementoArchivado(i, 'ingresos')).toArray(),
-    []
-  ) ?? [];
+  const tareasArchivadas = bovedaArchivados[0];
+  const proyectosArchivados = bovedaArchivados[1];
+  const actividadesArchivadas = bovedaArchivados[2];
+  const gastosArchivados = bovedaArchivados[3];
+  const ingresosArchivados = bovedaArchivados[4];
 
   const totalArchivados =
     tareasArchivadas.length +
@@ -614,7 +644,7 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
                     </span>
                   </div>
                   <span className="font-mono tabular-nums text-[10px] text-slate-400 bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800 shrink-0">
-                    C
+                    Shift+C
                   </span>
                 </a>
 
@@ -654,8 +684,14 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
                           id="btn-header-desconectar-calendar"
                           onClick={async (e) => {
                             e.stopPropagation();
-                            await desconectarGoogleCalendar();
-                            mostrarToastCobalt('Google Calendar desconectado', 'info');
+                            if (oauthHeaderBusyRef.current) return;
+                            oauthHeaderBusyRef.current = true;
+                            try {
+                              await desconectarGoogleCalendar();
+                              mostrarToastCobalt('Google Calendar desconectado', 'info');
+                            } finally {
+                              oauthHeaderBusyRef.current = false;
+                            }
                           }}
                           className="px-2 py-0.5 text-[10px] font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-950/40 border border-rose-900/40 rounded transition-colors"
                           title="Desconectar cuenta de Google Calendar"
@@ -668,11 +704,17 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
                           id="btn-header-conectar-calendar"
                           onClick={async (e) => {
                             e.stopPropagation();
-                            const res = await autorizarGoogleCalendarOAuth(false);
-                            if (res.success) {
-                              mostrarToastCobalt('Google Calendar conectado para sync automático', 'success');
-                            } else if (res.error) {
-                              mostrarToastCobalt(res.error, 'warning', 3500);
+                            if (oauthHeaderBusyRef.current) return;
+                            oauthHeaderBusyRef.current = true;
+                            try {
+                              const res = await autorizarGoogleCalendarOAuth(false);
+                              if (res.success) {
+                                mostrarToastCobalt('Google Calendar conectado para sync automático', 'success');
+                              } else if (res.error) {
+                                mostrarToastCobalt(res.error, 'warning', 3500);
+                              }
+                            } finally {
+                              oauthHeaderBusyRef.current = false;
                             }
                           }}
                           className="px-2 py-0.5 text-[10px] font-medium text-sky-400 hover:text-sky-300 hover:bg-sky-950/40 border border-sky-800/40 rounded transition-colors"
@@ -906,18 +948,54 @@ export const HeaderMaestro: React.FC<HeaderMaestroProps> = ({
                   type="button"
                   onClick={async () => {
                     const ahoraIso = new Date().toISOString();
-                    // Restauración canónica según tipo
+                    // Restauración canónica según tipo con LWW version++ y sync_status pending
                     if (item.tipo === 'Tarea Kanban') {
-                      await db.tareas.update(item.id, { estado_tarea: '01_Backlog', updated_at: ahoraIso });
+                      const prev = await db.tareas.get(item.id);
+                      await db.tareas.update(item.id, {
+                        estado_tarea: '01_Backlog',
+                        updated_at: ahoraIso,
+                        version: (prev?.version || 1) + 1,
+                        sync_status: 'pending',
+                        _desarchivado: true
+                      } as unknown as Record<string, unknown>);
                     } else if (item.tipo === 'Proyecto') {
-                      await db.proyectos.update(item.id, { estado_proyecto: '03_En_Ejecucion', updated_at: ahoraIso });
+                      const prev = await db.proyectos.get(item.id);
+                      await db.proyectos.update(item.id, {
+                        estado_proyecto: '03_En_Ejecucion',
+                        updated_at: ahoraIso,
+                        version: (prev?.version || 1) + 1,
+                        sync_status: 'pending',
+                        _desarchivado: true
+                      } as unknown as Record<string, unknown>);
                     } else if (item.tipo === 'Hábito') {
-                      await db.actividades_personales.update(item.id, { estado: '02_Por_Hacer', updated_at: ahoraIso });
+                      const prev = await db.actividades_personales.get(item.id);
+                      await db.actividades_personales.update(item.id, {
+                        estado: '02_Por_Hacer',
+                        updated_at: ahoraIso,
+                        version: (prev?.version || 1) + 1,
+                        sync_status: 'pending',
+                        _desarchivado: true
+                      } as unknown as Partial<typeof prev & { estado: string }>);
                     } else if (item.tipo === 'Gasto') {
-                      await db.gastos.update(item.id, { estado_pago: 'PENDIENTE', updated_at: ahoraIso });
+                      const prev = await db.gastos.get(item.id);
+                      await db.gastos.update(item.id, {
+                        estado_pago: 'PENDIENTE',
+                        updated_at: ahoraIso,
+                        version: (prev?.version || 1) + 1,
+                        sync_status: 'pending',
+                        _desarchivado: true
+                      } as unknown as Record<string, unknown>);
                     } else if (item.tipo === 'Ingreso') {
-                      await db.ingresos.update(item.id, { estado_cobro: 'PENDIENTE', updated_at: ahoraIso });
+                      const prev = await db.ingresos.get(item.id);
+                      await db.ingresos.update(item.id, {
+                        estado_cobro: 'PENDIENTE',
+                        updated_at: ahoraIso,
+                        version: (prev?.version || 1) + 1,
+                        sync_status: 'pending',
+                        _desarchivado: true
+                      } as unknown as Record<string, unknown>);
                     }
+                    void syncManager.syncPendingRecords().catch(() => {});
                   }}
                   className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 border border-amber-500/30 flex items-center gap-1 shrink-0 transition-[color,background-color,border-color,transform] duration-150 transform-gpu will-change-transform active:scale-95 cursor-pointer"
                   title="Restaurar elemento en caliente"

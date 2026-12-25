@@ -105,7 +105,8 @@ export const ModalAlcanceRecurrencia: React.FC<ModalAlcanceRecurrenciaProps> = (
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 transition cursor-pointer"
+            aria-label="Cerrar selector de alcance"
+            className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 p-1.5 sm:p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 transition-colors cursor-pointer flex items-center justify-center focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
             title="Cerrar modal"
           >
             <X className="w-4 h-4" strokeWidth={1.75} />

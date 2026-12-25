@@ -1,4 +1,4 @@
-import React, { useState, useRef, useLayoutEffect } from 'react';
+import React, { useState, useRef, useLayoutEffect, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import type { TipoEntidadVinculable, NotaRecord } from '../../types';
 import { useMapaNotasVinculadas } from '../../hooks/useNotasVinculadas';
@@ -36,7 +36,15 @@ export const BadgeNotasVinculadas: React.FC<BadgeNotasVinculadasProps> = ({
 
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   const actualizarCoordenadas = () => {
     if (!buttonRef.current) return;
@@ -156,6 +164,9 @@ export const BadgeNotasVinculadas: React.FC<BadgeNotasVinculadasProps> = ({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
         setPopoverAbierto(false);
       }
     };
@@ -203,6 +214,7 @@ export const BadgeNotasVinculadas: React.FC<BadgeNotasVinculadasProps> = ({
       {popoverAbierto && notas.length > 0 && coords && typeof document !== 'undefined' && createPortal(
         <div
           ref={popoverRef}
+          data-portal-popover="true"
           style={{
             position: 'fixed',
             top: coords.placeAbove ? 'auto' : `${coords.top}px`,

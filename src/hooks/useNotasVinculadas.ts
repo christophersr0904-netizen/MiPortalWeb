@@ -6,6 +6,8 @@ import type { NotaRecord, VinculoEntidad } from '../types';
 import { normalizeNota, generarCodigoCorrelativoSeguro } from '../utils/entityNormalizer';
 import { generateSafeUUID } from '../utils/uuidGenerator';
 
+export const EMPTY_NOTAS_VINCULADAS: NotaRecord[] = [];
+
 /**
  * Hook reactivo de alto rendimiento que indexa TODAS las notas de la base de datos
  * en un único Map en memoria agrupado por el `codigo` de entidad vinculada.
@@ -14,7 +16,7 @@ import { generateSafeUUID } from '../utils/uuidGenerator';
  * dentro de bucles o listas de tarjetas (ej. 60 tarjetas en Kanban).
  */
 export function useMapaNotasVinculadas(): Map<string, NotaRecord[]> {
-  const notasRaw = useLiveQuery(() => db.notas.toArray(), []) ?? [];
+  const notasRaw = useLiveQuery(() => db.notas.toArray(), [], EMPTY_NOTAS_VINCULADAS) ?? EMPTY_NOTAS_VINCULADAS;
 
   return useMemo(() => {
     const mapa = new Map<string, NotaRecord[]>();
@@ -45,8 +47,8 @@ export function useMapaNotasVinculadas(): Map<string, NotaRecord[]> {
  */
 export function useNotasDeEntidad(codigo?: string): NotaRecord[] {
   const mapa = useMapaNotasVinculadas();
-  if (!codigo) return [];
-  return mapa.get(codigo.trim()) || [];
+  if (!codigo) return EMPTY_NOTAS_VINCULADAS;
+  return mapa.get(codigo.trim()) || EMPTY_NOTAS_VINCULADAS;
 }
 
 /**
