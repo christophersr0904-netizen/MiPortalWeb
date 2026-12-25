@@ -51,6 +51,20 @@ export function obtenerFechaLocalIsoHoy(ahora: Date = new Date()): string {
 }
 
 /**
+ * REQ-NOTAS-09: Suma `offsetMeses` a una fecha base haciendo clamping al último día válido
+ * del mes destino (ej. 31 ene + 1 mes -> 28/29 feb, evitando desborde a marzo).
+ */
+export function calcularFechaCuotaMesSeguro(fechaBase: Date, offsetMeses: number): Date {
+  const anioBase = fechaBase.getFullYear();
+  const mesTargetTotal = fechaBase.getMonth() + offsetMeses;
+  const anioDestino = anioBase + Math.floor(mesTargetTotal / 12);
+  const mesDestino = ((mesTargetTotal % 12) + 12) % 12;
+  const ultimoDiaMesDestino = new Date(anioDestino, mesDestino + 1, 0).getDate();
+  const diaSeguro = Math.min(fechaBase.getDate(), ultimoDiaMesDestino);
+  return new Date(anioDestino, mesDestino, diaSeguro, 12, 0, 0);
+}
+
+/**
  * Calcula el comparativo read-only entre el costo estimado de una Wishlist (en PEN)
  * y la liquidez disponible actual en cuentas líquidas activas (excluyendo tarjetas de crédito).
  */
@@ -65,7 +79,19 @@ export function calcularReferenciaLiquidezWishlist({
   tcUsd = DEFAULT_TIPO_CAMBIO.usd,
   tcEur = DEFAULT_TIPO_CAMBIO.eur
 }: ParametrosLiquidezWishlist): ReferenciaLiquidezWishlist {
-  const montoPen = convertirAPen(Math.max(0, Number(montoEstimado) || 0), moneda, tcUsd, tcEur);
+  const montoSanitizado =
+    typeof montoEstimado === 'number' && Number.isFinite(montoEstimado) && montoEstimado > 0
+      ? montoEstimado
+      : 0;
+  const tcUsdSeguro =
+    typeof tcUsd === 'number' && Number.isFinite(tcUsd) && tcUsd > 0
+      ? tcUsd
+      : DEFAULT_TIPO_CAMBIO.usd;
+  const tcEurSeguro =
+    typeof tcEur === 'number' && Number.isFinite(tcEur) && tcEur > 0
+      ? tcEur
+      : DEFAULT_TIPO_CAMBIO.eur;
+  const montoPen = convertirAPen(montoSanitizado, moneda, tcUsdSeguro, tcEurSeguro);
   const cuentasLiquidas = cuentas.filter(
     (c) => c.activa !== false && c.tipo_cuenta !== 'TARJETA_CREDITO'
   );

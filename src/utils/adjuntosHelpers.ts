@@ -19,6 +19,60 @@ export const OBJETIVO_IMAGEN_BYTES = 350 * 1024;
 const MAX_IMAGEN_ANCHO = 1280;
 const CALIDAD_COMPRESION_INICIAL = 0.75;
 
+export const MIME_IMAGENES_PERMITIDOS: ReadonlySet<string> = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif'
+]);
+
+export const MIME_DOCUMENTOS_PERMITIDOS: ReadonlySet<string> = new Set([
+  'application/pdf',
+  'text/plain'
+]);
+
+const MIME_BLOQUEADOS_EXPLICITOS: ReadonlySet<string> = new Set([
+  'image/svg+xml',
+  'text/html',
+  'application/xhtml+xml',
+  'application/javascript',
+  'text/javascript',
+  'application/x-javascript'
+]);
+
+const DATA_URL_BASE64_REGEX = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i;
+
+export function esMimePermitidoAdjunto(mime: string): boolean {
+  const norm = (mime || '').trim().toLowerCase();
+  if (!norm || MIME_BLOQUEADOS_EXPLICITOS.has(norm)) return false;
+  return MIME_IMAGENES_PERMITIDOS.has(norm) || MIME_DOCUMENTOS_PERMITIDOS.has(norm);
+}
+
+/**
+ * REQ-NOTAS-08: Allowlist estricta de URLs de adjuntos.
+ * Solo permite `https://...` válida (via `new URL`) o `data:<mime-permitido>;base64,<payload>`.
+ * Rechaza `javascript:`, `data:image/svg+xml`, `data:text/html`, `http:`, `file:`, `meta://`, etc.
+ */
+export function esUrlAdjuntoSegura(url: string): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || esAdjuntoMetaSoloReferencia(trimmed)) return false;
+
+  if (/^data:/i.test(trimmed)) {
+    const match = DATA_URL_BASE64_REGEX.exec(trimmed);
+    if (!match) return false;
+    const mime = match[1].toLowerCase();
+    return esMimePermitidoAdjunto(mime);
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export interface ResultadoCompresionImagen {
   dataUri: string;
   pesoBytes: number;
@@ -39,13 +93,20 @@ export function esAdjuntoMetaSoloReferencia(url: string): boolean {
 export function esImagenAdjunto(adjunto: { url?: string; mimeType?: string }): boolean {
   const url = (adjunto.url || '').trim();
   if (!url || esAdjuntoMetaSoloReferencia(url)) return false;
-
-  if (url.startsWith('data:image/')) return true;
+  if (!esUrlAdjuntoSegura(url)) return false;
 
   const mime = (adjunto.mimeType || '').trim().toLowerCase();
-  if (mime.startsWith('image/')) return true;
+  if (mime && MIME_BLOQUEADOS_EXPLICITOS.has(mime)) return false;
 
-  return /\.(png|jpe?g|webp|gif|avif|bmp)(\?.*)?$/i.test(url);
+  if (/^data:/i.test(url)) {
+    const match = DATA_URL_BASE64_REGEX.exec(url);
+    if (!match) return false;
+    return MIME_IMAGENES_PERMITIDOS.has(match[1].toLowerCase());
+  }
+
+  if (mime && MIME_IMAGENES_PERMITIDOS.has(mime)) return true;
+
+  return /\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(url);
 }
 
 export function calcularBytesDataUri(dataUri: string): number {
@@ -61,6 +122,7 @@ export function leerArchivoComoDataUrl(file: File): Promise<string> {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
     reader.onerror = () => reject(new Error('No se pudo leer el archivo seleccionado.'));
+    reader.onabort = () => reject(new Error('Lectura del archivo cancelada.'));
     reader.readAsDataURL(file);
   });
 }
@@ -97,20 +159,25 @@ export async function comprimirImagenCanvas(file: File): Promise<ResultadoCompre
       const canvas = document.createElement('canvas');
       canvas.width = targetW;
       canvas.height = targetH;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        throw new Error('Contexto Canvas 2D no disponible.');
-      }
-      ctx.drawImage(img, 0, 0, targetW, targetH);
+      try {
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          throw new Error('Contexto Canvas 2D no disponible.');
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
 
-      dataUri = canvas.toDataURL('image/webp', calidad);
-      outputMime = 'image/webp';
-      if (!dataUri.startsWith('data:image/webp')) {
-        dataUri = canvas.toDataURL('image/jpeg', calidad);
-        outputMime = 'image/jpeg';
-      }
+        dataUri = canvas.toDataURL('image/webp', calidad);
+        outputMime = 'image/webp';
+        if (!dataUri.startsWith('data:image/webp')) {
+          dataUri = canvas.toDataURL('image/jpeg', calidad);
+          outputMime = 'image/jpeg';
+        }
 
-      pesoBytes = calcularBytesDataUri(dataUri);
+        pesoBytes = calcularBytesDataUri(dataUri);
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
       if (pesoBytes <= OBJETIVO_IMAGEN_BYTES) {
         break;
       }
@@ -131,20 +198,31 @@ export async function comprimirImagenCanvas(file: File): Promise<ResultadoCompre
  * canónico `{ id, nombre, url, mimeType }` seguro para Dexie y Supabase.
  */
 export async function procesarArchivoAdjunto(file: File): Promise<ResultadoProcesamientoAdjunto> {
-  const esImagen = (file.type || '').toLowerCase().startsWith('image/');
-  const id = `adj_${generateSafeUUID().slice(0, 12)}`;
+  const mimeNormalizado = (file.type || '').trim().toLowerCase();
   const nombre = (file.name || 'archivo').trim();
+
+  if (
+    MIME_BLOQUEADOS_EXPLICITOS.has(mimeNormalizado) ||
+    /\.(svg|html?|xhtml|js|mjs|cjs)$/i.test(nombre)
+  ) {
+    throw new Error('Tipo de archivo no permitido por seguridad (SVG, HTML y scripts están bloqueados).');
+  }
+
+  const esImagen = MIME_IMAGENES_PERMITIDOS.has(mimeNormalizado);
+  const esDocumentoPermitido = MIME_DOCUMENTOS_PERMITIDOS.has(mimeNormalizado);
+  const id = `adj_${generateSafeUUID().slice(0, 12)}`;
 
   if (esImagen) {
     try {
       const comprimido = await comprimirImagenCanvas(file);
-      if (comprimido.pesoBytes <= MAX_BYTES_ADJUNTO_INDIVIDUAL) {
+      if (comprimido.pesoBytes <= MAX_BYTES_ADJUNTO_INDIVIDUAL && esUrlAdjuntoSegura(comprimido.dataUri)) {
         return {
           adjunto: {
             id,
             nombre,
             url: comprimido.dataUri,
-            mimeType: comprimido.tipoMime
+            mimeType: comprimido.tipoMime,
+            tamano_bytes: comprimido.pesoBytes
           },
           pesoBytes: comprimido.pesoBytes,
           esImagen: true,
@@ -156,29 +234,33 @@ export async function procesarArchivoAdjunto(file: File): Promise<ResultadoProce
     }
   }
 
-  if (file.size <= MAX_BYTES_ADJUNTO_INDIVIDUAL) {
+  if ((esImagen || esDocumentoPermitido) && file.size <= MAX_BYTES_ADJUNTO_INDIVIDUAL) {
     const dataUrl = await leerArchivoComoDataUrl(file);
-    const pesoBytes = calcularBytesDataUri(dataUrl);
-    return {
-      adjunto: {
-        id,
-        nombre,
-        url: dataUrl,
-        mimeType: file.type || 'application/octet-stream'
-      },
-      pesoBytes,
-      esImagen,
-      degradadoAMeta: false
-    };
+    if (esUrlAdjuntoSegura(dataUrl)) {
+      const pesoBytes = calcularBytesDataUri(dataUrl);
+      return {
+        adjunto: {
+          id,
+          nombre,
+          url: dataUrl,
+          mimeType: mimeNormalizado,
+          tamano_bytes: pesoBytes
+        },
+        pesoBytes,
+        esImagen,
+        degradadoAMeta: false
+      };
+    }
   }
 
-  const mimeFallback = file.type || 'application/octet-stream';
+  const mimeFallback = mimeNormalizado || 'application/octet-stream';
   return {
     adjunto: {
       id,
       nombre,
       url: `meta://${nombre}|${file.size}|${mimeFallback}`,
-      mimeType: mimeFallback
+      mimeType: mimeFallback,
+      tamano_bytes: file.size
     },
     pesoBytes: file.size,
     esImagen: false,
@@ -226,17 +308,22 @@ export function construirAdjuntoDesdeIdea(idea: {
   const url = (idea.url_adjunto_drive || '').trim();
   if (!url) return null;
 
+  const esMeta = esAdjuntoMetaSoloReferencia(url);
+  if (!esMeta && !esUrlAdjuntoSegura(url)) {
+    return null;
+  }
+
   let nombre = idea.codigo_legado ? `Adjunto_${idea.codigo_legado}` : 'Adjunto_Idea';
   let mimeType = idea.tipo_captura === 'FOTO' ? 'image/webp' : 'application/octet-stream';
 
-  if (esAdjuntoMetaSoloReferencia(url)) {
+  if (esMeta) {
     const partes = url.slice('meta://'.length).split('|');
     if (partes[0]) nombre = partes[0];
     if (partes[2]) mimeType = partes[2];
   } else if (url.startsWith('data:')) {
     const matchMime = /^data:([^;]+);/.exec(url);
     if (matchMime?.[1]) {
-      mimeType = matchMime[1];
+      mimeType = matchMime[1].toLowerCase();
     }
   }
 
@@ -254,7 +341,7 @@ export function construirAdjuntoDesdeIdea(idea: {
 export function descargarAdjunto(adjunto: { nombre: string; url: string }): void {
   if (typeof document === 'undefined') return;
   const url = (adjunto.url || '').trim();
-  if (!url || esAdjuntoMetaSoloReferencia(url)) return;
+  if (!url || esAdjuntoMetaSoloReferencia(url) || !esUrlAdjuntoSegura(url)) return;
 
   const enlace = document.createElement('a');
   enlace.href = url;

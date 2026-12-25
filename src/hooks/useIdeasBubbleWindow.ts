@@ -123,7 +123,9 @@ export function useIdeasBubbleWindow(): UseIdeasBubbleWindowReturn {
         }
       }
     } catch (err) {
-      console.warn('[useIdeasBubbleWindow] Error al leer persistencia de ideas:', err);
+      if (import.meta.env.DEV) {
+        console.warn('[useIdeasBubbleWindow] Error al leer persistencia de ideas:', err);
+      }
     }
   }, []);
 
@@ -210,7 +212,9 @@ export function useIdeasBubbleWindow(): UseIdeasBubbleWindowReturn {
         try {
           localStorage.setItem(STORAGE_KEY_BUBBLE_POS, JSON.stringify(posFinal));
         } catch (err) {
-          console.warn('[useIdeasBubbleWindow] Error al persistir posición de burbuja:', err);
+          if (import.meta.env.DEV) {
+            console.warn('[useIdeasBubbleWindow] Error al persistir posición de burbuja:', err);
+          }
         }
       }
     };
@@ -270,6 +274,8 @@ export function useIdeasBubbleWindow(): UseIdeasBubbleWindowReturn {
       initialY: currentY
     };
 
+    let ultimaPosPendiente: { x: number; y: number } | null = null;
+
     const handlePointerMove = (moveEv: PointerEvent) => {
       if (!ventanaDragRef.current) return;
       const dx = moveEv.clientX - ventanaDragRef.current.startX;
@@ -285,15 +291,24 @@ export function useIdeasBubbleWindow(): UseIdeasBubbleWindowReturn {
       const newY = Math.max(minY, Math.min(maxY, ventanaDragRef.current.initialY + dy));
 
       const newPos = { x: Math.round(newX), y: Math.round(newY) };
+      ultimaPosPendiente = newPos;
       setPosicionVentana(newPos);
+    };
+
+    const persistirPosVentana = () => {
+      if (!ultimaPosPendiente) return;
       try {
-        localStorage.setItem(STORAGE_KEY_VENTANA_POS, JSON.stringify(newPos));
+        localStorage.setItem(STORAGE_KEY_VENTANA_POS, JSON.stringify(ultimaPosPendiente));
       } catch (err) {
-        console.warn('[useIdeasBubbleWindow] Error al persistir posición de ventana:', err);
+        if (import.meta.env.DEV) {
+          console.warn('[useIdeasBubbleWindow] Error al persistir posición de ventana:', err);
+        }
       }
+      ultimaPosPendiente = null;
     };
 
     const handlePointerUp = () => {
+      persistirPosVentana();
       ventanaDragRef.current = null;
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
@@ -335,6 +350,8 @@ export function useIdeasBubbleWindow(): UseIdeasBubbleWindowReturn {
       initialH: currentH
     };
 
+    let ultimoTamanoPendiente: { width: number; height: number } | null = null;
+
     const handlePointerMove = (moveEv: PointerEvent) => {
       if (!ventanaResizeRef.current) return;
       const dw = moveEv.clientX - ventanaResizeRef.current.startX;
@@ -349,15 +366,21 @@ export function useIdeasBubbleWindow(): UseIdeasBubbleWindowReturn {
       const newH = Math.max(minH, Math.min(maxH, ventanaResizeRef.current.initialH + dh));
 
       const newSize = { width: Math.round(newW), height: Math.round(newH) };
+      ultimoTamanoPendiente = newSize;
       setTamanoVentana(newSize);
-      try {
-        localStorage.setItem(STORAGE_KEY_VENTANA_SIZE, JSON.stringify(newSize));
-      } catch (err) {
-        console.warn('[useIdeasBubbleWindow] Error al persistir tamaño de ventana:', err);
-      }
     };
 
     const handlePointerUp = () => {
+      if (ultimoTamanoPendiente) {
+        try {
+          localStorage.setItem(STORAGE_KEY_VENTANA_SIZE, JSON.stringify(ultimoTamanoPendiente));
+        } catch (err) {
+          if (import.meta.env.DEV) {
+            console.warn('[useIdeasBubbleWindow] Error al persistir tamaño de ventana:', err);
+          }
+        }
+        ultimoTamanoPendiente = null;
+      }
       ventanaResizeRef.current = null;
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
@@ -388,18 +411,23 @@ export function useIdeasBubbleWindow(): UseIdeasBubbleWindowReturn {
         bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
         width: 'calc(100vw - 32px)',
         height: 'calc(100dvh - 32px - env(safe-area-inset-bottom, 0px))',
-        zIndex: 10000
+        zIndex: 10002
       }
     : ventanaMinimizada
     ? {
         position: 'fixed',
-        left: posicionVentana ? `${posicionVentana.x}px` : undefined,
-        top: posicionVentana ? `${posicionVentana.y}px` : undefined,
-        right: !posicionVentana ? '24px' : undefined,
-        bottom: !posicionVentana ? '80px' : undefined,
-        width: '320px',
+        left: posicionVentana && !esMovil ? `${posicionVentana.x}px` : undefined,
+        top: posicionVentana && !esMovil ? `${posicionVentana.y}px` : undefined,
+        right: !posicionVentana || esMovil ? (esMovil ? '8px' : '24px') : undefined,
+        bottom:
+          !posicionVentana || esMovil
+            ? esMovil
+              ? 'calc(5rem + env(safe-area-inset-bottom, 0px))'
+              : '80px'
+            : undefined,
+        width: esMovil ? 'calc(100vw - 16px)' : '320px',
         height: '56px',
-        zIndex: 9995
+        zIndex: 10001
       }
     : {
         position: 'fixed',
@@ -413,7 +441,7 @@ export function useIdeasBubbleWindow(): UseIdeasBubbleWindowReturn {
         minHeight: esMovil ? '300px' : '400px',
         maxWidth: '96vw',
         maxHeight: 'calc(100dvh - 6rem)',
-        zIndex: 9995
+        zIndex: 10001
       };
 
   return {

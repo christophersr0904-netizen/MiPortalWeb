@@ -13,26 +13,30 @@ export interface ViewNotasProps {
   onConvertirIdeaAProyecto?: (idea: IdeaConversionPayload) => void;
   onConvertirIdeaAHabito?: (idea: IdeaConversionPayload) => void;
   tabInicial?: 'notas' | 'ideas';
+  onConsumirTabInicial?: () => void;
 }
 
 export const ViewNotas: React.FC<ViewNotasProps> = ({
   onConvertirIdeaATarea,
   onConvertirIdeaAProyecto,
   onConvertirIdeaAHabito,
-  tabInicial = 'notas'
+  tabInicial,
+  onConsumirTabInicial
 }) => {
-  const [tabActiva, setTabActiva] = useState<'notas' | 'ideas'>(tabInicial);
+  const [tabActiva, setTabActiva] = useState<'notas' | 'ideas'>(tabInicial ?? 'notas');
 
   useEffect(() => {
+    if (!tabInicial) return;
     setTabActiva(tabInicial);
-  }, [tabInicial]);
+    onConsumirTabInicial?.();
+  }, [tabInicial, onConsumirTabInicial]);
 
   const ideasInboxCount =
     useLiveQuery(
-      async () => {
-        const todas = await db.ideas.toArray();
-        return todas.filter((i) => (i.estado || '').toUpperCase() === 'CAPTURA').length;
-      },
+      () =>
+        db.ideas
+          .filter((i) => !i.estado || (i.estado || '').toUpperCase() === 'CAPTURA')
+          .count(),
       []
     ) ?? 0;
 

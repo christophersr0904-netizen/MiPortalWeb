@@ -65,7 +65,7 @@ export interface PanelIdeasIntegradoProps {
   onConvertirANota?: () => void;
 }
 
-export const PanelIdeasIntegrado: React.FC<PanelIdeasIntegradoProps> = ({
+const PanelIdeasIntegradoComponent: React.FC<PanelIdeasIntegradoProps> = ({
   onConvertirATarea,
   onConvertirAProyecto,
   onConvertirAHabito,
@@ -191,38 +191,47 @@ export const PanelIdeasIntegrado: React.FC<PanelIdeasIntegradoProps> = ({
     void syncManager.syncPendingRecords().catch(() => {});
   }, []);
 
+  const capturandoRef = useRef(false);
+  const mutandoIdeaIdsRef = useRef<Set<string>>(new Set());
+
   const handleCapturarIdea = useCallback(
     async (e?: React.FormEvent) => {
       if (e) e.preventDefault();
+      if (capturandoRef.current) return;
       const { textoLimpio, etiquetas } = extraerHashtagsDeTexto(capturaTexto);
       if (!textoLimpio && !capturaAdjunto) return;
 
-      const nowIso = new Date().toISOString();
-      const tipoCaptura = capturaAdjunto
-        ? capturaAdjunto.esImagen
-          ? 'FOTO'
-          : 'ARCHIVO'
-        : 'TEXTO';
-      const nuevaIdea: IdeaRecord = {
-        id: generateSafeUUID(),
-        user_id: '00000000-0000-0000-0000-000000000001',
-        codigo_legado: generarCodigoIdeaCorrelativo(),
-        enunciado_idea: textoLimpio || capturaAdjunto?.adjunto.nombre || 'Idea con adjunto',
-        tipo_captura: tipoCaptura,
-        url_adjunto_drive: capturaAdjunto?.adjunto.url || undefined,
-        estado: 'CAPTURA',
-        etiquetas,
-        fecha_captura: nowIso,
-        updated_at: nowIso,
-        sync_status: 'pending'
-      };
+      capturandoRef.current = true;
+      try {
+        const nowIso = new Date().toISOString();
+        const tipoCaptura = capturaAdjunto
+          ? capturaAdjunto.esImagen
+            ? 'FOTO'
+            : 'ARCHIVO'
+          : 'TEXTO';
+        const nuevaIdea: IdeaRecord = {
+          id: generateSafeUUID(),
+          user_id: '00000000-0000-0000-0000-000000000001',
+          codigo_legado: generarCodigoIdeaCorrelativo(),
+          enunciado_idea: textoLimpio || capturaAdjunto?.adjunto.nombre || 'Idea con adjunto',
+          tipo_captura: tipoCaptura,
+          url_adjunto_drive: capturaAdjunto?.adjunto.url || undefined,
+          estado: 'CAPTURA',
+          etiquetas,
+          fecha_captura: nowIso,
+          updated_at: nowIso,
+          sync_status: 'pending'
+        };
 
-      await db.ideas.put(nuevaIdea);
-      setCapturaTexto('');
-      setCapturaAdjunto(null);
-      setTabActiva('INBOX');
-      mostrarToastCobalt('Idea capturada en Inbox', 'success');
-      void syncManager.syncPendingRecords().catch(() => {});
+        await db.ideas.put(nuevaIdea);
+        setCapturaTexto('');
+        setCapturaAdjunto(null);
+        setTabActiva('INBOX');
+        mostrarToastCobalt('Idea capturada en Inbox', 'success');
+        void syncManager.syncPendingRecords().catch(() => {});
+      } finally {
+        capturandoRef.current = false;
+      }
     },
     [capturaTexto, capturaAdjunto]
   );
@@ -241,41 +250,53 @@ export const PanelIdeasIntegrado: React.FC<PanelIdeasIntegradoProps> = ({
 
   const handleGuardarEdicion = useCallback(
     async (idea: IdeaRecord) => {
+      if (mutandoIdeaIdsRef.current.has(idea.id)) return;
       const { textoLimpio, etiquetas: nuevosTags } = extraerHashtagsDeTexto(editEnunciado);
       if (!textoLimpio) return;
 
-      const tagsExistentes = Array.isArray(idea.etiquetas) ? idea.etiquetas : [];
-      const tagsCombinados = Array.from(new Set([...tagsExistentes, ...nuevosTags]));
-      const nowIso = new Date().toISOString();
+      mutandoIdeaIdsRef.current.add(idea.id);
+      try {
+        const tagsExistentes = Array.isArray(idea.etiquetas) ? idea.etiquetas : [];
+        const tagsCombinados = Array.from(new Set([...tagsExistentes, ...nuevosTags]));
+        const nowIso = new Date().toISOString();
 
-      await db.ideas.update(idea.id, {
-        enunciado_idea: textoLimpio,
-        detalle_contexto: editDetalle.trim() || undefined,
-        etiquetas: tagsCombinados,
-        updated_at: nowIso,
-        sync_status: 'pending'
-      });
+        await db.ideas.update(idea.id, {
+          enunciado_idea: textoLimpio,
+          detalle_contexto: editDetalle.trim() || undefined,
+          etiquetas: tagsCombinados,
+          updated_at: nowIso,
+          sync_status: 'pending'
+        });
 
-      setEditandoId(null);
-      mostrarToastCobalt('Idea actualizada', 'success');
-      void syncManager.syncPendingRecords().catch(() => {});
+        setEditandoId(null);
+        mostrarToastCobalt('Idea actualizada', 'success');
+        void syncManager.syncPendingRecords().catch(() => {});
+      } finally {
+        mutandoIdeaIdsRef.current.delete(idea.id);
+      }
     },
     [editEnunciado, editDetalle]
   );
 
   const handleCambiarEstado = useCallback(
     async (idea: IdeaRecord, nuevoEstado: 'CAPTURA' | 'INCUBACION') => {
-      const nowIso = new Date().toISOString();
-      await db.ideas.update(idea.id, {
-        estado: nuevoEstado,
-        updated_at: nowIso,
-        sync_status: 'pending'
-      });
-      mostrarToastCobalt(
-        nuevoEstado === 'INCUBACION' ? 'Movida a Incubación' : 'Devuelta a Inbox',
-        'info'
-      );
-      void syncManager.syncPendingRecords().catch(() => {});
+      if (mutandoIdeaIdsRef.current.has(idea.id)) return;
+      mutandoIdeaIdsRef.current.add(idea.id);
+      try {
+        const nowIso = new Date().toISOString();
+        await db.ideas.update(idea.id, {
+          estado: nuevoEstado,
+          updated_at: nowIso,
+          sync_status: 'pending'
+        });
+        mostrarToastCobalt(
+          nuevoEstado === 'INCUBACION' ? 'Movida a Incubación' : 'Devuelta a Inbox',
+          'info'
+        );
+        void syncManager.syncPendingRecords().catch(() => {});
+      } finally {
+        mutandoIdeaIdsRef.current.delete(idea.id);
+      }
     },
     []
   );
@@ -299,34 +320,40 @@ export const PanelIdeasIntegrado: React.FC<PanelIdeasIntegradoProps> = ({
 
   const handleConvertirDirectoANota = useCallback(
     async (idea: IdeaRecord) => {
-      const codigoNota = await generarCodigoCorrelativoSeguro(db.notas, 'NOT', 5);
-      const nowIso = new Date().toISOString();
-      const nuevaNota: NotaRecord = {
-        id: generateSafeUUID(),
-        user_id: '00000000-0000-0000-0000-000000000001',
-        codigo_legado: codigoNota,
-        titulo: idea.enunciado_idea.trim() || 'Nota desde Idea',
-        contenido_markdown: idea.detalle_contexto?.trim() || '',
-        tipo_nota: 'TEXTO',
-        block_nombre: '',
-        color_tema: 'default',
-        color: 'default',
-        es_fijada: false,
-        fijada: false,
-        etiquetas: Array.isArray(idea.etiquetas) ? [...idea.etiquetas] : [],
-        checklists_json: [],
-        adjuntos_drive_json: [],
-        enlaces_entidades_json: [],
-        version: 1,
-        created_at: nowIso,
-        updated_at: nowIso,
-        sync_status: 'pending'
-      };
+      if (mutandoIdeaIdsRef.current.has(idea.id)) return;
+      mutandoIdeaIdsRef.current.add(idea.id);
+      try {
+        const codigoNota = await generarCodigoCorrelativoSeguro(db.notas, 'NOT', 5);
+        const nowIso = new Date().toISOString();
+        const nuevaNota: NotaRecord = {
+          id: generateSafeUUID(),
+          user_id: '00000000-0000-0000-0000-000000000001',
+          codigo_legado: codigoNota,
+          titulo: idea.enunciado_idea.trim() || 'Nota desde Idea',
+          contenido_markdown: idea.detalle_contexto?.trim() || '',
+          tipo_nota: 'TEXTO',
+          block_nombre: '',
+          color_tema: 'default',
+          color: 'default',
+          es_fijada: false,
+          fijada: false,
+          etiquetas: Array.isArray(idea.etiquetas) ? [...idea.etiquetas] : [],
+          checklists_json: [],
+          adjuntos_drive_json: [],
+          enlaces_entidades_json: [],
+          version: 1,
+          created_at: nowIso,
+          updated_at: nowIso,
+          sync_status: 'pending'
+        };
 
-      await db.notas.put(nuevaNota);
-      await marcarIdeaConvertida(idea.id, 'NOTA', codigoNota);
-      mostrarToastCobalt(`Idea convertida en Nota (${codigoNota})`, 'success');
-      onConvertirANota?.();
+        await db.notas.put(nuevaNota);
+        await marcarIdeaConvertida(idea.id, 'NOTA', codigoNota);
+        mostrarToastCobalt(`Idea convertida en Nota (${codigoNota})`, 'success');
+        onConvertirANota?.();
+      } finally {
+        mutandoIdeaIdsRef.current.delete(idea.id);
+      }
     },
     [onConvertirANota]
   );
@@ -363,7 +390,7 @@ export const PanelIdeasIntegrado: React.FC<PanelIdeasIntegradoProps> = ({
                 value={capturaTexto}
                 onChange={(e) => setCapturaTexto(e.target.value)}
                 placeholder="Captura una idea rápida... usa #etiquetas para clasificar"
-                className="w-full min-h-[44px] pl-9 pr-3 rounded-xl bg-[#0D1526] border border-slate-800/60 focus:border-sky-500/50 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition-colors"
+                className="w-full min-h-[44px] pl-9 pr-3 rounded-xl bg-[#0D1526] border border-slate-800/60 focus:border-sky-500/50 text-base sm:text-sm text-slate-100 placeholder:text-slate-400 outline-none transition-colors"
               />
             </div>
             <input
@@ -428,7 +455,7 @@ export const PanelIdeasIntegrado: React.FC<PanelIdeasIntegradoProps> = ({
                 type="button"
                 onClick={() => setCapturaAdjunto(null)}
                 aria-label="Quitar adjunto de captura"
-                className="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 flex items-center justify-center cursor-pointer"
+                className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:w-7 sm:h-7 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
@@ -478,7 +505,7 @@ export const PanelIdeasIntegrado: React.FC<PanelIdeasIntegradoProps> = ({
 
           <div className="relative w-full sm:w-64">
             <Search
-              className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               strokeWidth={1.75}
               aria-hidden="true"
             />
@@ -487,14 +514,14 @@ export const PanelIdeasIntegrado: React.FC<PanelIdeasIntegradoProps> = ({
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
               placeholder="Buscar ideas o #etiquetas..."
-              className="w-full h-9 pl-8 pr-8 rounded-lg bg-[#0D1526]/80 border border-slate-800/60 focus:border-sky-500/50 text-xs text-slate-100 placeholder:text-slate-500 outline-none transition-colors"
+              className="w-full min-h-[38px] sm:min-h-0 sm:h-9 pl-8 pr-9 rounded-lg bg-[#0D1526]/80 border border-slate-800/60 focus:border-sky-500/50 text-base sm:text-xs text-slate-100 placeholder:text-slate-400 outline-none transition-colors"
             />
             {busqueda && (
               <button
                 type="button"
                 onClick={() => setBusqueda('')}
                 aria-label="Limpiar búsqueda de ideas"
-                className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded flex items-center justify-center text-slate-400 hover:text-slate-200 cursor-pointer"
+                className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:w-6 sm:h-6 rounded flex items-center justify-center text-slate-400 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
@@ -504,12 +531,12 @@ export const PanelIdeasIntegrado: React.FC<PanelIdeasIntegradoProps> = ({
       </div>
 
       {/* Lista de Tarjetas de Ideas */}
-      <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-3 sm:px-6 py-4 pb-24 md:pb-8">
+      <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-3 sm:px-6 py-4 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-8">
         <div className="max-w-4xl mx-auto w-full space-y-3">
           {ideasFiltradas.length === 0 ? (
-            <div className="portal-surface rounded-2xl bg-[#0D1526]/70 border border-slate-800/40 p-8 text-center space-y-2">
-              <Lightbulb className="w-7 h-7 text-slate-600 mx-auto" strokeWidth={1.75} aria-hidden="true" />
-              <p className="text-sm font-medium text-slate-300">
+            <div className="portal-surface rounded-2xl bg-[#0D1526]/70 border border-slate-800/40 p-8 text-center space-y-3">
+              <Lightbulb className="w-7 h-7 text-slate-400 mx-auto" strokeWidth={1.75} aria-hidden="true" />
+              <p className="text-sm font-medium text-slate-200">
                 {busqueda.trim()
                   ? 'Sin resultados para esta búsqueda'
                   : tabActiva === 'INBOX'
@@ -518,9 +545,33 @@ export const PanelIdeasIntegrado: React.FC<PanelIdeasIntegradoProps> = ({
                   ? 'No hay ideas en incubación'
                   : 'Aún no hay ideas procesadas'}
               </p>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-400">
                 Usa la barra superior para capturar pensamientos rápidos con #etiquetas.
               </p>
+              <div className="pt-1">
+                {busqueda.trim() ? (
+                  <button
+                    type="button"
+                    onClick={() => setBusqueda('')}
+                    className="min-h-[44px] sm:min-h-[36px] px-4 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-semibold inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Limpiar búsqueda</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const el = document.getElementById('input-captura-rapida-ideas-panel');
+                      if (el instanceof HTMLInputElement) el.focus();
+                    }}
+                    className="min-h-[44px] sm:min-h-[36px] px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Capturar primera idea</span>
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             ideasFiltradas.map((idea) => {
@@ -823,3 +874,5 @@ export const PanelIdeasIntegrado: React.FC<PanelIdeasIntegradoProps> = ({
     </div>
   );
 };
+
+export const PanelIdeasIntegrado = React.memo(PanelIdeasIntegradoComponent);

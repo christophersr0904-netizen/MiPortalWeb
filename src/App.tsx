@@ -22,6 +22,7 @@ import type {
 import { resolverDestinoNavegacionEntidad } from './utils/mencionesNotasHelpers';
 import type { CalendarSlotPrefill } from './hooks/useCalendarEngine';
 import { UndoDeleteProvider } from './context/UndoDeleteContext';
+import { NotasVinculadasProvider } from './context/NotasVinculadasContext';
 import {
   PomodoroGlobalProvider,
   usePomodoroGlobal,
@@ -561,7 +562,10 @@ export const App: React.FC = () => {
   const [ingresoPrefillGlobal, setIngresoPrefillGlobal] = useState<CalendarSlotPrefill | null>(null);
   const [modalNotaGlobalAbierto, setModalNotaGlobalAbierto] = useState(false);
   const [notaEditarGlobal, setNotaEditarGlobal] = useState<NotaRecord | null>(null);
-  const [notasTabInicial, setNotasTabInicial] = useState<'notas' | 'ideas'>('notas');
+  const [notasTabInicial, setNotasTabInicial] = useState<'notas' | 'ideas' | undefined>(undefined);
+  const handleConsumirNotasTabInicial = React.useCallback(() => {
+    setNotasTabInicial(undefined);
+  }, []);
   const [modalTareaProps, setModalTareaProps] = useState<{
     isOpen: boolean;
     tareaId: string | null;
@@ -874,6 +878,47 @@ export const App: React.FC = () => {
   const ingresoModalMontado = useHasOpened(modalIngresoGlobalAbierto);
   const asistenteModalMontado = useHasOpened(asistenteAbierto);
   const suenoModalMontado = useHasOpened(modalSuenoState.open);
+  const notaGlobalModalMontado = useHasOpened(modalNotaGlobalAbierto);
+
+  const handleConvertirIdeaViewNotasATarea = React.useCallback(
+    (idea: { id: string; enunciado: string; detalle?: string }) => {
+      setIdeaEnConversion({ ideaId: idea.id, destino: 'TAREA' });
+      setModalTareaProps({
+        isOpen: true,
+        tareaId: null,
+        initialColumna: '02_Por_Hacer',
+        initialTitulo: idea.enunciado,
+        initialNotas: idea.detalle
+      });
+    },
+    []
+  );
+
+  const handleConvertirIdeaViewNotasAProyecto = React.useCallback(
+    (idea: { id: string; enunciado: string; detalle?: string }) => {
+      setIdeaEnConversion({ ideaId: idea.id, destino: 'PROYECTO' });
+      setProyectoIdeaPrefill({
+        nombre: idea.enunciado,
+        descripcion: idea.detalle || ''
+      });
+      setModalProyectoGlobalAbierto(true);
+    },
+    []
+  );
+
+  const handleConvertirIdeaViewNotasAHabito = React.useCallback(
+    (idea: { id: string; enunciado: string; detalle?: string }) => {
+      setIdeaEnConversion({ ideaId: idea.id, destino: 'HABITO' });
+      setActividadEditarGlobal(null);
+      setActividadPrefillGlobal(null);
+      setActividadIdeaPrefill({
+        titulo: idea.enunciado,
+        notas: idea.detalle || ''
+      });
+      setModalHabitoGlobalAbierto(true);
+    },
+    []
+  );
 
   // Si está en modo widget flotante de escritorio (Electron / Desktop HUD / Standalone)
   if (esModoHud || esWidgetNativo) {
@@ -927,6 +972,7 @@ export const App: React.FC = () => {
     <CockpitErrorBoundary scope="Portal">
       <UndoDeleteProvider>
         <PomodoroGlobalProvider>
+        <NotasVinculadasProvider>
         <MotionConfig reducedMotion="user" transition={TRANSITION_VIEW}>
           <div className="min-h-[100dvh] h-[100dvh] flex flex-col overflow-hidden bg-[#040711] text-slate-200 antialiased font-sans safe-area-insets">
             {/* 1. Header Maestro Global */}
@@ -1073,34 +1119,10 @@ export const App: React.FC = () => {
                       <ViewErrorBoundary vistaNombre="Bóveda de Notas">
                         <ViewNotas
                           tabInicial={notasTabInicial}
-                          onConvertirIdeaATarea={(idea) => {
-                            setIdeaEnConversion({ ideaId: idea.id, destino: 'TAREA' });
-                            setModalTareaProps({
-                              isOpen: true,
-                              tareaId: null,
-                              initialColumna: '02_Por_Hacer',
-                              initialTitulo: idea.enunciado,
-                              initialNotas: idea.detalle
-                            });
-                          }}
-                          onConvertirIdeaAProyecto={(idea) => {
-                            setIdeaEnConversion({ ideaId: idea.id, destino: 'PROYECTO' });
-                            setProyectoIdeaPrefill({
-                              nombre: idea.enunciado,
-                              descripcion: idea.detalle || ''
-                            });
-                            setModalProyectoGlobalAbierto(true);
-                          }}
-                          onConvertirIdeaAHabito={(idea) => {
-                            setIdeaEnConversion({ ideaId: idea.id, destino: 'HABITO' });
-                            setActividadEditarGlobal(null);
-                            setActividadPrefillGlobal(null);
-                            setActividadIdeaPrefill({
-                              titulo: idea.enunciado,
-                              notas: idea.detalle || ''
-                            });
-                            setModalHabitoGlobalAbierto(true);
-                          }}
+                          onConsumirTabInicial={handleConsumirNotasTabInicial}
+                          onConvertirIdeaATarea={handleConvertirIdeaViewNotasATarea}
+                          onConvertirIdeaAProyecto={handleConvertirIdeaViewNotasAProyecto}
+                          onConvertirIdeaAHabito={handleConvertirIdeaViewNotasAHabito}
                         />
                       </ViewErrorBoundary>
                     )}
@@ -1306,8 +1328,8 @@ export const App: React.FC = () => {
         </Suspense>
       )}
 
-      {/* Modal Canónico Nota Rápida / Deep-Link (Global) */}
-      {modalNotaGlobalAbierto && (
+      {/* Modal Canónico Nota Rápida / Deep-Link (Global, latch exit) */}
+      {notaGlobalModalMontado && (
         <Suspense fallback={null}>
           <EditorNotaModal
             isOpen={modalNotaGlobalAbierto}
@@ -1376,6 +1398,7 @@ export const App: React.FC = () => {
       <UndoToastContainer />
     </div>
     </MotionConfig>
+        </NotasVinculadasProvider>
         </PomodoroGlobalProvider>
   </UndoDeleteProvider>
     </CockpitErrorBoundary>

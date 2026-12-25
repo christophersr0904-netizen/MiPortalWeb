@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
@@ -47,6 +47,29 @@ type TabEntidad =
   | 'IDEA'
   | 'NOTA';
 
+const EMPTY_NOTAS_VINC: NotaRecord[] = [];
+const EMPTY_ITEMS_MODO_B: Array<{
+  tipo: TipoEntidadVinculable;
+  codigo: string;
+  titulo: string;
+  id_entidad?: string;
+}> = [];
+
+interface CatalogoModalVincular {
+  notasModoA: NotaRecord[];
+  itemsModoB: Array<{
+    tipo: TipoEntidadVinculable;
+    codigo: string;
+    titulo: string;
+    id_entidad?: string;
+  }>;
+}
+
+const EMPTY_CATALOGO_VINCULAR: CatalogoModalVincular = {
+  notasModoA: EMPTY_NOTAS_VINC,
+  itemsModoB: EMPTY_ITEMS_MODO_B
+};
+
 export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
   isOpen,
   onClose,
@@ -69,27 +92,166 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
     enlacesActuales || []
   );
 
-  // Sincronización de seleccionadosLocal al abrir el modal (corrige estado obsoleto)
+  const vinculandoRef = useRef(false);
+
+  // Sincronización de seleccionadosLocal y reset de borrador al abrir el modal
   useEffect(() => {
     if (isOpen) {
+      vinculandoRef.current = false;
       setSeleccionadosLocal(enlacesActuales || []);
       setBusqueda('');
+      setModoCrearNueva(false);
+      setNuevoTituloNota('');
+      setNuevoMarkdown('');
     }
   }, [isOpen, enlacesActuales]);
 
-  // Queries perezosos a Dexie (0 suscripciones activas cuando el modal está cerrado)
-  const notasRaw = useLiveQuery(async () => (isOpen ? await db.notas.toArray() : []), [isOpen]) ?? [];
-  const proyectosRaw = useLiveQuery(async () => (isOpen ? await db.proyectos.toArray() : []), [isOpen]) ?? [];
-  const hitosRaw = useLiveQuery(async () => (isOpen ? await db.hitos_wbs.toArray() : []), [isOpen]) ?? [];
-  const tareasRaw = useLiveQuery(async () => (isOpen ? await db.tareas.toArray() : []), [isOpen]) ?? [];
-  const actividadesRaw = useLiveQuery(async () => (isOpen ? await db.actividades_personales.toArray() : []), [isOpen]) ?? [];
-  const metasRaw = useLiveQuery(async () => (isOpen ? await db.metas_planes.toArray() : []), [isOpen]) ?? [];
-  const gastosRaw = useLiveQuery(async () => (isOpen ? await db.gastos.toArray() : []), [isOpen]) ?? [];
-  const ingresosRaw = useLiveQuery(async () => (isOpen ? await db.ingresos.toArray() : []), [isOpen]) ?? [];
-  const cuotasRaw = useLiveQuery(async () => (isOpen ? await db.cuotas.toArray() : []), [isOpen]) ?? [];
-  const ideasRaw = useLiveQuery(async () => (isOpen ? await db.ideas.toArray() : []), [isOpen]) ?? [];
-
   const esModoEntidad = Boolean(codigoEntidad && tipoEntidad);
+
+  // REQ-NOTAS-11: Suscripción única acotada a la tabla activa (0 consultas cuando !isOpen)
+  const catalogoActivo =
+    useLiveQuery(
+      async (): Promise<CatalogoModalVincular> => {
+        if (!isOpen) return EMPTY_CATALOGO_VINCULAR;
+        if (esModoEntidad) {
+          const notasModoA = await db.notas.toArray();
+          return { notasModoA, itemsModoB: EMPTY_ITEMS_MODO_B };
+        }
+        if (tabActiva === 'TAREA') {
+          const rows = await db.tareas.toArray();
+          return {
+            notasModoA: EMPTY_NOTAS_VINC,
+            itemsModoB: rows.map((t) => ({
+              tipo: 'TAREA',
+              codigo: t.codigo_legado,
+              titulo: t.nombre_tarea_actividad || 'Tarea sin nombre',
+              id_entidad: t.id
+            }))
+          };
+        }
+        if (tabActiva === 'HABITO') {
+          const rows = await db.actividades_personales.toArray();
+          return {
+            notasModoA: EMPTY_NOTAS_VINC,
+            itemsModoB: rows.map((a) => ({
+              tipo: 'HABITO',
+              codigo: a.codigo_legado,
+              titulo: a.nombre_actividad || 'Hábito sin nombre',
+              id_entidad: a.id
+            }))
+          };
+        }
+        if (tabActiva === 'META') {
+          const rows = await db.metas_planes.toArray();
+          return {
+            notasModoA: EMPTY_NOTAS_VINC,
+            itemsModoB: rows.map((m) => ({
+              tipo: 'META',
+              codigo: m.codigo_legado,
+              titulo: m.nombre_meta || 'Meta sin nombre',
+              id_entidad: m.id
+            }))
+          };
+        }
+        if (tabActiva === 'PROYECTO') {
+          const rows = await db.proyectos.toArray();
+          return {
+            notasModoA: EMPTY_NOTAS_VINC,
+            itemsModoB: rows.map((p) => ({
+              tipo: 'PROYECTO',
+              codigo: p.codigo_legado,
+              titulo: p.nombre_proyecto || 'Proyecto sin nombre',
+              id_entidad: p.id
+            }))
+          };
+        }
+        if (tabActiva === 'HITO') {
+          const rows = await db.hitos_wbs.toArray();
+          return {
+            notasModoA: EMPTY_NOTAS_VINC,
+            itemsModoB: rows.map((h) => ({
+              tipo: 'HITO',
+              codigo: h.codigo_legado,
+              titulo: h.nombre_elemento || 'Hito WBS',
+              id_entidad: h.id
+            }))
+          };
+        }
+        if (tabActiva === 'GASTO') {
+          const rows = await db.gastos.toArray();
+          return {
+            notasModoA: EMPTY_NOTAS_VINC,
+            itemsModoB: rows.map((g) => ({
+              tipo: 'GASTO',
+              codigo: g.codigo_legado,
+              titulo: g.descripcion_gasto || 'Gasto',
+              id_entidad: g.id
+            }))
+          };
+        }
+        if (tabActiva === 'INGRESO') {
+          const rows = await db.ingresos.toArray();
+          return {
+            notasModoA: EMPTY_NOTAS_VINC,
+            itemsModoB: rows.map((i) => ({
+              tipo: 'INGRESO',
+              codigo: i.codigo_legado,
+              titulo: i.descripcion_ingreso || 'Ingreso',
+              id_entidad: i.id
+            }))
+          };
+        }
+        if (tabActiva === 'CUOTA') {
+          const rows = await db.cuotas.toArray();
+          return {
+            notasModoA: EMPTY_NOTAS_VINC,
+            itemsModoB: rows.map((c) => ({
+              tipo: 'CUOTA',
+              codigo: c.codigo_legado,
+              titulo: `${c.entidad_financiera || 'Cuota'} (${c.numero_cuota}/${c.total_cuotas})`,
+              id_entidad: c.id
+            }))
+          };
+        }
+        if (tabActiva === 'IDEA') {
+          const rows = await db.ideas.toArray();
+          return {
+            notasModoA: EMPTY_NOTAS_VINC,
+            itemsModoB: rows.map((id) => ({
+              tipo: 'IDEA',
+              codigo: id.codigo_legado,
+              titulo: id.enunciado_idea || 'Idea',
+              id_entidad: id.id
+            }))
+          };
+        }
+        const rows = await db.notas.toArray();
+        return {
+          notasModoA: EMPTY_NOTAS_VINC,
+          itemsModoB: rows
+            .filter((n) => (!notaId || n.id !== notaId) && (!codigoEntidad || n.codigo_legado !== codigoEntidad))
+            .map((n) => ({
+              tipo: 'NOTA',
+              codigo: n.codigo_legado,
+              titulo: n.titulo || 'Nota sin título',
+              id_entidad: n.id
+            }))
+        };
+      },
+      [isOpen, esModoEntidad, tabActiva, notaId, codigoEntidad],
+      EMPTY_CATALOGO_VINCULAR
+    ) ?? EMPTY_CATALOGO_VINCULAR;
+
+  const notasRaw = catalogoActivo.notasModoA;
+
+  const itemsFiltradosModoB = useMemo(() => {
+    if (esModoEntidad) return EMPTY_ITEMS_MODO_B;
+    const q = busqueda.toLowerCase().trim();
+    if (!q) return catalogoActivo.itemsModoB;
+    return catalogoActivo.itemsModoB.filter(
+      (it) => it.codigo.toLowerCase().includes(q) || it.titulo.toLowerCase().includes(q)
+    );
+  }, [esModoEntidad, catalogoActivo.itemsModoB, busqueda]);
 
   // Lista filtrada de notas para Modo A
   const notasFiltradas = useMemo(() => {
@@ -112,40 +274,48 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
 
   // Manejo de Vinculación en Modo A
   const handleVincularNotaExistente = async (nota: NotaRecord) => {
-    if (!codigoEntidad || !tipoEntidad) return;
-
-    await vincularNotaAEntidad(nota.id, {
-      tipo: tipoEntidad,
-      codigo: codigoEntidad,
-      titulo: tituloEntidad || codigoEntidad
-    });
-
-    mostrarToastCobalt(`Nota asociada a ${codigoEntidad}`, 'success');
-
-    onClose();
-  };
-
-  const handleCrearYNuevoVincular = async () => {
-    if (!nuevoTituloNota.trim() || !codigoEntidad || !tipoEntidad) return;
-
-    await crearNotaConVinculo(
-      {
-        titulo: nuevoTituloNota.trim(),
-        contenido_markdown: nuevoMarkdown.trim()
-      },
-      {
+    if (!codigoEntidad || !tipoEntidad || vinculandoRef.current) return;
+    vinculandoRef.current = true;
+    try {
+      await vincularNotaAEntidad(nota.id, {
         tipo: tipoEntidad,
         codigo: codigoEntidad,
         titulo: tituloEntidad || codigoEntidad
-      }
-    );
+      });
 
-    mostrarToastCobalt(`Nota creada y vinculada a ${codigoEntidad}`, 'success');
+      mostrarToastCobalt(`Nota asociada a ${codigoEntidad}`, 'success');
 
-    setModoCrearNueva(false);
-    setNuevoTituloNota('');
-    setNuevoMarkdown('');
-    onClose();
+      onClose();
+    } finally {
+      vinculandoRef.current = false;
+    }
+  };
+
+  const handleCrearYNuevoVincular = async () => {
+    if (!nuevoTituloNota.trim() || !codigoEntidad || !tipoEntidad || vinculandoRef.current) return;
+    vinculandoRef.current = true;
+    try {
+      await crearNotaConVinculo(
+        {
+          titulo: nuevoTituloNota.trim(),
+          contenido_markdown: nuevoMarkdown.trim()
+        },
+        {
+          tipo: tipoEntidad,
+          codigo: codigoEntidad,
+          titulo: tituloEntidad || codigoEntidad
+        }
+      );
+
+      mostrarToastCobalt(`Nota creada y vinculada a ${codigoEntidad}`, 'success');
+
+      setModoCrearNueva(false);
+      setNuevoTituloNota('');
+      setNuevoMarkdown('');
+      onClose();
+    } finally {
+      vinculandoRef.current = false;
+    }
   };
 
   // Manejo de Toggle en Modo B (EditorNotaModal)
@@ -169,6 +339,7 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -195,7 +366,7 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
           }}
         >
           <div
-            className="w-full max-w-2xl bg-[#0B132B] border border-slate-700/70 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transform-gpu transition-[transform,opacity] duration-150 ease-out"
+            className="w-full max-w-2xl bg-[#0D1526] border border-slate-700/70 rounded-2xl shadow-cobalt-3 overflow-hidden flex flex-col max-h-[90dvh] pb-[env(safe-area-inset-bottom,0px)] transform-gpu transition-[transform,opacity] duration-150 ease-out"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Cabecera */}
@@ -211,7 +382,8 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-2 sm:p-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+                aria-label="Cerrar selector de vínculos"
+                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-2 sm:p-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition-colors cursor-pointer"
                 title="Cerrar (Esc)"
               >
                 <X className="w-4 h-4" strokeWidth={1.75} />
@@ -259,7 +431,7 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
                     value={nuevoTituloNota}
                     onChange={(e) => setNuevoTituloNota(e.target.value)}
                     placeholder={`Ej. Minuta técnica de ${codigoEntidad}`}
-                    className="w-full bg-slate-900/80 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                    className="w-full bg-slate-900/80 border border-slate-800 rounded-xl px-3 py-2 text-base sm:text-xs text-slate-100 placeholder-slate-400 focus:outline-none focus:border-sky-500"
                   />
                 </div>
                 <div>
@@ -271,7 +443,7 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
                     value={nuevoMarkdown}
                     onChange={(e) => setNuevoMarkdown(e.target.value)}
                     placeholder="Escribe aquí los detalles, checklist o acuerdos..."
-                    className="w-full bg-slate-900/80 border border-slate-800 rounded-xl p-3 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500 resize-none"
+                    className="w-full bg-slate-900/80 border border-slate-800 rounded-xl p-3 text-base sm:text-xs text-slate-100 placeholder-slate-400 focus:outline-none focus:border-sky-500 resize-none"
                   />
                 </div>
                 <div className="flex justify-end gap-2 pt-2">
@@ -302,7 +474,7 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
                     value={busqueda}
                     onChange={(e) => setBusqueda(e.target.value)}
                     placeholder="Buscar notas por título o palabra clave..."
-                    className="w-full bg-slate-900/80 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                    className="w-full bg-slate-900/80 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-base sm:text-xs text-slate-100 placeholder-slate-400 focus:outline-none focus:border-sky-500"
                   />
                 </div>
 
@@ -395,102 +567,14 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
               />
             </div>
 
-            {/* Lista Dinámica de Entidades */}
+            {/* Lista Dinámica de Entidades (memoizada) */}
             <div className="flex-1 overflow-y-auto space-y-1.5 pr-1 min-h-[220px]">
-              {(() => {
-                const q = busqueda.toLowerCase().trim();
-                let items: { tipo: TipoEntidadVinculable; codigo: string; titulo: string; id_entidad?: string }[] = [];
-
-                if (tabActiva === 'TAREA') {
-                  items = tareasRaw.map((t) => ({
-                    tipo: 'TAREA',
-                    codigo: t.codigo_legado,
-                    titulo: t.nombre_tarea_actividad || 'Tarea sin nombre',
-                    id_entidad: t.id
-                  }));
-                } else if (tabActiva === 'HABITO') {
-                  items = actividadesRaw.map((a) => ({
-                    tipo: 'HABITO',
-                    codigo: a.codigo_legado,
-                    titulo: a.nombre_actividad || 'Hábito sin nombre',
-                    id_entidad: a.id
-                  }));
-                } else if (tabActiva === 'META') {
-                  items = metasRaw.map((m) => ({
-                    tipo: 'META',
-                    codigo: m.codigo_legado,
-                    titulo: m.nombre_meta || 'Meta sin nombre',
-                    id_entidad: m.id
-                  }));
-                } else if (tabActiva === 'PROYECTO') {
-                  items = proyectosRaw.map((p) => ({
-                    tipo: 'PROYECTO',
-                    codigo: p.codigo_legado,
-                    titulo: p.nombre_proyecto || 'Proyecto sin nombre',
-                    id_entidad: p.id
-                  }));
-                } else if (tabActiva === 'HITO') {
-                  items = hitosRaw.map((h) => ({
-                    tipo: 'HITO',
-                    codigo: h.codigo_legado,
-                    titulo: h.nombre_elemento || 'Hito WBS',
-                    id_entidad: h.id
-                  }));
-                } else if (tabActiva === 'GASTO') {
-                  items = gastosRaw.map((g) => ({
-                    tipo: 'GASTO',
-                    codigo: g.codigo_legado,
-                    titulo: g.descripcion_gasto || 'Gasto',
-                    id_entidad: g.id
-                  }));
-                } else if (tabActiva === 'INGRESO') {
-                  items = ingresosRaw.map((i) => ({
-                    tipo: 'INGRESO',
-                    codigo: i.codigo_legado,
-                    titulo: i.descripcion_ingreso || 'Ingreso',
-                    id_entidad: i.id
-                  }));
-                } else if (tabActiva === 'CUOTA') {
-                  items = cuotasRaw.map((c) => ({
-                    tipo: 'CUOTA',
-                    codigo: c.codigo_legado,
-                    titulo: `${c.entidad_financiera || 'Cuota'} (${c.numero_cuota}/${c.total_cuotas})`,
-                    id_entidad: c.id
-                  }));
-                } else if (tabActiva === 'IDEA') {
-                  items = ideasRaw.map((id) => ({
-                    tipo: 'IDEA',
-                    codigo: id.codigo_legado,
-                    titulo: id.enunciado_idea || 'Idea',
-                    id_entidad: id.id
-                  }));
-                } else if (tabActiva === 'NOTA') {
-                  items = notasRaw
-                    .filter((n) => (!notaId || n.id !== notaId) && (!codigoEntidad || n.codigo_legado !== codigoEntidad))
-                    .map((n) => ({
-                      tipo: 'NOTA',
-                      codigo: n.codigo_legado,
-                      titulo: n.titulo || 'Nota sin título',
-                      id_entidad: n.id
-                    }));
-                }
-
-                const filtrados = items.filter(
-                  (it) =>
-                    !q ||
-                    it.codigo.toLowerCase().includes(q) ||
-                    it.titulo.toLowerCase().includes(q)
-                );
-
-                if (filtrados.length === 0) {
-                  return (
-                    <div className="text-center py-8 text-slate-400 text-xs">
-                      No se encontraron elementos en esta categoría.
-                    </div>
-                  );
-                }
-
-                return filtrados.map((it) => {
+              {itemsFiltradosModoB.length === 0 ? (
+                <div className="text-center py-8 text-slate-400 text-xs">
+                  No se encontraron elementos en esta categoría.
+                </div>
+              ) : (
+                itemsFiltradosModoB.map((it) => {
                   const seleccionado = seleccionadosLocal.some(
                     (s) => s.codigo === it.codigo
                   );
@@ -527,8 +611,8 @@ export const ModalVincularEntidades: React.FC<ModalVincularEntidadesProps> = ({
                       </div>
                     </div>
                   );
-                });
-              })()}
+                })
+              )}
             </div>
 
             {/* Footer con entidades seleccionadas y botón Guardar */}

@@ -747,7 +747,7 @@ export function sanitizarNotaPayload(raw: NotaRecord, userId: string = DEFAULT_U
 
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: isUuid(raw.user_id) ? raw.user_id : userId,
+    user_id: resolverUserIdSeguro(raw.user_id, userId),
     codigo_legado: raw.codigo_legado,
     titulo: truncar(raw.titulo, 255) || 'Sin Título',
     contenido_markdown: truncar(raw.contenido_markdown ?? '', 65535),
@@ -1431,9 +1431,11 @@ export function sanitizarIdeaPayload(idea: IdeaRecord, fallbackUserId?: string):
   }
 
   let urlAdjunto: string | null = idea.url_adjunto_drive || null;
-  if (urlAdjunto && urlAdjunto.startsWith('data:') && urlAdjunto.length > 500 * 1024) {
-    console.warn(`[SyncSanitizer] url_adjunto_drive en idea ${idea.codigo_legado} supera 500KB; omitido de sync remoto para prevenir 413 Payload Too Large`);
-    urlAdjunto = null;
+  if (urlAdjunto && urlAdjunto.length > 500 * 1024) {
+    if (import.meta.env.DEV) {
+      console.warn(`[SyncSanitizer] url_adjunto_drive en idea ${idea.codigo_legado} supera 500KB; mitigado para prevenir 413 Payload Too Large`);
+    }
+    urlAdjunto = urlAdjunto.startsWith('data:') ? null : 'meta://adjunto';
   }
 
   let clarifObj: Record<string, unknown> = {};
@@ -1469,13 +1471,13 @@ export function sanitizarIdeaPayload(idea: IdeaRecord, fallbackUserId?: string):
 
   return {
     id: idea.id,
-    user_id: isUuid(idea.user_id) ? idea.user_id : (fallbackUserId && isUuid(fallbackUserId) ? fallbackUserId : DEFAULT_USER_ID),
+    user_id: resolverUserIdSeguro(idea.user_id, fallbackUserId),
     codigo_legado: idea.codigo_legado,
-    enunciado_idea: idea.enunciado_idea || 'Idea sin título',
-    detalle_contexto: idea.detalle_contexto || '',
+    enunciado_idea: truncar(idea.enunciado_idea, 1000) || 'Idea sin título',
+    detalle_contexto: truncar(idea.detalle_contexto ?? '', 8000),
     tipo_captura: tipoCaptura,
     url_adjunto_drive: urlAdjunto,
-    transcripcion_texto: idea.transcripcion_texto || null,
+    transcripcion_texto: idea.transcripcion_texto ? truncar(idea.transcripcion_texto, 8000) : null,
     clarificacion_ia: clarifObj,
     estado,
     entidad_convertida: entidadConvertida,

@@ -63,6 +63,8 @@ const FASES_DEFAULT = [
   '05_CIERRE'
 ];
 
+const EMPTY_HITOS_MODAL: HitoWbsRecord[] = [];
+
 export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
   isOpen,
   abierto,
@@ -81,10 +83,10 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
 
   useBodyScrollLock(visible);
 
-  // Consulta de hitos existentes para precedencias y conteo correlativo
+  // Consulta de hitos existentes para precedencias y conteo correlativo (bypass cuando !visible)
   const hitosExistentes = useLiveQuery(
     async () => {
-      if (!proyectoId) return [];
+      if (!visible || !proyectoId) return EMPTY_HITOS_MODAL;
       return db.hitos_wbs
         .filter((h) => {
           const hProyCod = (h as HitoWbsRecord & { proyecto_codigo?: string }).proyecto_codigo;
@@ -92,8 +94,9 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
         })
         .toArray();
     },
-    [proyectoId, proyectoCodigo]
-  ) ?? [];
+    [visible, proyectoId, proyectoCodigo],
+    EMPTY_HITOS_MODAL
+  ) ?? EMPTY_HITOS_MODAL;
 
   // Form states
   const [tipoElemento, setTipoElemento] = useState<TipoElementoWBS>('PAQUETE_TRABAJO');
@@ -283,7 +286,9 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
           sincronizarHitoCalendar({ ...hitoAEditar, ...cambiosHito } as HitoWbsRecord, 'DELETE').catch(() => {});
         }
         syncManager.syncPendingRecords().catch((errSync) => {
-          console.warn('[ModalNuevoHito] Error en syncPendingRecords tras editar hito:', errSync);
+          if (import.meta.env.DEV) {
+            console.warn('[ModalNuevoHito] Error en syncPendingRecords tras editar hito:', errSync);
+          }
         });
 
         mostrarToastCobalt(
@@ -339,7 +344,9 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
         sincronizarHitoCalendar(nuevoHito, 'UPSERT').catch(() => {});
       }
       syncManager.syncPendingRecords().catch((errSync) => {
-        console.warn('[ModalNuevoHito] Error en syncPendingRecords tras crear hito:', errSync);
+        if (import.meta.env.DEV) {
+          console.warn('[ModalNuevoHito] Error en syncPendingRecords tras crear hito:', errSync);
+        }
       });
 
       mostrarToastCobalt(
@@ -352,7 +359,9 @@ export const ModalNuevoHito: React.FC<ModalNuevoHitoProps> = ({
       cerrar();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Error desconocido';
-      console.error('[ModalNuevoHito] Error al guardar hito:', err);
+      if (import.meta.env.DEV) {
+        console.error('[ModalNuevoHito] Error al guardar hito:', err);
+      }
       setErrorValidacion('Error al guardar el entregable en Dexie: ' + msg);
     } finally {
       submitLockRef.current = false;

@@ -1,10 +1,14 @@
-import { useMemo } from 'react';
+import { useContext, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
 import { syncManager } from '../services/syncManager';
 import type { NotaRecord, VinculoEntidad } from '../types';
-import { normalizeNota, generarCodigoCorrelativoSeguro } from '../utils/entityNormalizer';
+import { generarCodigoCorrelativoSeguro } from '../utils/entityNormalizer';
 import { generateSafeUUID } from '../utils/uuidGenerator';
+import {
+  NotasVinculadasContext,
+  construirMapaNotasVinculadas
+} from '../context/NotasVinculadasContext';
 
 export const EMPTY_NOTAS_VINCULADAS: NotaRecord[] = [];
 
@@ -12,34 +16,26 @@ export const EMPTY_NOTAS_VINCULADAS: NotaRecord[] = [];
  * Hook reactivo de alto rendimiento que indexa TODAS las notas de la base de datos
  * en un único Map en memoria agrupado por el `codigo` de entidad vinculada.
  *
- * Evita el problema de rendimiento N+1 de ejecutar múltiples queries a Dexie
- * dentro de bucles o listas de tarjetas (ej. 60 tarjetas en Kanban).
+ * Consume `NotasVinculadasContext` en O(1) cuando está montado dentro del Provider
+ * global (0 suscripciones Dexie adicionales), con fallback reactivo seguro para tests.
  */
 export function useMapaNotasVinculadas(): Map<string, NotaRecord[]> {
-  const notasRaw = useLiveQuery(() => db.notas.toArray(), [], EMPTY_NOTAS_VINCULADAS) ?? EMPTY_NOTAS_VINCULADAS;
+  const mapaDesdeContexto = useContext(NotasVinculadasContext);
+  const sinProvider = mapaDesdeContexto === null;
 
-  return useMemo(() => {
-    const mapa = new Map<string, NotaRecord[]>();
+  const notasFallback =
+    useLiveQuery(
+      async () => (sinProvider ? db.notas.toArray() : EMPTY_NOTAS_VINCULADAS),
+      [sinProvider],
+      EMPTY_NOTAS_VINCULADAS
+    ) ?? EMPTY_NOTAS_VINCULADAS;
 
-    for (const raw of notasRaw) {
-      const nota = normalizeNota(raw);
-      if (Array.isArray(nota.enlaces_entidades_json) && nota.enlaces_entidades_json.length > 0) {
-        for (const vinculo of nota.enlaces_entidades_json) {
-          if (vinculo.codigo) {
-            const key = vinculo.codigo.trim();
-            const actuales = mapa.get(key) || [];
-            // Evitar notas duplicadas en el mismo código
-            if (!actuales.some((n) => n.id === nota.id)) {
-              actuales.push(nota);
-              mapa.set(key, actuales);
-            }
-          }
-        }
-      }
-    }
+  const mapaFallback = useMemo(
+    () => (sinProvider ? construirMapaNotasVinculadas(notasFallback) : null),
+    [sinProvider, notasFallback]
+  );
 
-    return mapa;
-  }, [notasRaw]);
+  return mapaDesdeContexto ?? mapaFallback ?? new Map<string, NotaRecord[]>();
 }
 
 /**

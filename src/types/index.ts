@@ -320,6 +320,7 @@ export interface AdjuntoDrive {
   nombre: string;
   url: string;
   mimeType: string;
+  tamano_bytes?: number;
 }
 
 export type TipoEntidadVinculable =

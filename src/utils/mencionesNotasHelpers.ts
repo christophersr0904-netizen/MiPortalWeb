@@ -40,10 +40,18 @@ export function detectarQueryMencionEnCursor(
   texto: string,
   cursorPos: number
 ): QueryMencionCursor {
-  const safePos = Math.max(0, Math.min(cursorPos, (texto || '').length));
-  const antes = (texto || '').slice(0, safePos);
+  const textoSeguro = texto || '';
+  const safePos = Math.max(0, Math.min(cursorPos, textoSeguro.length));
+  const charDespues = safePos < textoSeguro.length ? textoSeguro[safePos] : '';
 
-  const match = /(?:^|[\s(])@([A-Za-z0-9_-]{0,32})$/.exec(antes);
+  // Evitar corromper tokens existentes al editar en medio de @PRO|Y-001
+  if (charDespues && !/^[\s)\],.:;!?]$/.test(charDespues)) {
+    return { activo: false, query: '', startIndex: -1 };
+  }
+
+  const antes = textoSeguro.slice(0, safePos);
+
+  const match = /(?:^|[\s(["',:])@([A-Za-z0-9áéíóúÁÉÍÓÚñÑüÜ_-]{0,32})$/.exec(antes);
   if (!match) {
     return { activo: false, query: '', startIndex: -1 };
   }
@@ -79,7 +87,8 @@ export function inferirTipoEntidadDesdeCodigo(codigo: string): TipoEntidadVincul
  */
 export function extraerMencionesUnicasDeTexto(texto: string): string[] {
   if (!texto) return [];
-  const matches = texto.match(REGEX_MENCION_ENTIDAD);
+  const regexLocal = new RegExp(REGEX_MENCION_ENTIDAD.source, 'g');
+  const matches = texto.match(regexLocal);
   if (!matches) return [];
   const unicos = new Set<string>();
   for (const m of matches) {

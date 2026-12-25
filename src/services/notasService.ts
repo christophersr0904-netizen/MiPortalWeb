@@ -42,7 +42,9 @@ export async function crearNota(datos: Partial<NotaRecord>): Promise<NotaRecord>
   await db.notas.add(payload);
 
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[notasService] Error en syncManager.syncPendingRecords tras crear nota:', err);
+    if (import.meta.env.DEV) {
+      console.warn('[notasService] Error en syncManager.syncPendingRecords tras crear nota:', err);
+    }
   });
 
   return payload;
@@ -65,7 +67,9 @@ export async function actualizarNota(id: string, cambios: Partial<NotaRecord>): 
   const actualizada = { ...(actual || {}), ...updates } as NotaRecord;
 
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[notasService] Error en syncManager.syncPendingRecords tras actualizar nota:', err);
+    if (import.meta.env.DEV) {
+      console.warn('[notasService] Error en syncManager.syncPendingRecords tras actualizar nota:', err);
+    }
   });
 
   return actualizada;
@@ -76,7 +80,9 @@ export async function eliminarNota(id: string): Promise<boolean> {
   await db.notas.delete(id);
 
   syncManager.syncPendingRecords().catch((err) => {
-    console.warn('[notasService] Error en syncManager.syncPendingRecords tras eliminar nota:', err);
+    if (import.meta.env.DEV) {
+      console.warn('[notasService] Error en syncManager.syncPendingRecords tras eliminar nota:', err);
+    }
   });
 
   return true;

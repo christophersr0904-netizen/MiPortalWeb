@@ -1,10 +1,11 @@
-import React, { useState, useMemo, useDeferredValue, useCallback, useEffect, useRef } from 'react';
-import { motion } from 'motion/react';
-import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
+import React, { useState, useMemo, useDeferredValue, useCallback, useEffect, useRef, lazy, Suspense } from 'react';
+import { createPortal } from 'react-dom';
+import { motion, AnimatePresence } from 'motion/react';
+import { SPRING_IOS_SHEET, SPRING_IOS_TIGHT } from '../../constants/motionPresets';
 import { triggerHaptic } from '../../utils/haptics';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, obtenerConfiguracion, guardarConfiguracion } from '../../db/db';
-import type { NotaRecord, WishlistMeta, CuadernoMeta } from '../../types';
+import type { AdjuntoDrive, NotaRecord, WishlistMeta, CuadernoMeta } from '../../types';
 import { SidebarCuadernos, CarruselCuadernosMovil, type SubFiltroRapido } from './SidebarCuadernos';
 import { ModalCrearCuaderno } from './ModalCrearCuaderno';
 import {
@@ -49,7 +50,10 @@ import {
   TIPO_CAMBIO_CONFIG_KEY,
   type TipoCambioConfig
 } from '../../utils/finanzasHelpers';
-import { obtenerFechaLocalIsoHoy } from '../../utils/wishlistFinanzasHelpers';
+import {
+  obtenerFechaLocalIsoHoy,
+  calcularFechaCuotaMesSeguro
+} from '../../utils/wishlistFinanzasHelpers';
 
 const CUADERNOS_PREDETERMINADOS = ['General', 'Proyectos', 'Personal', 'Ideas'] as const;
 
@@ -63,6 +67,23 @@ const SEED_CUADERNOS_PREDETERMINADOS: Record<string, CuadernoMeta> = CUADERNOS_P
   };
   return acc;
 }, {} as Record<string, CuadernoMeta>);
+
+const LightboxAdjuntoModal = lazy(() =>
+  import('./LightboxAdjuntoModal').then((m) => ({ default: m.LightboxAdjuntoModal }))
+);
+
+const EMPTY_NOTAS_VISOR: NotaRecord[] = [];
+
+const COLOR_SWATCH_BG_MAP: Record<string, string> = {
+  default: 'bg-slate-900',
+  emerald: 'bg-emerald-500',
+  indigo: 'bg-indigo-500',
+  amber: 'bg-amber-500',
+  rose: 'bg-rose-500',
+  sky: 'bg-sky-500',
+  violet: 'bg-violet-500',
+  slate: 'bg-slate-500'
+};
 
 type ModoVista = 'masonry' | 'lista';
 
@@ -100,20 +121,24 @@ export const VisorNotas: React.FC = () => {
   useEffect(() => {
     if (!filtrosNotasAbiertos) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         setFiltrosNotasAbiertos(false);
       }
     };
     const handleClickOutside = (e: MouseEvent) => {
-      if (filtrosPopoverRef.current && !filtrosPopoverRef.current.contains(e.target as Node)) {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-portal-filtros-notas="true"]')) return;
+      if (filtrosPopoverRef.current && !filtrosPopoverRef.current.contains(target as Node)) {
         setFiltrosNotasAbiertos(false);
       }
     };
-    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('keydown', handleKeyDown);
     document.addEventListener('mousedown', handleClickOutside);
     return () => {
-      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('mousedown', handleClickOutside);
     };
   }, [filtrosNotasAbiertos]);
@@ -121,7 +146,10 @@ export const VisorNotas: React.FC = () => {
   useEffect(() => {
     if (!drawerCuadernosMovilAbierto) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         setDrawerCuadernosMovilAbierto(false);
       }
     };
@@ -206,7 +234,9 @@ export const VisorNotas: React.FC = () => {
           await guardarConfiguracion('pmo_notas_cuadernos_meta', seedInicial || {});
         }
       } catch (err) {
-        console.warn('[VisorNotas] Error al inicializar semilla de cuadernosMeta en Dexie:', err);
+        if (import.meta.env.DEV) {
+          console.warn('[VisorNotas] Error al inicializar semilla de cuadernosMeta en Dexie:', err);
+        }
       }
     })();
     return () => {
@@ -264,8 +294,17 @@ export const VisorNotas: React.FC = () => {
   const [modalAbierto, setModalAbierto] = useState(false);
   const [notaEnEdicion, setNotaEnEdicion] = useState<NotaRecord | null>(null);
 
-  // Single Instance Modal para Wishlist
+  // Single Instance Modal para Wishlist y Lightbox único compartido
   const [notaParaConvertirGasto, setNotaParaConvertirGasto] = useState<NotaRecord | null>(null);
+  const [lightboxState, setLightboxState] = useState<{
+    adjuntos: AdjuntoDrive[];
+    indice: number;
+  } | null>(null);
+
+  const handleAbrirLightbox = useCallback((adjuntos: AdjuntoDrive[], indice: number) => {
+    if (!adjuntos || adjuntos.length === 0) return;
+    setLightboxState({ adjuntos, indice });
+  }, []);
 
   // Concurrencia de Búsqueda React 19 (Zero Frame Drops)
   const deferredBusqueda = useDeferredValue(busqueda);
@@ -273,7 +312,7 @@ export const VisorNotas: React.FC = () => {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Carga reactiva de notas con normalizador tolerante a fallos y filtro de exclusión reactiva UndoDelete
-  const rawList = useLiveQuery(() => db.notas.toArray(), []) ?? [];
+  const rawList = useLiveQuery(() => db.notas.toArray(), [], EMPTY_NOTAS_VISOR) ?? EMPTY_NOTAS_VISOR;
   const notasRaw = useMemo(() => {
     return rawList
       .filter((n) => !hiddenIdsSet.has(n.id) && !hiddenIdsSet.has(n.codigo_legado) && !estaOculto(n.id) && !estaOculto(n.codigo_legado))
@@ -306,86 +345,66 @@ export const VisorNotas: React.FC = () => {
     setNotaParaConvertirGasto(nota);
   }, []);
 
+  const convirtiendoWishlistRef = useRef(false);
+  const guardandoQuickNotaRef = useRef(false);
+  const moviendoNotaIdsRef = useRef<Set<string>>(new Set());
+  const eliminandoCuadernosRef = useRef<Set<string>>(new Set());
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const handleConfirmarConvertirGasto = useCallback(async () => {
-    if (!notaParaConvertirGasto) return;
-    const costoEstimado = Number(notaParaConvertirGasto.wishlist_json?.costoEstimado || 0);
-    const moneda = notaParaConvertirGasto.wishlist_json?.moneda || 'PEN';
-    const tcConfig = await obtenerConfiguracion<TipoCambioConfig>(
-      TIPO_CAMBIO_CONFIG_KEY,
-      DEFAULT_TIPO_CAMBIO
-    );
-    const tcUsd = Number(tcConfig?.usd) > 0 ? Number(tcConfig.usd) : DEFAULT_TIPO_CAMBIO.usd;
-    const tcEur = Number(tcConfig?.eur) > 0 ? Number(tcConfig.eur) : DEFAULT_TIPO_CAMBIO.eur;
-    const monedaNorm = String(moneda).toUpperCase();
-    const tcAplicado = monedaNorm === 'USD' ? tcUsd : monedaNorm === 'EUR' ? tcEur : 1;
-    const montoPen = convertirAPen(costoEstimado, moneda, tcUsd, tcEur);
-    const fechaLocal = obtenerFechaLocalIsoHoy();
-
-    const gastoCreado = await crearGasto({
-      tipo_origen: 'NOTA',
-      id_origen_vinculado: notaParaConvertirGasto.codigo_legado,
-      categoria_gasto: 'Deseos / Wishlist',
-      fecha_gasto: fechaLocal,
-      descripcion_gasto: `Wishlist: ${notaParaConvertirGasto.titulo}`,
-      moneda_original: moneda,
-      monto_original: costoEstimado,
-      tipo_cambio: tcAplicado,
-      monto_pen: montoPen,
-      estado_pago: 'PAGADO'
-    });
-
-    const enlacesPrevios = Array.isArray(notaParaConvertirGasto.enlaces_entidades_json)
-      ? notaParaConvertirGasto.enlaces_entidades_json
-      : [];
-    const yaVinculado = enlacesPrevios.some((e) => e.codigo === gastoCreado.codigo_legado);
-    const nuevosEnlaces = yaVinculado
-      ? enlacesPrevios
-      : [
-          ...enlacesPrevios,
-          {
-            tipo: 'GASTO' as const,
-            id_entidad: gastoCreado.id,
-            codigo: gastoCreado.codigo_legado,
-            titulo: gastoCreado.descripcion_gasto
-          }
-        ];
-
-    await actualizarNota(notaParaConvertirGasto.id, {
-      wishlist_json: {
-        ...notaParaConvertirGasto.wishlist_json,
-        montoRealGastado: costoEstimado,
-        comprado: true,
-        estado: 'CONSEGUIDO'
-      },
-      enlaces_entidades_json: nuevosEnlaces
-    });
-
-    mostrarToastCobalt(`Gasto ${gastoCreado.codigo_legado} vinculado a la nota`, 'success');
-    setNotaParaConvertirGasto(null);
-  }, [notaParaConvertirGasto]);
-
-  const handleConfirmarConvertirCuotas = useCallback(
-    async (opciones: OpcionesPlanCuotasWishlist) => {
-      if (!notaParaConvertirGasto) return;
+    if (!notaParaConvertirGasto || convirtiendoWishlistRef.current) return;
+    convirtiendoWishlistRef.current = true;
+    try {
       const costoEstimado = Number(notaParaConvertirGasto.wishlist_json?.costoEstimado || 0);
       const moneda = notaParaConvertirGasto.wishlist_json?.moneda || 'PEN';
-      const total = Math.max(2, Math.min(36, opciones.totalCuotas));
-      const montoCuota = Math.round((costoEstimado / total) * 100) / 100;
-      const hoy = new Date();
+      const tcConfig = await obtenerConfiguracion<TipoCambioConfig>(
+        TIPO_CAMBIO_CONFIG_KEY,
+        DEFAULT_TIPO_CAMBIO
+      );
+      const tcUsd = Number(tcConfig?.usd) > 0 ? Number(tcConfig.usd) : DEFAULT_TIPO_CAMBIO.usd;
+      const tcEur = Number(tcConfig?.eur) > 0 ? Number(tcConfig.eur) : DEFAULT_TIPO_CAMBIO.eur;
+      const monedaNorm = String(moneda).toUpperCase();
+      const tcAplicado = monedaNorm === 'USD' ? tcUsd : monedaNorm === 'EUR' ? tcEur : 1;
+      const montoPen = convertirAPen(costoEstimado, moneda, tcUsd, tcEur);
+      const fechaLocal = obtenerFechaLocalIsoHoy();
 
-      for (let i = 0; i < total; i++) {
-        const fechaCuota = new Date(hoy.getFullYear(), hoy.getMonth() + i, hoy.getDate());
-        await crearCuota({
-          id_credito_padre: notaParaConvertirGasto.codigo_legado,
-          entidad_financiera: `${opciones.entidadFinanciera} · ${notaParaConvertirGasto.titulo}`.slice(0, 80),
-          numero_cuota: i + 1,
-          total_cuotas: total,
-          monto_cuota: montoCuota,
-          moneda,
-          fecha_vencimiento: obtenerFechaLocalIsoHoy(fechaCuota),
-          estado_cuota: 'PENDIENTE'
-        });
-      }
+      const gastoCreado = await crearGasto({
+        tipo_origen: 'NOTA',
+        id_origen_vinculado: notaParaConvertirGasto.codigo_legado,
+        categoria_gasto: 'Deseos / Wishlist',
+        fecha_gasto: fechaLocal,
+        descripcion_gasto: `Wishlist: ${notaParaConvertirGasto.titulo}`,
+        moneda_original: moneda,
+        monto_original: costoEstimado,
+        tipo_cambio: tcAplicado,
+        monto_pen: montoPen,
+        estado_pago: 'PAGADO'
+      });
+
+      const enlacesPrevios = Array.isArray(notaParaConvertirGasto.enlaces_entidades_json)
+        ? notaParaConvertirGasto.enlaces_entidades_json
+        : [];
+      const yaVinculado = enlacesPrevios.some((e) => e.codigo === gastoCreado.codigo_legado);
+      const nuevosEnlaces = yaVinculado
+        ? enlacesPrevios
+        : [
+            ...enlacesPrevios,
+            {
+              tipo: 'GASTO' as const,
+              id_entidad: gastoCreado.id,
+              codigo: gastoCreado.codigo_legado,
+              titulo: gastoCreado.descripcion_gasto
+            }
+          ];
 
       await actualizarNota(notaParaConvertirGasto.id, {
         wishlist_json: {
@@ -393,11 +412,56 @@ export const VisorNotas: React.FC = () => {
           montoRealGastado: costoEstimado,
           comprado: true,
           estado: 'CONSEGUIDO'
-        }
+        },
+        enlaces_entidades_json: nuevosEnlaces
       });
 
-      mostrarToastCobalt(`Plan de ${total} cuotas creado desde Wishlist`, 'success');
+      mostrarToastCobalt(`Gasto ${gastoCreado.codigo_legado} vinculado a la nota`, 'success');
       setNotaParaConvertirGasto(null);
+    } finally {
+      convirtiendoWishlistRef.current = false;
+    }
+  }, [notaParaConvertirGasto]);
+
+  const handleConfirmarConvertirCuotas = useCallback(
+    async (opciones: OpcionesPlanCuotasWishlist) => {
+      if (!notaParaConvertirGasto || convirtiendoWishlistRef.current) return;
+      convirtiendoWishlistRef.current = true;
+      try {
+        const costoEstimado = Number(notaParaConvertirGasto.wishlist_json?.costoEstimado || 0);
+        const moneda = notaParaConvertirGasto.wishlist_json?.moneda || 'PEN';
+        const total = Math.max(2, Math.min(36, opciones.totalCuotas));
+        const montoCuota = Math.round((costoEstimado / total) * 100) / 100;
+        const hoy = new Date();
+
+        for (let i = 0; i < total; i++) {
+          const fechaCuota = calcularFechaCuotaMesSeguro(hoy, i);
+          await crearCuota({
+            id_credito_padre: notaParaConvertirGasto.codigo_legado,
+            entidad_financiera: `${opciones.entidadFinanciera} · ${notaParaConvertirGasto.titulo}`.slice(0, 80),
+            numero_cuota: i + 1,
+            total_cuotas: total,
+            monto_cuota: montoCuota,
+            moneda,
+            fecha_vencimiento: obtenerFechaLocalIsoHoy(fechaCuota),
+            estado_cuota: 'PENDIENTE'
+          });
+        }
+
+        await actualizarNota(notaParaConvertirGasto.id, {
+          wishlist_json: {
+            ...notaParaConvertirGasto.wishlist_json,
+            montoRealGastado: costoEstimado,
+            comprado: true,
+            estado: 'CONSEGUIDO'
+          }
+        });
+
+        mostrarToastCobalt(`Plan de ${total} cuotas creado desde Wishlist`, 'success');
+        setNotaParaConvertirGasto(null);
+      } finally {
+        convirtiendoWishlistRef.current = false;
+      }
     },
     [notaParaConvertirGasto]
   );
@@ -509,7 +573,9 @@ export const VisorNotas: React.FC = () => {
     }
 
     syncManager.syncPendingRecords().catch((err) => {
-      console.warn('[VisorNotas] Error al sincronizar creación de cuaderno:', err);
+      if (import.meta.env.DEV) {
+        console.warn('[VisorNotas] Error al sincronizar creación de cuaderno:', err);
+      }
     });
 
     if (!blocksLocales.includes(nombreLimpio)) {
@@ -522,6 +588,8 @@ export const VisorNotas: React.FC = () => {
   const handleEliminarCuaderno = useCallback(
     (nombreBlock: string) => {
       const targetBlock = nombreBlock.trim();
+      if (!targetBlock || eliminandoCuadernosRef.current.has(targetBlock)) return;
+      eliminandoCuadernosRef.current.add(targetBlock);
       if (blockActivo === nombreBlock || blockActivo === targetBlock) {
         setBlockActivo(null);
       }
@@ -533,6 +601,9 @@ export const VisorNotas: React.FC = () => {
         etiqueta: `Cuaderno: ${targetBlock}`,
         tipo: 'CUADERNO',
         duracionMs: 4000,
+        onDeshacer: () => {
+          eliminandoCuadernosRef.current.delete(targetBlock);
+        },
         commit: async () => {
           try {
             const nowIso = new Date().toISOString();
@@ -579,11 +650,17 @@ export const VisorNotas: React.FC = () => {
 
             // 4. Push inmediato de cambios de configuración y notas hacia Supabase Realtime
             syncManager.syncPendingRecords().catch((err) => {
-              console.warn('[VisorNotas] Error al forzar sincronización tras eliminar cuaderno:', err);
+              if (import.meta.env.DEV) {
+                console.warn('[VisorNotas] Error al forzar sincronización tras eliminar cuaderno:', err);
+              }
             });
           } catch (err) {
-            console.error('Error al ejecutar commit diferido de eliminación de cuaderno:', err);
+            if (import.meta.env.DEV) {
+              console.error('Error al ejecutar commit diferido de eliminación de cuaderno:', err);
+            }
             mostrarToastCobalt('Error al persistir eliminación del cuaderno', 'error');
+          } finally {
+            eliminandoCuadernosRef.current.delete(targetBlock);
           }
         }
       });
@@ -594,30 +671,35 @@ export const VisorNotas: React.FC = () => {
   // Mover nota hacia otro cuaderno temático o hacia Notas Sueltas vía Drag and Drop
   const handleMoverNotaACuaderno = useCallback(
     async (notaId: string, destinoBlock: string) => {
-      const nuevoBlock = destinoBlock === '__sin_block__' ? '' : destinoBlock;
-      const notaActual = await db.notas.get(notaId);
-      if (!notaActual) return;
+      if (moviendoNotaIdsRef.current.has(notaId)) return;
+      moviendoNotaIdsRef.current.add(notaId);
+      try {
+        const nuevoBlock = destinoBlock === '__sin_block__' ? '' : destinoBlock;
+        const notaActual = await db.notas.get(notaId);
+        if (!notaActual) return;
 
-      const blockActual = notaActual.block_nombre || '';
-      if (blockActual === nuevoBlock) {
-        mostrarToastCobalt(
-          nuevoBlock ? `La nota ya está en el cuaderno "${nuevoBlock}"` : 'La nota ya es una nota suelta',
-          'info'
-        );
-        return;
+        const blockActual = notaActual.block_nombre || '';
+        if (blockActual === nuevoBlock) {
+          mostrarToastCobalt(
+            nuevoBlock ? `La nota ya está en el cuaderno "${nuevoBlock}"` : 'La nota ya es una nota suelta',
+            'info'
+          );
+          return;
+        }
+
+        const nowIso = new Date().toISOString();
+        await db.notas.update(notaId, {
+          block_nombre: nuevoBlock,
+          updated_at: nowIso,
+          version: (notaActual.version || 1) + 1,
+          sync_status: 'pending'
+        });
+        syncManager.syncPendingRecords().catch(() => {});
+        const mensajeDestino = nuevoBlock ? `al cuaderno "${nuevoBlock}"` : 'a Notas Sueltas';
+        mostrarToastCobalt(`Nota movida ${mensajeDestino}`, 'success');
+      } finally {
+        moviendoNotaIdsRef.current.delete(notaId);
       }
-
-      const nowIso = new Date().toISOString();
-      await db.notas.update(notaId, {
-        block_nombre: nuevoBlock,
-        updated_at: nowIso,
-        version: (notaActual.version || 1) + 1,
-        sync_status: 'pending'
-      });
-      syncManager.syncPendingRecords().catch(() => {});
-
-      const mensajeDestino = nuevoBlock ? `al cuaderno "${nuevoBlock}"` : 'a Notas Sueltas';
-      mostrarToastCobalt(`Nota movida ${mensajeDestino}`, 'success');
     },
     []
   );
@@ -707,60 +789,68 @@ export const VisorNotas: React.FC = () => {
 
   // Manejo de Quick Note (Inyecta blockActivo automáticamente)
   const handleGuardarQuickNota = async () => {
+    if (guardandoQuickNotaRef.current) return;
     if (!quickTitulo.trim() && !quickContenido.trim() && quickChecklistItems.length === 0) {
       setQuickExpanded(false);
       return;
     }
 
-    let wishlistPayload: WishlistMeta | undefined = undefined;
-    if (quickTipo === 'wishlist' && quickWishlistCosto > 0) {
-      const nivelUpper = (quickWishlistNivel || 'Media').trim().toUpperCase();
-      const prioridadNormalizada: 'ALTA' | 'MEDIA' | 'BAJA' =
-        nivelUpper === 'ALTA' || nivelUpper === 'BAJA' ? nivelUpper : 'MEDIA';
-      wishlistPayload = {
-        costoEstimado: quickWishlistCosto,
-        montoRealGastado: 0,
-        moneda: quickWishlistMoneda,
-        prioridad: prioridadNormalizada,
-        comprado: false,
-        urlReferencia: quickWishlistEnlace,
-        estado: 'DESEADO'
-      };
+    guardandoQuickNotaRef.current = true;
+    try {
+      let wishlistPayload: WishlistMeta | undefined = undefined;
+      if (quickTipo === 'wishlist' && quickWishlistCosto > 0) {
+        const nivelUpper = (quickWishlistNivel || 'Media').trim().toUpperCase();
+        const prioridadNormalizada: 'ALTA' | 'MEDIA' | 'BAJA' =
+          nivelUpper === 'ALTA' || nivelUpper === 'BAJA' ? nivelUpper : 'MEDIA';
+        wishlistPayload = {
+          costoEstimado: quickWishlistCosto,
+          montoRealGastado: 0,
+          moneda: quickWishlistMoneda,
+          prioridad: prioridadNormalizada,
+          comprado: false,
+          urlReferencia: quickWishlistEnlace,
+          estado: 'DESEADO'
+        };
+      }
+
+      const blockAsignado = blockActivo && blockActivo !== '__sin_block__' ? blockActivo : undefined;
+
+      await crearNota({
+        titulo: quickTitulo.trim() || 'Nota Rápida',
+        contenido_markdown: quickContenido.trim(),
+        tipo_nota: quickTipo === 'wishlist' ? 'WISHLIST' : quickTipo === 'checklist' ? 'CHECKLIST' : 'TEXTO',
+        checklists_json: quickChecklistItems,
+        wishlist_json: wishlistPayload,
+        color_tema: quickColor,
+        es_fijada: quickEsFijada,
+        block_nombre: blockAsignado,
+        adjuntos_drive_json: [],
+        enlaces_entidades_json: [],
+        etiquetas: quickTags
+      });
+
+      // Reset formulario
+      setQuickTitulo('');
+      setQuickContenido('');
+      setQuickTipo('texto');
+      setQuickEsFijada(false);
+      setQuickColor('default');
+      setQuickTags([]);
+      setQuickChecklistItems([]);
+      setQuickWishlistCosto(0);
+      setQuickWishlistNivel('Media');
+      setQuickWishlistEnlace('');
+      setQuickExpanded(false);
+
+      setToastMsg('Nota guardada en ' + (blockAsignado ? `"${blockAsignado}"` : 'Notas'));
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(() => {
+        setToastMsg(null);
+        toastTimerRef.current = null;
+      }, 2500);
+    } finally {
+      guardandoQuickNotaRef.current = false;
     }
-
-    const blockAsignado = blockActivo && blockActivo !== '__sin_block__' ? blockActivo : undefined;
-
-    await crearNota({
-      titulo: quickTitulo.trim() || 'Nota Rápida',
-      contenido_markdown: quickContenido.trim(),
-      tipo_nota: quickTipo === 'wishlist' ? 'WISHLIST' : quickTipo === 'checklist' ? 'CHECKLIST' : 'TEXTO',
-      checklists_json: quickChecklistItems,
-      wishlist_json: wishlistPayload,
-      color_tema: quickColor,
-      es_fijada: quickEsFijada,
-      block_nombre: blockAsignado,
-      adjuntos_drive_json: [],
-      enlaces_entidades_json: [],
-      etiquetas: quickTags
-    });
-
-    // Reset formulario
-    setQuickTitulo('');
-    setQuickContenido('');
-    setQuickTipo('texto');
-    setQuickEsFijada(false);
-    setQuickColor('default');
-    setQuickTags([]);
-    setQuickChecklistItems([]);
-    setQuickWishlistCosto(0);
-    setQuickWishlistNivel('Media');
-    setQuickWishlistEnlace('');
-    setQuickExpanded(false);
-
-    setToastMsg('Nota guardada en ' + (blockAsignado ? `"${blockAsignado}"` : 'Notas'));
-    setTimeout(() => {
-      setToastMsg(null);
-    }, 2500);
   };
 
   const handleAgregarCheckItem = () => {
@@ -883,10 +973,10 @@ export const VisorNotas: React.FC = () => {
               aria-label="Búsqueda, filtros, vista y creación de notas"
               className="flex items-center gap-1.5 flex-1 lg:flex-initial justify-end min-w-0 overflow-visible"
             >
-              {/* Buscador Compacto Ghost (h-7) */}
-              <div className="relative flex-1 sm:flex-initial sm:w-44 lg:w-56 min-w-[115px] flex items-center bg-white/[0.03] border border-white/[0.07] focus-within:border-sky-500/40 rounded-lg h-7 transition-colors">
+              {/* Buscador Compacto Ghost */}
+              <div className="relative flex-1 sm:flex-initial sm:w-44 lg:w-56 min-w-[115px] flex items-center bg-white/[0.03] border border-white/[0.07] focus-within:border-sky-500/40 rounded-lg min-h-[36px] sm:min-h-0 sm:h-7 transition-colors">
                 <Search
-                  className="w-3.5 h-3.5 text-slate-500 absolute left-2 pointer-events-none shrink-0"
+                  className="w-3.5 h-3.5 text-slate-400 absolute left-2 pointer-events-none shrink-0"
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
@@ -896,14 +986,14 @@ export const VisorNotas: React.FC = () => {
                   value={busqueda}
                   onChange={(e) => setBusqueda(e.target.value)}
                   placeholder="Buscar notas o #tags..."
-                  className="w-full h-full bg-transparent text-slate-200 placeholder-slate-500 text-xs pl-7 pr-6 outline-none"
+                  className="w-full h-full bg-transparent text-slate-200 placeholder-slate-400 text-base sm:text-xs pl-7 pr-6 outline-none"
                 />
                 {busqueda && (
                   <button
                     type="button"
                     id="btn-limpiar-busqueda-notas"
                     onClick={() => setBusqueda('')}
-                    className="h-5 w-5 rounded flex items-center justify-center absolute right-1 text-slate-500 hover:text-slate-200 hover:bg-white/[0.06] transition cursor-pointer"
+                    className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-5 sm:w-5 rounded flex items-center justify-center absolute right-0.5 text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition cursor-pointer"
                     aria-label="Limpiar búsqueda de notas"
                     title="Limpiar búsqueda"
                   >
@@ -921,8 +1011,8 @@ export const VisorNotas: React.FC = () => {
                   aria-expanded={filtrosNotasAbiertos}
                   aria-label="Filtros de notas"
                   title="Filtros (Tipo, Etiquetas y Color)"
-                  className={`h-7 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
-                    filtrosSecundariosActivosCount > 0 ? 'px-2' : 'w-7'
+                  className={`min-h-[36px] sm:min-h-0 sm:h-7 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+                    filtrosSecundariosActivosCount > 0 ? 'px-2.5 sm:px-2' : 'min-w-[36px] sm:min-w-0 sm:w-7'
                   } ${
                     filtrosNotasAbiertos || filtrosSecundariosActivosCount > 0
                       ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
@@ -940,19 +1030,14 @@ export const VisorNotas: React.FC = () => {
                   )}
                 </button>
 
+                {/* Desktop Popover (>= md) */}
                 {filtrosNotasAbiertos && (
-                  <>
-                    <div
-                      aria-hidden="true"
-                      onClick={() => setFiltrosNotasAbiertos(false)}
-                      className="fixed inset-0 bg-black/60 z-[9997] md:hidden"
-                    />
-                    <div
-                      id="popover-filtros-unificados-notas"
-                      role="dialog"
-                      aria-label="Filtros de notas"
-                      className="fixed inset-x-0 bottom-0 z-[9998] rounded-t-2xl max-h-[82dvh] overflow-y-auto pb-[calc(16px+env(safe-area-inset-bottom))] md:absolute md:inset-x-auto md:bottom-auto md:right-0 md:top-full md:mt-1.5 md:z-[9990] md:w-[352px] md:max-w-[calc(100vw-24px)] md:rounded-xl md:max-h-none md:overflow-visible md:pb-3.5 bg-[#0B1221]/95 backdrop-blur-md border-t md:border border-white/[0.08] shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none motion-ios-popover"
-                    >
+                  <div
+                    id="popover-filtros-unificados-notas"
+                    role="dialog"
+                    aria-label="Filtros de notas"
+                    className="hidden md:block absolute right-0 top-full mt-1.5 z-[9990] w-[352px] max-w-[calc(100vw-24px)] rounded-xl bg-[#0D1526] border border-slate-800/60 shadow-cobalt-3 p-3.5 text-slate-200 select-none motion-ios-popover"
+                  >
                     {/* Cabecera del Popover */}
                     <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">
                       <div className="flex items-center gap-2 min-w-0">
@@ -1116,8 +1201,144 @@ export const VisorNotas: React.FC = () => {
                       </div>
                     </div>
                   </div>
-                  </>
                 )}
+
+                {/* Bottom Sheet Móvil de Filtros (< md) vía Portal sobre BottomNavMobile (z-[9999]) */}
+                {typeof document !== 'undefined' &&
+                  createPortal(
+                    <AnimatePresence>
+                      {filtrosNotasAbiertos && (
+                        <div
+                          data-portal-filtros-notas="true"
+                          className="md:hidden fixed inset-0 z-[10001] flex items-end"
+                        >
+                          <motion.div
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            aria-hidden="true"
+                            onClick={() => setFiltrosNotasAbiertos(false)}
+                            className="fixed inset-0 bg-slate-950/75"
+                          />
+                          <motion.div
+                            id="popover-filtros-unificados-notas-movil"
+                            role="dialog"
+                            aria-modal="true"
+                            aria-label="Filtros de notas"
+                            initial={{ y: '100%' }}
+                            animate={{ y: 0 }}
+                            exit={{ y: '100%' }}
+                            transition={SPRING_IOS_SHEET}
+                            drag="y"
+                            dragConstraints={{ top: 0, bottom: 0 }}
+                            dragElastic={{ top: 0, bottom: 0.35 }}
+                            onDragEnd={(_e, info) => {
+                              if (info.offset.y > 90 || info.velocity.y > 500) {
+                                setFiltrosNotasAbiertos(false);
+                              }
+                            }}
+                            className="relative z-[10002] w-full rounded-t-3xl max-h-[82dvh] overflow-y-auto pb-[calc(1rem+env(safe-area-inset-bottom,0px))] bg-[#0D1526] border-t border-slate-800/60 shadow-cobalt-3 p-4 text-slate-200 select-none"
+                          >
+                            <div className="w-12 h-1.5 rounded-full bg-slate-700/70 mx-auto mb-3" />
+                            <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <SlidersHorizontal className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                                <span className="text-sm font-semibold text-slate-100">Filtros de Notas</span>
+                                <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded bg-white/[0.05] text-slate-400 leading-none">
+                                  {totalVisiblesNotas}/{notasRaw.length}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {hayFiltrosActivos && (
+                                  <button
+                                    type="button"
+                                    onClick={limpiarTodosLosFiltros}
+                                    className="min-h-[36px] px-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-rose-300 hover:bg-rose-500/10 inline-flex items-center gap-1 transition cursor-pointer"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                                    <span>Limpiar</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setFiltrosNotasAbiertos(false)}
+                                  className="min-h-[36px] min-w-[36px] rounded-lg text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+                                  aria-label="Cerrar filtros"
+                                >
+                                  <X className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="space-y-4">
+                              <div className="space-y-2">
+                                <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                                  <Sparkles className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                                  <span>Tipo y Atributos</span>
+                                </span>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {(
+                                    [
+                                      { id: 'FIJADAS' as const, label: 'Fijadas', Icon: Pin },
+                                      { id: 'CHECKLIST' as const, label: 'Checklists', Icon: CheckSquare },
+                                      { id: 'WISHLIST' as const, label: 'Wishlist', Icon: DollarSign },
+                                      { id: 'VINCULADAS' as const, label: 'Vinculadas', Icon: Link2 },
+                                      { id: 'ADJUNTOS' as const, label: 'Adjuntos', Icon: Paperclip }
+                                    ]
+                                  ).map(({ id, label, Icon }) => {
+                                    const activo = subFiltros.includes(id);
+                                    return (
+                                      <button
+                                        key={id}
+                                        type="button"
+                                        onClick={() => handleToggleSubFiltro(id)}
+                                        className={`min-h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer border ${
+                                          activo
+                                            ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                            : 'bg-white/[0.02] text-slate-300 border-white/[0.06]'
+                                        }`}
+                                      >
+                                        <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                                        <span>{label}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              <div className="space-y-2">
+                                <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                                  <Palette className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} aria-hidden="true" />
+                                  <span>Color / Tono</span>
+                                </span>
+                                <div className="grid grid-cols-2 gap-1.5 max-h-48 overflow-y-auto custom-scrollbar pr-0.5">
+                                  {TONOS_16.map((tono) => {
+                                    const activo = colorFiltro === tono.id;
+                                    return (
+                                      <button
+                                        key={tono.id}
+                                        type="button"
+                                        onClick={() => setColorFiltro(tono.id)}
+                                        className={`min-h-[36px] px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 transition cursor-pointer border ${
+                                          activo
+                                            ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                            : 'bg-white/[0.02] text-slate-300 border-white/[0.06]'
+                                        }`}
+                                      >
+                                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${tono.dot}`} />
+                                        <span className="truncate">{tono.label.split(' / ')[0]}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            </div>
+                          </motion.div>
+                        </div>
+                      )}
+                    </AnimatePresence>,
+                    document.body
+                  )}
               </div>
 
               {/* Botón Reset Rápido Condicional */}
@@ -1126,7 +1347,7 @@ export const VisorNotas: React.FC = () => {
                   type="button"
                   id="btn-limpiar-filtros-notas"
                   onClick={limpiarTodosLosFiltros}
-                  className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-300 bg-transparent hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+                  className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-7 sm:w-7 rounded-lg text-slate-400 hover:text-rose-300 bg-transparent hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                   title="Restablecer todos los filtros (Atajo: X)"
                   aria-label="Restablecer filtros"
                 >
@@ -1210,7 +1431,7 @@ export const VisorNotas: React.FC = () => {
                   setNotaEnEdicion(null);
                   setModalAbierto(true);
                 }}
-                className="h-7 px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+                className="min-h-[44px] sm:min-h-0 sm:h-7 px-3 sm:px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                 title="Crear nota detallada con modal 360°"
               >
                 <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -1430,9 +1651,15 @@ export const VisorNotas: React.FC = () => {
                             step="0.01"
                             min="0"
                             value={quickWishlistCosto || ''}
-                            onChange={(e) => setQuickWishlistCosto(parseFloat(e.target.value) || 0)}
+                            onKeyDown={(e) => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
+                            onChange={(e) => {
+                              const n = parseFloat(e.target.value);
+                              setQuickWishlistCosto(Number.isFinite(n) && n >= 0 ? n : 0);
+                            }}
                             placeholder="0.00"
-                            className="w-full text-xs font-mono font-bold rounded-lg bg-slate-900 border border-purple-700/60 px-2.5 py-1 text-slate-100 outline-none"
+                            className="w-full text-base sm:text-xs font-mono font-bold rounded-lg bg-slate-900 border border-purple-700/60 px-2.5 py-1 text-slate-100 outline-none"
                           />
                         </div>
                       </div>
@@ -1444,7 +1671,7 @@ export const VisorNotas: React.FC = () => {
                           id="quick-wishlist-nivel"
                           value={quickWishlistNivel}
                           onChange={(e) => setQuickWishlistNivel(e.target.value)}
-                          className="w-full text-xs font-semibold rounded-lg bg-slate-900 border border-purple-700/60 px-2 py-1 text-slate-100 outline-none"
+                          className="w-full text-base sm:text-xs font-semibold rounded-lg bg-slate-900 border border-purple-700/60 px-2 py-1 text-slate-100 outline-none"
                         >
                           <option value="Alta">Alta Prioridad</option>
                           <option value="Media">Media</option>
@@ -1461,7 +1688,7 @@ export const VisorNotas: React.FC = () => {
                           placeholder="https://..."
                           value={quickWishlistEnlace}
                           onChange={(e) => setQuickWishlistEnlace(e.target.value)}
-                          className="w-full text-xs rounded-lg bg-slate-900 border border-purple-700/60 px-2.5 py-1 text-slate-100 outline-none"
+                          className="w-full text-base sm:text-xs rounded-lg bg-slate-900 border border-purple-700/60 px-2.5 py-1 text-slate-100 outline-none"
                         />
                       </div>
                     </div>
@@ -1476,7 +1703,7 @@ export const VisorNotas: React.FC = () => {
                     value={quickContenido}
                     onChange={(e) => setQuickContenido(e.target.value)}
                     placeholder="Escribe tus notas, reflexiones o detalles... Escribe @ para vincular con Proyectos o Tareas..."
-                    className="w-full text-xs text-slate-200 placeholder-slate-500 bg-transparent border-none outline-none focus:ring-0 p-0 resize-none custom-scrollbar leading-relaxed"
+                    className="w-full text-base sm:text-xs text-slate-200 placeholder-slate-400 bg-transparent border-none outline-none focus:ring-0 p-0 resize-none custom-scrollbar leading-relaxed"
                   />
                 </div>
 
@@ -1486,21 +1713,22 @@ export const VisorNotas: React.FC = () => {
                     <div id="quick-note-checklist-list" className="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar">
                       {quickChecklistItems.map((chk, idx) => (
                         <div key={chk.id} className="flex items-center gap-2 text-xs">
-                          <CheckSquare className="w-3.5 h-3.5 text-sky-400" />
+                          <CheckSquare className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
                           <span className="text-slate-200 flex-1">{chk.texto}</span>
                           <button
                             type="button"
                             onClick={() => setQuickChecklistItems(quickChecklistItems.filter((_, i) => i !== idx))}
-                            className="text-slate-500 hover:text-rose-400 flex items-center"
+                            aria-label={`Quitar ítem ${chk.texto}`}
+                            className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 text-slate-400 hover:text-rose-400 flex items-center justify-center rounded cursor-pointer"
                           >
-                            <X className="w-3 h-3" />
+                            <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                           </button>
                         </div>
                       ))}
                     </div>
 
                     <div className="flex items-center gap-2 pt-1">
-                      <span className="text-slate-500 text-xs">＋</span>
+                      <Plus className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                       <input
                         type="text"
                         id="quick-note-new-item-input"
@@ -1513,12 +1741,12 @@ export const VisorNotas: React.FC = () => {
                           }
                         }}
                         placeholder="Elemento de lista... (Presiona Enter)"
-                        className="w-full text-xs text-slate-200 placeholder-slate-500 bg-transparent border-none outline-none focus:ring-0 p-0"
+                        className="w-full text-base sm:text-xs text-slate-200 placeholder-slate-400 bg-transparent border-none outline-none focus:ring-0 p-0"
                       />
                       <button
                         type="button"
                         onClick={handleAgregarCheckItem}
-                        className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition cursor-pointer"
+                        className="min-h-[36px] sm:min-h-0 px-2.5 py-1 rounded-md text-xs sm:text-[11px] font-semibold bg-slate-800 text-slate-200 hover:bg-slate-700 transition cursor-pointer"
                       >
                         Agregar
                       </button>
@@ -1529,8 +1757,8 @@ export const VisorNotas: React.FC = () => {
                 {/* Fila de Etiquetas Rápidas */}
                 <div id="quick-note-tags-container" className="relative pt-2 border-t border-slate-800 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mr-1 flex items-center gap-1">
-                      <Tag className="w-3 h-3" />
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-1 flex items-center gap-1">
+                      <Tag className="w-3 h-3" strokeWidth={1.75} />
                       <span>Tags:</span>
                     </span>
                     <div id="quick-note-tags-list" className="flex flex-wrap items-center gap-1.5">
@@ -1543,9 +1771,10 @@ export const VisorNotas: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setQuickTags(quickTags.filter((x) => x !== t))}
+                            aria-label={`Quitar etiqueta ${t}`}
                             className="hover:text-rose-400 cursor-pointer flex items-center"
                           >
-                            <X className="w-3 h-3" />
+                            <X className="w-3 h-3" strokeWidth={1.75} />
                           </button>
                         </span>
                       ))}
@@ -1563,7 +1792,7 @@ export const VisorNotas: React.FC = () => {
                           }
                         }}
                         placeholder="+ Añadir etiqueta (Enter)..."
-                        className="w-full text-xs text-slate-200 placeholder-slate-500 bg-transparent border-none outline-none focus:ring-0 p-1"
+                        className="w-full text-base sm:text-xs text-slate-200 placeholder-slate-400 bg-transparent border-none outline-none focus:ring-0 p-1"
                       />
                     </div>
                   </div>
@@ -1576,19 +1805,19 @@ export const VisorNotas: React.FC = () => {
                       type="button"
                       id="quick-note-btn-palette"
                       onClick={() => setQuickColorPickerAbierto(!quickColorPickerAbierto)}
-                      className="h-9 px-2.5 rounded-xl border border-slate-800/80 hover:bg-slate-800/60 transition-colors flex items-center justify-center gap-1.5 text-slate-300 cursor-pointer"
+                      className="min-h-[36px] px-2.5 rounded-xl border border-slate-800/80 hover:bg-slate-800/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition-colors flex items-center justify-center gap-1.5 text-slate-300 cursor-pointer"
                       title="Seleccionar tono de nota"
                       aria-label="Seleccionar tono de nota"
                     >
                       <span className="w-3.5 h-3.5 rounded-full bg-sky-400/80 border border-sky-300/60 inline-block"></span>
                       <span id="quick-note-color-label" className="text-[11px] font-semibold hidden sm:inline">Color</span>
-                      <ChevronDown className="w-3 h-3 text-slate-400" />
+                      <ChevronDown className="w-3 h-3 text-slate-400" strokeWidth={1.75} />
                     </button>
 
                     {quickColorPickerAbierto && (
                       <div
                         id="quick-note-color-picker-popover"
-                        className="absolute left-0 bottom-full mb-2 w-48 max-w-[calc(100vw-24px)] bg-[#0D1526] rounded-xl shadow-[0_10px_25px_-5px_rgba(2,6,23,0.85)] border border-slate-800/80 p-2 z-50 transition-opacity duration-150 ease-out"
+                        className="absolute left-0 bottom-full mb-2 w-48 max-w-[calc(100vw-24px)] bg-[#0D1526] rounded-xl shadow-cobalt-3 border border-slate-800/80 p-2 z-50 transition-opacity duration-150 ease-out"
                       >
                         <div className="text-[10px] font-bold text-slate-400 px-2 py-1 uppercase tracking-wider">Tono de Nota</div>
                         <div className="grid grid-cols-4 gap-1.5 p-1">
@@ -1600,9 +1829,10 @@ export const VisorNotas: React.FC = () => {
                                 setQuickColor(col);
                                 setQuickColorPickerAbierto(false);
                               }}
+                              aria-label={`Color ${col}`}
                               className="flex flex-col items-center gap-1 p-1 rounded-lg hover:bg-slate-800 transition-transform duration-150 active:scale-90 hover:scale-110 cursor-pointer"
                             >
-                              <span className={`w-5 h-5 rounded-full border border-slate-600 transition-transform ${col === 'default' ? 'bg-slate-900' : `bg-${col}-500`} ${quickColor === col ? 'ring-2 ring-white/60 scale-110 shadow-sm' : ''}`} />
+                              <span className={`w-5 h-5 rounded-full border border-slate-600 transition-transform ${COLOR_SWATCH_BG_MAP[col] || 'bg-slate-700'} ${quickColor === col ? 'ring-2 ring-white/60 scale-110 shadow-sm' : ''}`} />
                               <span className="text-[9px] text-slate-400 capitalize">{col.slice(0, 4)}</span>
                             </button>
                           ))}
@@ -1615,14 +1845,14 @@ export const VisorNotas: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setQuickExpanded(false)}
-                      className="px-3 py-1 rounded-xl text-xs font-semibold text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-[transform,colors] duration-150 active:scale-95 cursor-pointer"
+                      className="min-h-[36px] sm:min-h-0 px-3 py-1 rounded-xl text-xs font-semibold text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-[transform,colors] duration-150 active:scale-95 cursor-pointer"
                     >
                       Cerrar
                     </button>
                     <button
                       type="button"
                       onClick={handleGuardarQuickNota}
-                      className="px-4 py-1.5 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm kinetic-btn-tactile cursor-pointer"
+                      className="min-h-[44px] sm:min-h-0 px-4 py-1.5 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm kinetic-btn-tactile cursor-pointer"
                     >
                       Guardar
                     </button>
@@ -1634,18 +1864,18 @@ export const VisorNotas: React.FC = () => {
         </div>
 
         {/* CONTENEDOR DE SCROLL: NOTAS FIJADAS Y OTRAS NOTAS */}
-        <div id="contenedor-scroll-notas" className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-2.5 sm:px-6 pt-2 sm:pt-3 pb-24 md:pb-8 space-y-3.5 sm:space-y-6">
+        <div id="contenedor-scroll-notas" className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-2.5 sm:px-6 pt-2 sm:pt-3 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-8 space-y-3.5 sm:space-y-6">
           {/* SECCIÓN: NOTAS FIJADAS */}
           {notasFijadas.length > 0 && (
             <div id="seccion-notas-fijadas" className="space-y-2.5 sm:space-y-3">
               <div className="flex items-center gap-2 px-1">
                 <span className="text-xs font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <Pin className="w-3.5 h-3.5 text-amber-500 rotate-45" />
+                  <Pin className="w-3.5 h-3.5 text-amber-500 rotate-45" strokeWidth={1.75} />
                   Fijadas
                 </span>
                 <span
                   id="badge-count-fijadas"
-                  className="px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums font-bold bg-amber-950/60 text-amber-300 border border-amber-500/30"
+                  className="px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums font-bold bg-amber-950/60 text-amber-300 border border-amber-500/30"
                 >
                   {notasFijadas.length}
                 </span>
@@ -1663,6 +1893,7 @@ export const VisorNotas: React.FC = () => {
                     onEditar={handleEditar}
                     onEliminar={handleEliminarNota}
                     onConvertirEnGasto={handleAbrirConvertirGasto}
+                    onAbrirLightbox={handleAbrirLightbox}
                   />
                 ))}
               </div>
@@ -1679,7 +1910,7 @@ export const VisorNotas: React.FC = () => {
                   </span>
                   <span
                     id="badge-count-otras"
-                    className="px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums font-bold bg-slate-800 text-slate-300 border border-slate-700/60"
+                    className="px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums font-bold bg-slate-800 text-slate-300 border border-slate-700/60"
                   >
                     {notasOtras.length}
                   </span>
@@ -1698,6 +1929,7 @@ export const VisorNotas: React.FC = () => {
                     onEditar={handleEditar}
                     onEliminar={handleEliminarNota}
                     onConvertirEnGasto={handleAbrirConvertirGasto}
+                    onAbrirLightbox={handleAbrirLightbox}
                   />
                 ))}
               </div>
@@ -1719,7 +1951,7 @@ export const VisorNotas: React.FC = () => {
                   <span>Deseos Conseguidos / Archivados</span>
                   <span
                     id="badge-count-conseguidos-wishlist"
-                    className="px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums font-bold bg-emerald-900/40 text-emerald-300"
+                    className="px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums font-bold bg-emerald-900/40 text-emerald-300"
                   >
                     {notasConseguidasWishlist.length}
                   </span>
@@ -1747,6 +1979,7 @@ export const VisorNotas: React.FC = () => {
                       onEditar={handleEditar}
                       onEliminar={handleEliminarNota}
                       onConvertirEnGasto={handleAbrirConvertirGasto}
+                      onAbrirLightbox={handleAbrirLightbox}
                     />
                   ))}
                 </div>
@@ -1836,6 +2069,18 @@ export const VisorNotas: React.FC = () => {
           setNotaEnEdicion(null);
         }}
       />
+
+      {/* Lightbox Único Compartido (lazy-loaded bajo demanda) */}
+      {lightboxState !== null && (
+        <Suspense fallback={null}>
+          <LightboxAdjuntoModal
+            isOpen={true}
+            adjuntos={lightboxState.adjuntos}
+            indiceInicial={lightboxState.indice}
+            onClose={() => setLightboxState(null)}
+          />
+        </Suspense>
+      )}
 
       {/* Modal Declarativo de Creación de Cuadernos */}
       <ModalCrearCuaderno

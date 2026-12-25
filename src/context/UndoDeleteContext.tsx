@@ -25,6 +25,8 @@ export interface PendingDelete {
   timeoutId: number;
   tiempoRestanteMs: number;
   creadoEn: number;
+  pausado?: boolean;
+  onDeshacer?: () => void;
   idsSecundarios?: string[];
 }
 
@@ -35,6 +37,7 @@ export interface ProgramarEliminacionParams {
   tipo: TipoEntidadUndo;
   commit: () => Promise<void>;
   duracionMs?: number;
+  onDeshacer?: () => void;
   idsSecundarios?: string[];
 }
 
@@ -81,11 +84,20 @@ export class UndoDeleteManager {
 
   getHiddenIdsSet(): Set<string> {
     const set = new Set<string>();
+    const agregarVariantes = (rawId: string) => {
+      if (!rawId) return;
+      set.add(rawId);
+      const trimmed = String(rawId).trim();
+      if (trimmed) {
+        set.add(trimmed);
+        set.add(trimmed.toUpperCase());
+      }
+    };
     this.pendingMap.forEach((item) => {
-      set.add(item.id);
+      agregarVariantes(item.id);
       if (item.idsSecundarios) {
         item.idsSecundarios.forEach((secId) => {
-          if (secId) set.add(secId);
+          if (secId) agregarVariantes(secId);
         });
       }
     });
@@ -190,6 +202,8 @@ export class UndoDeleteManager {
       timeoutId,
       tiempoRestanteMs: duracionMs,
       creadoEn: Date.now(),
+      pausado: false,
+      onDeshacer: params.onDeshacer,
       idsSecundarios: idsSecundarios ? idsSecundarios.filter(Boolean) : []
     };
 
@@ -205,21 +219,24 @@ export class UndoDeleteManager {
     clearTimeout(item.timeoutId);
     this.pendingMap.delete(key);
     this.notify();
+    item.onDeshacer?.();
     return true;
   }
 
   pausar(key: string): void {
     const item = this.pendingMap.get(key);
-    if (!item) return;
+    if (!item || item.pausado) return;
     clearTimeout(item.timeoutId);
     const transcurrido = Date.now() - item.creadoEn;
     item.tiempoRestanteMs = Math.max(500, item.tiempoRestanteMs - transcurrido);
+    item.pausado = true;
   }
 
   reanudar(key: string): void {
     const item = this.pendingMap.get(key);
     if (!item) return;
     clearTimeout(item.timeoutId);
+    item.pausado = false;
     item.creadoEn = Date.now();
     item.timeoutId = (setTimeout(async () => {
       this.pendingMap.delete(key);
@@ -248,10 +265,12 @@ export class UndoDeleteManager {
   async flushTodos(): Promise<void> {
     const pendientes = Array.from(this.pendingMap.values());
     this.pendingMap.clear();
+    for (const item of pendientes) {
+      clearTimeout(item.timeoutId);
+    }
     this.notify();
 
     for (const item of pendientes) {
-      clearTimeout(item.timeoutId);
       try {
         await item.commit();
       } catch (err) {
@@ -328,10 +347,14 @@ export const UndoDeleteProvider: React.FC<{
   const estaOculto = useCallback(
     (id: string | undefined | null) => {
       if (!id) return false;
-      const cleanId = String(id).trim().toUpperCase();
-      return hiddenIdsSet.has(id) || hiddenIdsSet.has(cleanId) || manager.estaOculto(id);
+      const trimmed = String(id).trim();
+      return (
+        hiddenIdsSet.has(id) ||
+        hiddenIdsSet.has(trimmed) ||
+        hiddenIdsSet.has(trimmed.toUpperCase())
+      );
     },
-    [manager, hiddenIdsSet]
+    [hiddenIdsSet]
   );
 
   const flushTodos = useCallback(async () => {

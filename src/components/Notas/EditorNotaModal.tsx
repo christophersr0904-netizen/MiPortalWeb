@@ -15,7 +15,18 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import { db, obtenerConfiguracion } from '../../db/db';
-import type { NotaRecord, ChecklistItem, WishlistMeta, VinculoEntidad, AdjuntoDrive } from '../../types';
+import type {
+  NotaRecord,
+  ChecklistItem,
+  WishlistMeta,
+  VinculoEntidad,
+  AdjuntoDrive,
+  CuentaFinancieraRecord,
+  GastoRecord,
+  IngresoRecord,
+  TransferenciaFinancieraRecord,
+  CuotaRecord
+} from '../../types';
 import { crearNota, actualizarNota } from '../../services/notasService';
 import { syncManager } from '../../services/syncManager';
 import {
@@ -144,25 +155,59 @@ interface SnapshotBorradorNota {
   adjuntos: AdjuntoDrive[];
 }
 
-function serializarSnapshotBorrador(s: SnapshotBorradorNota): string {
-  return JSON.stringify({
-    t: s.titulo,
-    c: s.contenidoMarkdown,
-    b: s.blockNombre,
-    col: s.colorTema,
-    f: s.esFijada,
-    tags: s.etiquetasLista,
-    chk: s.checklists,
-    mw: s.mostrarWishlist,
-    ce: s.costoEstimado,
-    mr: s.montoRealGastado,
-    mon: s.moneda,
-    pri: s.prioridad,
-    url: s.urlReferencia,
-    tie: s.tienda,
-    enl: s.enlacesEntidades,
-    adj: s.adjuntos.map((a) => a.id)
-  });
+const EMPTY_NOTAS_BACKLINKS: NotaRecord[] = [];
+const EMPTY_CUENTAS_LIQ: CuentaFinancieraRecord[] = [];
+const EMPTY_GASTOS_LIQ: GastoRecord[] = [];
+const EMPTY_INGRESOS_LIQ: IngresoRecord[] = [];
+const EMPTY_TRANSF_LIQ: TransferenciaFinancieraRecord[] = [];
+const EMPTY_CUOTAS_LIQ: CuotaRecord[] = [];
+
+function snapshotsBorradorSonIguales(a: SnapshotBorradorNota | null, b: SnapshotBorradorNota): boolean {
+  if (!a) return true;
+  if (
+    a.titulo !== b.titulo ||
+    a.contenidoMarkdown !== b.contenidoMarkdown ||
+    a.blockNombre !== b.blockNombre ||
+    a.colorTema !== b.colorTema ||
+    a.esFijada !== b.esFijada ||
+    a.mostrarWishlist !== b.mostrarWishlist ||
+    a.costoEstimado !== b.costoEstimado ||
+    a.montoRealGastado !== b.montoRealGastado ||
+    a.moneda !== b.moneda ||
+    a.prioridad !== b.prioridad ||
+    a.urlReferencia !== b.urlReferencia ||
+    a.tienda !== b.tienda
+  ) {
+    return false;
+  }
+  if (a.etiquetasLista.length !== b.etiquetasLista.length) return false;
+  for (let i = 0; i < a.etiquetasLista.length; i++) {
+    if (a.etiquetasLista[i] !== b.etiquetasLista[i]) return false;
+  }
+  if (a.checklists.length !== b.checklists.length) return false;
+  for (let i = 0; i < a.checklists.length; i++) {
+    if (
+      a.checklists[i].id !== b.checklists[i].id ||
+      a.checklists[i].texto !== b.checklists[i].texto ||
+      a.checklists[i].completado !== b.checklists[i].completado
+    ) {
+      return false;
+    }
+  }
+  if (a.enlacesEntidades.length !== b.enlacesEntidades.length) return false;
+  for (let i = 0; i < a.enlacesEntidades.length; i++) {
+    if (
+      a.enlacesEntidades[i].codigo !== b.enlacesEntidades[i].codigo ||
+      a.enlacesEntidades[i].tipo !== b.enlacesEntidades[i].tipo
+    ) {
+      return false;
+    }
+  }
+  if (a.adjuntos.length !== b.adjuntos.length) return false;
+  for (let i = 0; i < a.adjuntos.length; i++) {
+    if (a.adjuntos[i].id !== b.adjuntos[i].id) return false;
+  }
+  return true;
 }
 
 export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
@@ -236,18 +281,28 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
 
   // Backlinks Nota ↔ Nota
   const todasLasNotasBacklinks = useLiveQuery(
-    async () => (isOpen && nota?.codigo_legado ? await db.notas.toArray() : []),
-    [isOpen, nota?.codigo_legado]
-  ) ?? [];
+    async () => (isOpen && nota?.codigo_legado ? await db.notas.toArray() : EMPTY_NOTAS_BACKLINKS),
+    [isOpen, nota?.codigo_legado],
+    EMPTY_NOTAS_BACKLINKS
+  ) ?? EMPTY_NOTAS_BACKLINKS;
 
   const backlinksNota = useMemo(
     () => calcularBacklinksDeNota(nota?.codigo_legado || '', todasLasNotasBacklinks),
     [nota?.codigo_legado, todasLasNotasBacklinks]
   );
 
-  // Carga ligera del catálogo multi-entidad solo cuando el menú @ está activo
+  // Caché de sesión del catálogo multi-entidad @ (se invalida al cerrar el modal)
+  const catalogoMencionesCargadoRef = useRef(false);
+
   useEffect(() => {
-    if (!isOpen || !mencionActiva) return;
+    if (!isOpen) {
+      catalogoMencionesCargadoRef.current = false;
+    }
+  }, [isOpen]);
+
+  // Carga ligera del catálogo multi-entidad solo la primera vez que @ se activa en la sesión
+  useEffect(() => {
+    if (!isOpen || !mencionActiva || catalogoMencionesCargadoRef.current) return;
     let cancelado = false;
     (async () => {
       try {
@@ -273,6 +328,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
           db.notas.toArray()
         ]);
         if (cancelado) return;
+        catalogoMencionesCargadoRef.current = true;
         const lista: VinculoEntidad[] = [
           ...proyectos.map((p) => ({
             tipo: 'PROYECTO' as const,
@@ -413,54 +469,64 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
     [titulo, contenidoMarkdown, iniciarIaStream]
   );
 
+  const confirmandoTareasIaRef = useRef(false);
+  const guardandoNotaRef = useRef(false);
+
   const handleConfirmarTareasIa = useCallback(async () => {
+    if (confirmandoTareasIaRef.current) return;
     const seleccionadas = tareasSugeridasIa.filter((t) => t.seleccionada && t.titulo.trim());
     if (seleccionadas.length === 0) {
       setTareasSugeridasIa([]);
       return;
     }
-    const nowIso = new Date().toISOString();
-    const mapaPrioridad: Record<TareaExtraidaIA['prioridad'], '01_P1_Alta' | '02_P2_Media' | '03_P3_Baja'> = {
-      P1: '01_P1_Alta',
-      P2: '02_P2_Media',
-      P3: '03_P3_Baja',
-      P4: '03_P3_Baja'
-    };
+    confirmandoTareasIaRef.current = true;
+    try {
+      const nowIso = new Date().toISOString();
+      const mapaPrioridad: Record<TareaExtraidaIA['prioridad'], '01_P1_Alta' | '02_P2_Media' | '03_P3_Baja'> = {
+        P1: '01_P1_Alta',
+        P2: '02_P2_Media',
+        P3: '03_P3_Baja',
+        P4: '03_P3_Baja'
+      };
 
-    let nuevosEnlaces = [...enlacesEntidades];
-    for (const t of seleccionadas) {
-      const codigoTar = await generarCodigoCorrelativoSeguro(db.tareas, 'TAR', 3);
-      const idTar = generateSafeUUID();
-      await db.tareas.put({
-        id: idTar,
-        user_id: '00000000-0000-0000-0000-000000000001',
-        codigo_legado: codigoTar,
-        proyecto_id: '',
-        proyecto_codigo: '',
-        hito_id: '',
-        hito_codigo: '',
-        nombre_tarea_actividad: t.titulo.trim(),
-        prioridad_eisenhower: mapaPrioridad[t.prioridad],
-        estado_tarea: '02_Por_Hacer',
-        horas_estimadas: 1,
-        horas_reales: 0,
-        fecha_programada: t.fecha_sugerida || '',
-        notas_impedimentos: nota?.codigo_legado ? `Extraída desde ${nota.codigo_legado}` : 'Extraída desde Nota',
-        updated_at: nowIso,
-        sync_status: 'pending'
-      });
-      nuevosEnlaces = fusionarEnlaceSinDuplicados(nuevosEnlaces, {
-        tipo: 'TAREA',
-        codigo: codigoTar,
-        titulo: t.titulo.trim(),
-        id_entidad: idTar
-      });
+      let nuevosEnlaces = [...enlacesEntidades];
+      for (const t of seleccionadas) {
+        const codigoTar = await generarCodigoCorrelativoSeguro(db.tareas, 'TAR', 3);
+        const idTar = generateSafeUUID();
+        await db.tareas.put({
+          id: idTar,
+          user_id: '00000000-0000-0000-0000-000000000001',
+          codigo_legado: codigoTar,
+          proyecto_id: '',
+          proyecto_codigo: '',
+          hito_id: '',
+          hito_codigo: '',
+          nombre_tarea_actividad: t.titulo.trim(),
+          prioridad_eisenhower: mapaPrioridad[t.prioridad],
+          estado_tarea: '02_Por_Hacer',
+          horas_estimadas: 1,
+          horas_reales: 0,
+          fecha_programada: t.fecha_sugerida || '',
+          notas_impedimentos: nota?.codigo_legado ? `Extraída desde ${nota.codigo_legado}` : 'Extraída desde Nota',
+          version: 1,
+          updated_at: nowIso,
+          sync_status: 'pending'
+        });
+        nuevosEnlaces = fusionarEnlaceSinDuplicados(nuevosEnlaces, {
+          tipo: 'TAREA',
+          codigo: codigoTar,
+          titulo: t.titulo.trim(),
+          id_entidad: idTar
+        });
+      }
+
+      setEnlacesEntidades(nuevosEnlaces);
+      setTareasSugeridasIa([]);
+      toastCobalt.exito(`${seleccionadas.length} tarea(s) creadas y vinculadas`);
+      void syncManager.syncPendingRecords().catch(() => {});
+    } finally {
+      confirmandoTareasIaRef.current = false;
     }
-
-    setEnlacesEntidades(nuevosEnlaces);
-    setTareasSugeridasIa([]);
-    toastCobalt.exito(`${seleccionadas.length} tarea(s) creadas y vinculadas`);
-    void syncManager.syncPendingRecords().catch(() => {});
   }, [tareasSugeridasIa, enlacesEntidades, nota?.codigo_legado]);
 
   const handleSeleccionarMencion = useCallback(
@@ -540,9 +606,43 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
 
   // Estado del portapapeles
   const [copiado, setCopiado] = useState(false);
+  const copiadoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [confirmAccionDestructiva, setConfirmAccionDestructiva] = useState<string | null>(null);
+  const confirmDestructivaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Protección de borradores (isDirty + confirmación inline Cobalt)
-  const [snapshotInicial, setSnapshotInicial] = useState('');
+  const solicitarConfirmacionDestructiva = useCallback((clave: string, accion: () => void) => {
+    if (confirmAccionDestructiva !== clave) {
+      setConfirmAccionDestructiva(clave);
+      if (confirmDestructivaTimerRef.current) clearTimeout(confirmDestructivaTimerRef.current);
+      confirmDestructivaTimerRef.current = setTimeout(() => {
+        setConfirmAccionDestructiva(null);
+        confirmDestructivaTimerRef.current = null;
+      }, 4000);
+      return;
+    }
+    if (confirmDestructivaTimerRef.current) {
+      clearTimeout(confirmDestructivaTimerRef.current);
+      confirmDestructivaTimerRef.current = null;
+    }
+    setConfirmAccionDestructiva(null);
+    accion();
+  }, [confirmAccionDestructiva]);
+
+  useEffect(() => {
+    return () => {
+      if (copiadoTimerRef.current) {
+        clearTimeout(copiadoTimerRef.current);
+        copiadoTimerRef.current = null;
+      }
+      if (confirmDestructivaTimerRef.current) {
+        clearTimeout(confirmDestructivaTimerRef.current);
+        confirmDestructivaTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Protección de borradores (isDirty sin JSON.stringify en cada tecla + confirmación inline Cobalt)
+  const [snapshotInicialObj, setSnapshotInicialObj] = useState<SnapshotBorradorNota | null>(null);
   const [confirmandoDescarte, setConfirmandoDescarte] = useState(false);
 
   // Fase 3: Checklists táctiles, Plantillas 1-toque, Dictado continuo y Liquidez Wishlist
@@ -556,25 +656,30 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
   // Lectura read-only de cuentas y movimientos para Referencia de Liquidez Wishlist
   const consultarFinanzasWishlist = isOpen && (mostrarWishlist || costoEstimado > 0);
   const cuentasLiquidez = useLiveQuery(
-    async () => (consultarFinanzasWishlist ? await db.cuentas_financieras.toArray() : []),
-    [consultarFinanzasWishlist]
-  ) ?? [];
+    async () => (consultarFinanzasWishlist ? await db.cuentas_financieras.toArray() : EMPTY_CUENTAS_LIQ),
+    [consultarFinanzasWishlist],
+    EMPTY_CUENTAS_LIQ
+  ) ?? EMPTY_CUENTAS_LIQ;
   const gastosLiquidez = useLiveQuery(
-    async () => (consultarFinanzasWishlist ? await db.gastos.toArray() : []),
-    [consultarFinanzasWishlist]
-  ) ?? [];
+    async () => (consultarFinanzasWishlist ? await db.gastos.toArray() : EMPTY_GASTOS_LIQ),
+    [consultarFinanzasWishlist],
+    EMPTY_GASTOS_LIQ
+  ) ?? EMPTY_GASTOS_LIQ;
   const ingresosLiquidez = useLiveQuery(
-    async () => (consultarFinanzasWishlist ? await db.ingresos.toArray() : []),
-    [consultarFinanzasWishlist]
-  ) ?? [];
+    async () => (consultarFinanzasWishlist ? await db.ingresos.toArray() : EMPTY_INGRESOS_LIQ),
+    [consultarFinanzasWishlist],
+    EMPTY_INGRESOS_LIQ
+  ) ?? EMPTY_INGRESOS_LIQ;
   const transferenciasLiquidez = useLiveQuery(
-    async () => (consultarFinanzasWishlist ? await db.transferencias_financieras.toArray() : []),
-    [consultarFinanzasWishlist]
-  ) ?? [];
+    async () => (consultarFinanzasWishlist ? await db.transferencias_financieras.toArray() : EMPTY_TRANSF_LIQ),
+    [consultarFinanzasWishlist],
+    EMPTY_TRANSF_LIQ
+  ) ?? EMPTY_TRANSF_LIQ;
   const cuotasLiquidez = useLiveQuery(
-    async () => (consultarFinanzasWishlist ? await db.cuotas.toArray() : []),
-    [consultarFinanzasWishlist]
-  ) ?? [];
+    async () => (consultarFinanzasWishlist ? await db.cuotas.toArray() : EMPTY_CUOTAS_LIQ),
+    [consultarFinanzasWishlist],
+    EMPTY_CUOTAS_LIQ
+  ) ?? EMPTY_CUOTAS_LIQ;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -662,6 +767,12 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
       stopListening();
     }
   }, [isOpen, estaDictando, stopListening]);
+
+  useEffect(() => {
+    return () => {
+      stopListening();
+    };
+  }, [stopListening]);
 
   const handleToggleDictado = useCallback(
     (destino: 'MARKDOWN' | 'CHECKLIST') => {
@@ -836,26 +947,24 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
         setTienda('');
       }
 
-      setSnapshotInicial(
-        serializarSnapshotBorrador({
-          titulo: initTitulo,
-          contenidoMarkdown: initContenido,
-          blockNombre: initBlock,
-          colorTema: initColor,
-          esFijada: initFijada,
-          etiquetasLista: initEtiquetas,
-          checklists: initChecklists,
-          mostrarWishlist: initMostrarWishlist,
-          costoEstimado: initCosto,
-          montoRealGastado: initMontoReal,
-          moneda: initMoneda,
-          prioridad: initPrioridad,
-          urlReferencia: initUrl,
-          tienda: initTienda,
-          enlacesEntidades: initEnlaces,
-          adjuntos: initAdjuntos
-        })
-      );
+      setSnapshotInicialObj({
+        titulo: initTitulo,
+        contenidoMarkdown: initContenido,
+        blockNombre: initBlock,
+        colorTema: initColor,
+        esFijada: initFijada,
+        etiquetasLista: initEtiquetas,
+        checklists: initChecklists,
+        mostrarWishlist: initMostrarWishlist,
+        costoEstimado: initCosto,
+        montoRealGastado: initMontoReal,
+        moneda: initMoneda,
+        prioridad: initPrioridad,
+        urlReferencia: initUrl,
+        tienda: initTienda,
+        enlacesEntidades: initEnlaces,
+        adjuntos: initAdjuntos
+      });
     } else {
       const initBlock = initialBlock || '';
       setTitulo('');
@@ -877,26 +986,24 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
       setUrlReferencia('');
       setTienda('');
 
-      setSnapshotInicial(
-        serializarSnapshotBorrador({
-          titulo: '',
-          contenidoMarkdown: '',
-          blockNombre: initBlock,
-          colorTema: 'default',
-          esFijada: false,
-          etiquetasLista: [],
-          checklists: [],
-          mostrarWishlist: false,
-          costoEstimado: 0,
-          montoRealGastado: 0,
-          moneda: 'PEN',
-          prioridad: 'MEDIA',
-          urlReferencia: '',
-          tienda: '',
-          enlacesEntidades: [],
-          adjuntos: []
-        })
-      );
+      setSnapshotInicialObj({
+        titulo: '',
+        contenidoMarkdown: '',
+        blockNombre: initBlock,
+        colorTema: 'default',
+        esFijada: false,
+        etiquetasLista: [],
+        checklists: [],
+        mostrarWishlist: false,
+        costoEstimado: 0,
+        montoRealGastado: 0,
+        moneda: 'PEN',
+        prioridad: 'MEDIA',
+        urlReferencia: '',
+        tienda: '',
+        enlacesEntidades: [],
+        adjuntos: []
+      });
     }
     setIndiceLightbox(null);
     setMencionActiva(null);
@@ -917,9 +1024,9 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
     setSugerenciaActivaIdx(-1);
   }, [nota, isOpen, initialBlock]);
 
-  const snapshotActual = useMemo(
+  const isDirty = useMemo(
     () =>
-      serializarSnapshotBorrador({
+      !snapshotsBorradorSonIguales(snapshotInicialObj, {
         titulo,
         contenidoMarkdown,
         blockNombre,
@@ -938,6 +1045,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
         adjuntos
       }),
     [
+      snapshotInicialObj,
       titulo,
       contenidoMarkdown,
       blockNombre,
@@ -957,8 +1065,6 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
     ]
   );
 
-  const isDirty = snapshotInicial !== '' && snapshotActual !== snapshotInicial;
-
   const handleSolicitarCierre = useCallback(() => {
     if (isDirty) {
       setConfirmandoDescarte(true);
@@ -968,17 +1074,30 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
     onClose();
   }, [isDirty, onClose]);
 
-  // Listener para ESC global con cierre LIFO
+  // Listener para ESC global con cierre LIFO estricto
   useEffect(() => {
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
         if (modalVincularAbierto || indiceLightbox !== null) return;
         e.preventDefault();
         e.stopPropagation();
 
-        // Si hay algún dropdown Cobalt abierto, cerrar solo el dropdown
+        // 1. Cerrar autocompletado @ si está abierto
+        if (mencionActiva) {
+          setMencionActiva(null);
+          return;
+        }
+
+        // 2. Cerrar panel de tareas sugeridas IA si está visible
+        if (tareasSugeridasIa.length > 0) {
+          setTareasSugeridasIa([]);
+          return;
+        }
+
+        // 3. Si hay algún dropdown Cobalt abierto, cerrar solo el dropdown
         if (menuCuadernoAbierto || menuColorAbierto || menuMonedaAbierto || menuPrioridadAbierto || tagInputEnfocado) {
           setMenuCuadernoAbierto(false);
           setMenuColorAbierto(false);
@@ -1006,6 +1125,8 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
     isOpen,
     modalVincularAbierto,
     indiceLightbox,
+    mencionActiva,
+    tareasSugeridasIa.length,
     confirmandoDescarte,
     handleSolicitarCierre,
     menuCuadernoAbierto,
@@ -1040,7 +1161,11 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
     }
     setCopiado(true);
     toastCobalt.exito('Nota copiada al portapapeles');
-    setTimeout(() => setCopiado(false), 1500);
+    if (copiadoTimerRef.current) clearTimeout(copiadoTimerRef.current);
+    copiadoTimerRef.current = setTimeout(() => {
+      setCopiado(false);
+      copiadoTimerRef.current = null;
+    }, 1500);
   };
 
   // Inserción de Formato Markdown en Textarea
@@ -1207,58 +1332,64 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
   const handleGuardar = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
 
+    if (guardandoNotaRef.current) return;
     if (!titulo.trim() && !contenidoMarkdown.trim() && checklists.length === 0 && adjuntos.length === 0) {
       onClose();
       return;
     }
 
-    const blockAsignado = blockNombre.trim() || undefined;
+    guardandoNotaRef.current = true;
+    try {
+      const blockAsignado = blockNombre.trim() || undefined;
 
-    let wishlistPayload: WishlistMeta | undefined = undefined;
-    if (mostrarWishlist && (costoEstimado > 0 || urlReferencia.trim() || tienda.trim())) {
-      wishlistPayload = {
-        costoEstimado,
-        montoRealGastado,
-        moneda,
-        prioridad,
-        comprado: montoRealGastado > 0 && montoRealGastado >= costoEstimado,
-        urlReferencia: urlReferencia.trim() || undefined,
-        tienda: tienda.trim() || undefined,
-        estado: montoRealGastado >= costoEstimado && costoEstimado > 0 ? 'CONSEGUIDO' : 'DESEADO'
-      };
+      let wishlistPayload: WishlistMeta | undefined = undefined;
+      if (mostrarWishlist && (costoEstimado > 0 || urlReferencia.trim() || tienda.trim())) {
+        wishlistPayload = {
+          costoEstimado,
+          montoRealGastado,
+          moneda,
+          prioridad,
+          comprado: montoRealGastado > 0 && montoRealGastado >= costoEstimado,
+          urlReferencia: urlReferencia.trim() || undefined,
+          tienda: tienda.trim() || undefined,
+          estado: montoRealGastado >= costoEstimado && costoEstimado > 0 ? 'CONSEGUIDO' : 'DESEADO'
+        };
+      }
+
+      if (nota) {
+        await actualizarNota(nota.id, {
+          titulo: titulo.trim() || 'Nota sin título',
+          contenido_markdown: contenidoMarkdown,
+          block_nombre: blockAsignado,
+          color_tema: colorTema,
+          es_fijada: esFijada,
+          etiquetas: etiquetasLista,
+          checklists_json: checklists,
+          wishlist_json: wishlistPayload,
+          adjuntos_drive_json: adjuntos,
+          enlaces_entidades_json: enlacesEntidades,
+          version: (nota.version || 1) + 1
+        });
+      } else {
+        await crearNota({
+          titulo: titulo.trim() || 'Nueva Nota',
+          contenido_markdown: contenidoMarkdown,
+          tipo_nota: 'MODULAR',
+          block_nombre: blockAsignado,
+          color_tema: colorTema,
+          es_fijada: esFijada,
+          checklists_json: checklists,
+          wishlist_json: wishlistPayload,
+          adjuntos_drive_json: adjuntos,
+          enlaces_entidades_json: enlacesEntidades,
+          etiquetas: etiquetasLista
+        });
+      }
+
+      onClose();
+    } finally {
+      guardandoNotaRef.current = false;
     }
-
-    if (nota) {
-      await actualizarNota(nota.id, {
-        titulo: titulo.trim() || 'Nota sin título',
-        contenido_markdown: contenidoMarkdown,
-        block_nombre: blockAsignado,
-        color_tema: colorTema,
-        es_fijada: esFijada,
-        etiquetas: etiquetasLista,
-        checklists_json: checklists,
-        wishlist_json: wishlistPayload,
-        adjuntos_drive_json: adjuntos,
-        enlaces_entidades_json: enlacesEntidades,
-        version: (nota.version || 1) + 1
-      });
-    } else {
-      await crearNota({
-        titulo: titulo.trim() || 'Nueva Nota',
-        contenido_markdown: contenidoMarkdown,
-        tipo_nota: 'MODULAR',
-        block_nombre: blockAsignado,
-        color_tema: colorTema,
-        es_fijada: esFijada,
-        checklists_json: checklists,
-        wishlist_json: wishlistPayload,
-        adjuntos_drive_json: adjuntos,
-        enlaces_entidades_json: enlacesEntidades,
-        etiquetas: etiquetasLista
-      });
-    }
-
-    onClose();
   };
 
   // Cuadernos filtrados para el selector Cobalt
@@ -1283,23 +1414,27 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
       id="modal-editor-nota-backdrop"
       ariaLabel="Editor de Nota"
       backdropClassName="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-sm"
-      cardClassName="portal-surface w-full max-w-4xl max-h-[92dvh] h-[90dvh] sm:h-auto sm:max-h-[88dvh] sm:min-h-[540px] rounded-t-3xl sm:rounded-2xl bg-[#0D1526]/95 border border-slate-800/80 shadow-2xl overflow-hidden flex flex-col"
+      cardClassName="portal-surface w-full max-w-4xl max-h-[92dvh] h-[90dvh] sm:h-auto sm:max-h-[88dvh] sm:min-h-[540px] rounded-t-3xl sm:rounded-2xl bg-[#0D1526]/95 border border-slate-800/80 shadow-cobalt-3 overflow-hidden flex flex-col"
       portalSiblings={
         <>
-          <ModalVincularEntidades
-            isOpen={modalVincularAbierto}
-            onClose={() => setModalVincularAbierto(false)}
-            enlacesActuales={enlacesEntidades}
-            onGuardarEnlaces={(nuevos) => setEnlacesEntidades(nuevos)}
-            notaId={nota?.id}
-          />
-          <LightboxAdjuntoModal
-            isOpen={indiceLightbox !== null}
-            adjuntos={adjuntos}
-            indiceInicial={indiceLightbox ?? 0}
-            onClose={() => setIndiceLightbox(null)}
-            onEliminar={handleEliminarAdjunto}
-          />
+          {modalVincularAbierto && (
+            <ModalVincularEntidades
+              isOpen={modalVincularAbierto}
+              onClose={() => setModalVincularAbierto(false)}
+              enlacesActuales={enlacesEntidades}
+              onGuardarEnlaces={(nuevos) => setEnlacesEntidades(nuevos)}
+              notaId={nota?.id}
+            />
+          )}
+          {indiceLightbox !== null && (
+            <LightboxAdjuntoModal
+              isOpen={indiceLightbox !== null}
+              adjuntos={adjuntos}
+              indiceInicial={indiceLightbox ?? 0}
+              onClose={() => setIndiceLightbox(null)}
+              onEliminar={handleEliminarAdjunto}
+            />
+          )}
         </>
       }
     >
@@ -1346,7 +1481,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                   </button>
 
                   {menuCuadernoAbierto && (
-                    <div className="fixed inset-x-4 bottom-4 md:absolute md:inset-x-auto md:bottom-auto md:top-[calc(100%+6px)] md:left-0 z-[220] md:w-64 max-w-[calc(100vw-32px)] p-2 rounded-xl bg-[#0B1221]/95 border border-white/[0.08] shadow-2xl shadow-black/60 flex flex-col gap-1 motion-ios-popover">
+                    <div className="fixed inset-x-4 bottom-4 md:absolute md:inset-x-auto md:bottom-auto md:top-[calc(100%+6px)] md:left-0 z-[220] md:w-64 max-w-[calc(100vw-32px)] p-2 rounded-xl bg-[#0D1526] border border-white/[0.08] shadow-cobalt-3 flex flex-col gap-1 motion-ios-popover">
                       <div className="p-1">
                         <input
                           type="text"
@@ -1441,7 +1576,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                   </button>
 
                   {menuColorAbierto && (
-                    <div className="fixed inset-x-4 bottom-4 md:absolute md:inset-x-auto md:bottom-auto md:top-[calc(100%+6px)] md:left-0 z-[220] md:w-60 max-w-[calc(100vw-32px)] p-2.5 rounded-xl bg-[#0B1221]/95 border border-white/[0.08] shadow-2xl shadow-black/60 space-y-2.5 motion-ios-popover">
+                    <div className="fixed inset-x-4 bottom-4 md:absolute md:inset-x-auto md:bottom-auto md:top-[calc(100%+6px)] md:left-0 z-[220] md:w-60 max-w-[calc(100vw-32px)] p-2.5 rounded-xl bg-[#0D1526] border border-white/[0.08] shadow-cobalt-3 space-y-2.5 motion-ios-popover">
                       <div className="grid grid-cols-6 gap-1.5">
                         {PALETA_COLORES_CANONICA.map((col) => (
                           <button
@@ -1586,7 +1721,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                   <button
                     type="button"
                     onClick={() => insertarFormatoMarkdown('bold')}
-                    className="h-7 w-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+                    className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-7 sm:w-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 flex items-center justify-center transition cursor-pointer"
                     title="Negrita (**texto**)"
                     aria-label="Negrita"
                   >
@@ -1595,7 +1730,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                   <button
                     type="button"
                     onClick={() => insertarFormatoMarkdown('italic')}
-                    className="h-7 w-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+                    className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-7 sm:w-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 flex items-center justify-center transition cursor-pointer"
                     title="Cursiva (*texto*)"
                     aria-label="Cursiva"
                   >
@@ -1604,7 +1739,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                   <button
                     type="button"
                     onClick={() => insertarFormatoMarkdown('code')}
-                    className="h-7 w-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+                    className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-7 sm:w-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 flex items-center justify-center transition cursor-pointer"
                     title="Código en línea (`código`)"
                     aria-label="Código"
                   >
@@ -1613,7 +1748,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                   <button
                     type="button"
                     onClick={() => insertarFormatoMarkdown('list')}
-                    className="h-7 w-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+                    className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-7 sm:w-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 flex items-center justify-center transition cursor-pointer"
                     title="Lista con viñetas (- ítem)"
                     aria-label="Lista"
                   >
@@ -1623,7 +1758,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                   <button
                     type="button"
                     onClick={handleInsertarArrobaBoton}
-                    className="h-7 w-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
+                    className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-7 sm:w-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 flex items-center justify-center transition cursor-pointer"
                     title="Mencionar y vincular entidad (@)"
                     aria-label="Mencionar entidad con arroba"
                   >
@@ -1717,7 +1852,8 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setModoPreview((prev) => !prev)}
-                    className={`h-6 px-2 rounded-lg text-[11px] font-medium transition cursor-pointer inline-flex items-center gap-1 border ${
+                    aria-label={modoPreview ? 'Volver al editor' : 'Vista previa Markdown'}
+                    className={`min-h-[36px] sm:min-h-0 sm:h-6 px-2.5 sm:px-2 rounded-lg text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition cursor-pointer inline-flex items-center gap-1 border ${
                       modoPreview
                         ? 'bg-sky-500/15 text-sky-200 border-sky-500/30'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border-transparent'
@@ -2028,7 +2164,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                       {mencionActiva && (
                         <div
                           id="popover-autocompletado-menciones"
-                          className="fixed inset-x-4 bottom-20 md:absolute md:inset-x-3 md:bottom-auto md:top-full md:mt-1.5 z-[240] max-h-56 overflow-y-auto custom-scrollbar rounded-xl bg-[#0B1221]/95 border border-sky-500/35 shadow-2xl p-1.5 space-y-0.5"
+                          className="fixed inset-x-4 bottom-20 md:absolute md:inset-x-3 md:bottom-auto md:top-full md:mt-1.5 z-[240] max-h-56 overflow-y-auto custom-scrollbar rounded-xl bg-[#0D1526] border border-sky-500/35 shadow-cobalt-3 p-1.5 space-y-0.5"
                         >
                           <div className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center justify-between">
                             <span>Vincular entidad (@{mencionActiva.query})</span>
@@ -2079,9 +2215,12 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                           components={{
                             a: ({ href, children }) => {
                               const safeHref = sanitizarUrlExterna(href || '');
+                              if (!safeHref) {
+                                return <span className="text-slate-400 underline decoration-dotted">{children}</span>;
+                              }
                               return (
                                 <a
-                                  href={safeHref || '#'}
+                                  href={safeHref}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="text-sky-400 hover:text-sky-300 underline"
@@ -2149,12 +2288,22 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                             )}
                             <button
                               type="button"
-                              onClick={() => handleEliminarAdjunto(adj.id)}
-                              className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-slate-900 border border-slate-700 text-slate-300 hover:text-rose-300 hover:border-rose-500/50 flex items-center justify-center shadow cursor-pointer"
-                              title={`Quitar ${adj.nombre}`}
-                              aria-label={`Quitar ${adj.nombre}`}
+                              onClick={() =>
+                                solicitarConfirmacionDestructiva(`adj:${adj.id}`, () => handleEliminarAdjunto(adj.id))
+                              }
+                              className={`absolute -top-2 -right-2 min-h-[28px] min-w-[28px] px-1 rounded-full border flex items-center justify-center shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 cursor-pointer transition ${
+                                confirmAccionDestructiva === `adj:${adj.id}`
+                                  ? 'bg-rose-600 border-rose-400 text-white text-[10px] font-bold'
+                                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-rose-300 hover:border-rose-500/50'
+                              }`}
+                              title={confirmAccionDestructiva === `adj:${adj.id}` ? 'Confirmar eliminación' : `Quitar ${adj.nombre}`}
+                              aria-label={confirmAccionDestructiva === `adj:${adj.id}` ? `Confirmar quitar ${adj.nombre}` : `Quitar ${adj.nombre}`}
                             >
-                              <X className="w-3 h-3" strokeWidth={2} />
+                              {confirmAccionDestructiva === `adj:${adj.id}` ? (
+                                <span>OK</span>
+                              ) : (
+                                <X className="w-3 h-3" strokeWidth={2} />
+                              )}
                             </button>
                           </div>
                         );
@@ -2199,12 +2348,25 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={handleLimpiarChecklistCompletados}
-                                className="h-7 px-2 rounded-lg text-[11px] text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 inline-flex items-center gap-1 transition cursor-pointer"
+                                onClick={() =>
+                                  solicitarConfirmacionDestructiva(
+                                    'checklist-completados',
+                                    handleLimpiarChecklistCompletados
+                                  )
+                                }
+                                className={`min-h-[36px] sm:min-h-0 sm:h-7 px-2 rounded-lg text-[11px] inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition cursor-pointer ${
+                                  confirmAccionDestructiva === 'checklist-completados'
+                                    ? 'bg-rose-500/20 text-rose-200 border border-rose-500/40 font-semibold'
+                                    : 'text-slate-400 hover:text-rose-300 hover:bg-rose-500/10'
+                                }`}
                                 title="Eliminar todos los ítems completados"
                               >
                                 <Trash2 className="w-3 h-3" strokeWidth={1.75} />
-                                <span>Limpiar completados</span>
+                                <span>
+                                  {confirmAccionDestructiva === 'checklist-completados'
+                                    ? '¿Confirmar limpieza?'
+                                    : 'Limpiar completados'}
+                                </span>
                               </button>
                             </>
                           )}
@@ -2325,17 +2487,8 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                             }
                           }}
                           placeholder="Agregar paso... (Enter)"
-                          className="flex-1 min-h-[36px] md:min-h-[26px] bg-transparent border-0 outline-none text-xs text-slate-200 placeholder:text-slate-500 focus:ring-0 py-0.5 font-sans"
+                          className="flex-1 min-h-[36px] md:min-h-[26px] bg-transparent border-0 outline-none text-base sm:text-xs text-slate-200 placeholder:text-slate-400 focus:ring-0 py-0.5 font-sans"
                         />
-                        <button
-                    type="button"
-                    onClick={handleInsertarArrobaBoton}
-                    className="h-7 w-7 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] flex items-center justify-center transition cursor-pointer"
-                    title="Mencionar y vincular entidad (@)"
-                    aria-label="Mencionar entidad con arroba"
-                  >
-                    <AtSign className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  </button>
 
                   {vozSoportada && (
                           <button
@@ -2388,7 +2541,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                           </button>
 
                           {menuMonedaAbierto && (
-                            <div className="absolute bottom-[calc(100%+6px)] top-auto left-0 z-[150] p-1 rounded-xl bg-[#0B1221]/95 border border-white/[0.08] shadow-2xl flex flex-col gap-0.5 motion-ios-popover">
+                            <div className="absolute bottom-[calc(100%+6px)] top-auto left-0 z-[150] p-1 rounded-xl bg-[#0D1526] border border-white/[0.08] shadow-cobalt-3 flex flex-col gap-0.5 motion-ios-popover">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2429,9 +2582,15 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                           step="0.01"
                           min="0"
                           value={costoEstimado || ''}
-                          onChange={(e) => setCostoEstimado(parseFloat(e.target.value) || 0)}
+                          onKeyDown={(e) => {
+                            if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                          }}
+                          onChange={(e) => {
+                            const n = parseFloat(e.target.value);
+                            setCostoEstimado(Number.isFinite(n) && n >= 0 ? n : 0);
+                          }}
                           placeholder="Estimado"
-                          className="w-28 h-7 bg-[#0D1526]/90 border border-slate-800/80 rounded-lg px-2 font-mono text-xs text-slate-100 tabular-nums focus:outline-none focus:border-violet-500/60 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          className="w-28 min-h-[36px] sm:min-h-0 sm:h-7 bg-[#0D1526]/90 border border-slate-800/80 rounded-lg px-2 font-mono text-base sm:text-xs text-slate-100 tabular-nums focus:outline-none focus:border-violet-500/60 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           title="Costo Estimado"
                         />
 
@@ -2441,9 +2600,15 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                           step="0.01"
                           min="0"
                           value={montoRealGastado || ''}
-                          onChange={(e) => setMontoRealGastado(parseFloat(e.target.value) || 0)}
+                          onKeyDown={(e) => {
+                            if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                          }}
+                          onChange={(e) => {
+                            const n = parseFloat(e.target.value);
+                            setMontoRealGastado(Number.isFinite(n) && n >= 0 ? n : 0);
+                          }}
                           placeholder="Gastado"
-                          className="w-28 h-7 bg-[#0D1526]/90 border border-slate-800/80 rounded-lg px-2 font-mono text-xs text-slate-100 tabular-nums focus:outline-none focus:border-violet-500/60 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          className="w-28 min-h-[36px] sm:min-h-0 sm:h-7 bg-[#0D1526]/90 border border-slate-800/80 rounded-lg px-2 font-mono text-base sm:text-xs text-slate-100 tabular-nums focus:outline-none focus:border-violet-500/60 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           title="Gasto Real Acumulado"
                         />
 
@@ -2468,7 +2633,7 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                           </button>
 
                           {menuPrioridadAbierto && (
-                            <div className="absolute bottom-[calc(100%+6px)] top-auto left-0 z-[150] p-1 rounded-xl bg-[#0B1221]/95 border border-white/[0.08] shadow-2xl flex flex-col gap-0.5 motion-ios-popover">
+                            <div className="absolute bottom-[calc(100%+6px)] top-auto left-0 z-[150] p-1 rounded-xl bg-[#0D1526] border border-white/[0.08] shadow-cobalt-3 flex flex-col gap-0.5 motion-ios-popover">
                               {(
                                 [
                                   { id: 'ALTA', label: 'Alta', dot: 'bg-rose-400' },
@@ -2515,22 +2680,29 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                           <span className="text-[11px]">Enlace/Tienda</span>
                         </button>
 
-                        {/* Botón X discreto para limpiar/ocultar Wishlist */}
+                        {/* Botón X con confirmación 2 toques para limpiar/ocultar Wishlist */}
                         <button
                           type="button"
-                          onClick={() => {
-                            setMostrarWishlist(false);
-                            setCostoEstimado(0);
-                            setMontoRealGastado(0);
-                            setUrlReferencia('');
-                            setTienda('');
-                            setMostrarDetalleWishlist(false);
-                          }}
-                          className="ml-auto p-1 rounded-md text-slate-500 hover:text-rose-400 transition cursor-pointer"
-                          title="Quitar Wishlist"
-                          aria-label="Quitar Wishlist"
+                          onClick={() =>
+                            solicitarConfirmacionDestructiva('wishlist', () => {
+                              setMostrarWishlist(false);
+                              setCostoEstimado(0);
+                              setMontoRealGastado(0);
+                              setUrlReferencia('');
+                              setTienda('');
+                              setMostrarDetalleWishlist(false);
+                            })
+                          }
+                          className={`ml-auto min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 px-2 py-1 rounded-md inline-flex items-center justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition cursor-pointer ${
+                            confirmAccionDestructiva === 'wishlist'
+                              ? 'bg-rose-500/20 text-rose-200 border border-rose-500/40 text-[11px] font-semibold'
+                              : 'text-slate-400 hover:text-rose-400'
+                          }`}
+                          title={confirmAccionDestructiva === 'wishlist' ? 'Confirmar quitar Wishlist' : 'Quitar Wishlist'}
+                          aria-label={confirmAccionDestructiva === 'wishlist' ? 'Confirmar quitar Wishlist' : 'Quitar Wishlist'}
                         >
                           <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          {confirmAccionDestructiva === 'wishlist' && <span>Confirmar</span>}
                         </button>
                       </div>
 
@@ -2730,12 +2902,12 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                         }
                       }}
                       placeholder="etiqueta (Enter)"
-                      className="w-24 sm:w-28 bg-transparent border-0 outline-none text-xs text-slate-300 placeholder:text-slate-600 focus:ring-0 p-0 font-mono"
+                      className="w-24 sm:w-28 bg-transparent border-0 outline-none text-base sm:text-xs text-slate-300 placeholder:text-slate-400 focus:ring-0 p-0 font-mono"
                     />
 
                     {/* Dropup Cobalt de Sugerencias de Etiquetas */}
                     {tagInputEnfocado && (sugerenciasTags.length > 0 || queryTagLimpia) && (
-                      <div className="absolute bottom-[calc(100%+8px)] left-0 z-[200] w-56 max-h-44 overflow-y-auto p-1 rounded-xl bg-[#0B1221]/95 border border-white/[0.08] shadow-2xl custom-scrollbar flex flex-col gap-0.5 motion-ios-popover">
+                      <div className="absolute bottom-[calc(100%+8px)] left-0 z-[200] w-56 max-h-44 overflow-y-auto p-1 rounded-xl bg-[#0D1526] border border-white/[0.08] shadow-cobalt-3 custom-scrollbar flex flex-col gap-0.5 motion-ios-popover">
                         {sugerenciasTags.map((tag, idx) => {
                           const esActiva = idx === sugerenciaActivaIdx;
                           return (
@@ -2785,14 +2957,14 @@ export const EditorNotaModal: React.FC<EditorNotaModalProps> = ({
                   <button
                     type="button"
                     onClick={handleSolicitarCierre}
-                    className="h-8 px-3 rounded-xl text-xs font-medium text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] transition active:scale-95 cursor-pointer"
+                    className="min-h-[44px] sm:min-h-0 sm:h-8 px-3 rounded-xl text-xs font-medium text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition active:scale-95 cursor-pointer"
                   >
                     Cancelar
                   </button>
 
                   <button
                     type="submit"
-                    className="h-8 px-4 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-cobalt-1 transition active:scale-95 cursor-pointer inline-flex items-center gap-1.5"
+                    className="min-h-[44px] sm:min-h-0 sm:h-8 px-4 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-cobalt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition active:scale-95 cursor-pointer inline-flex items-center gap-1.5"
                     title="Guardar nota (Ctrl+Enter o Ctrl+S)"
                   >
                     <span>{nota ? 'Guardar Cambios' : 'Crear Nota'}</span>

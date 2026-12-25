@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Plus,
@@ -38,15 +38,22 @@ import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import { generateSafeUUID } from '../../utils/uuidGenerator';
 import { useIdeasBubbleWindow } from '../../hooks/useIdeasBubbleWindow';
 import { marcarIdeaConvertida } from '../../utils/ideasConversionHelpers';
+import { esIdeaIncubacion } from '../../utils/panelIdeasHelpers';
+import { obtenerFechaLocalIsoHoy } from '../../utils/wishlistFinanzasHelpers';
 import {
   procesarArchivoAdjunto,
   construirAdjuntoDesdeIdea
 } from '../../utils/adjuntosHelpers';
-import { LightboxAdjuntoModal } from '../Notas/LightboxAdjuntoModal';
 import type { AdjuntoDrive } from '../../types';
 import type { VistaGlobal } from '../Layout/HeaderMaestro';
 import VoicePill from '../VoicePill';
 import SpotlightCard from '../SpotlightCard';
+
+const LightboxAdjuntoModal = lazy(() =>
+  import('../Notas/LightboxAdjuntoModal').then((m) => ({ default: m.LightboxAdjuntoModal }))
+);
+
+const EMPTY_IDEAS_BUBBLE: IdeaRecord[] = [];
 
 export { marcarIdeaConvertida };
 
@@ -252,15 +259,34 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
     }
   }, [isListening, stopListening]);
 
-  // Cierre y apertura controlados con reset
-  const cerrarPopover = useCallback(() => {
-    resetFormulario();
-    setPendingAutoRecord(false);
-    setRequiereToqueManual(false);
-    setPopoverAbierto(false);
-  }, [resetFormulario]);
+  const [confirmandoDescartePopover, setConfirmandoDescartePopover] = useState(false);
+
+  const popoverTieneBorrador = Boolean(
+    enunciado.trim() ||
+      tituloNota.trim() ||
+      cuerpoNota.trim() ||
+      itemsChecklistNota.length > 0 ||
+      adjunto
+  );
+
+  // Cierre y apertura controlados con protección isDirty de 2 toques
+  const cerrarPopover = useCallback(
+    (forzar = false) => {
+      if (!forzar && popoverTieneBorrador && !confirmandoDescartePopover) {
+        setConfirmandoDescartePopover(true);
+        return;
+      }
+      setConfirmandoDescartePopover(false);
+      resetFormulario();
+      setPendingAutoRecord(false);
+      setRequiereToqueManual(false);
+      setPopoverAbierto(false);
+    },
+    [popoverTieneBorrador, confirmandoDescartePopover, resetFormulario]
+  );
 
   const abrirPopover = useCallback(() => {
+    setConfirmandoDescartePopover(false);
     resetFormulario();
     setPopoverAbierto(true);
   }, [resetFormulario]);
@@ -273,7 +299,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
     }
   }, [popoverAbierto, cerrarPopover, abrirPopover]);
 
-  // Cierre al hacer clic fuera o pulsar Escape
+  // Cierre LIFO al hacer clic fuera o pulsar Escape
   useEffect(() => {
     if (!popoverAbierto) return;
 
@@ -290,7 +316,10 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         cerrarPopover();
       }
     };
@@ -303,6 +332,21 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [popoverAbierto, cerrarPopover]);
+
+  // Cierre LIFO con Escape para #ventana-flotante-ideas
+  useEffect(() => {
+    if (!ventanaAbierta) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setVentanaAbierta(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [ventanaAbierta, setVentanaAbierta]);
 
   // Al cerrar el popover, detener cualquier escucha activa
   useEffect(() => {
@@ -469,8 +513,27 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [togglePopover]);
 
-  // Ideas reactivas desde Dexie
-  const ideasRaw = useLiveQuery(() => db.ideas.toArray(), []) ?? [];
+  // REQ-NOTAS-11: Cuando la ventana PiP está cerrada, solo contar activas sin cargar adjuntos Base64 en RAM
+  const ideasSnapshot =
+    useLiveQuery(
+      async () => {
+        if (!ventanaAbierta) {
+          const totalActivas = await db.ideas
+            .filter((i) => {
+              const est = (i.estado || '').toUpperCase();
+              return est === 'CAPTURA' || est === 'BORRADOR' || est.includes('INBOX');
+            })
+            .count();
+          return { lista: EMPTY_IDEAS_BUBBLE, totalActivas };
+        }
+        const lista = await db.ideas.toArray();
+        return { lista, totalActivas: -1 };
+      },
+      [ventanaAbierta],
+      { lista: EMPTY_IDEAS_BUBBLE, totalActivas: 0 }
+    ) ?? { lista: EMPTY_IDEAS_BUBBLE, totalActivas: 0 };
+
+  const ideasRaw = ideasSnapshot.lista;
 
   // Conteo reactivo por pestañas
   const ideasInbox = useMemo(() => {
@@ -483,7 +546,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
   const ideasIncubacion = useMemo(() => {
     return ideasRaw.filter((i: IdeaRecord) => {
       const est = (i.estado || '').toUpperCase();
-      return est === 'INCUBANDO' || est === 'EN INCUBACIÓN' || est.includes('INCUBACI');
+      return esIdeaIncubacion(i.estado) || est === 'EN INCUBACIÓN' || est.includes('INCUBACI');
     });
   }, [ideasRaw]);
 
@@ -495,7 +558,8 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
   }, [ideasRaw]);
 
   // Total de ideas pendientes activas en Inbox
-  const totalIdeasActivas = ideasInbox.length;
+  const totalIdeasActivas =
+    ideasSnapshot.totalActivas >= 0 ? ideasSnapshot.totalActivas : ideasInbox.length;
 
   // Filtrado de lista en el Canvas
   const ideasFiltradasCanvas = useMemo(() => {
@@ -565,7 +629,9 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
 
       mostrarToastCobalt('Idea capturada en Inbox', 'success');
     } catch (err) {
-      console.error('Error al guardar idea rápida:', err);
+      if (import.meta.env.DEV) {
+        console.error('Error al guardar idea rápida:', err);
+      }
     } finally {
       guardandoRef.current = false;
       setGuardando(false);
@@ -650,20 +716,26 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
 
       await db.notas.put(payloadNota);
       syncManager.syncPendingRecords().catch((err) => {
-        console.warn('[WidgetIdeasBubble] Error en syncManager.syncPendingRecords tras guardar nota rápida:', err);
+        if (import.meta.env.DEV) {
+          console.warn('[WidgetIdeasBubble] Error en syncManager.syncPendingRecords tras guardar nota rápida:', err);
+        }
       });
 
       mostrarToastCobalt('Nota rápida guardada en Inbox', 'success');
       resetFormulario();
       setPopoverAbierto(false);
     } catch (err) {
-      console.error('[WidgetIdeasBubble] Error al guardar nota rápida:', err);
+      if (import.meta.env.DEV) {
+        console.error('[WidgetIdeasBubble] Error al guardar nota rápida:', err);
+      }
       mostrarToastCobalt('No se pudo guardar la nota', 'error');
     } finally {
       guardandoRef.current = false;
       setGuardando(false);
     }
   };
+
+  const convirtiendoIdeaIdsRef = useRef<Set<string>>(new Set());
 
   // Convertir idea a Tarea (solo marca CONVERTIDA tras confirmación de guardado en App.tsx)
   const handleConvertirATarea = async (idea: IdeaRecord) => {
@@ -675,25 +747,31 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
       return;
     }
 
-    // Fallback directo si no hay callback de modal
-    const nowIso = new Date().toISOString();
-    const tareaId = generateSafeUUID();
-    const codigoLegado = await generarCodigoCorrelativoSeguro(db.tareas, 'TAR', 3);
-    await db.tareas.add({
-      id: tareaId,
-      user_id: '00000000-0000-0000-0000-000000000001',
-      codigo_legado: codigoLegado,
-      nombre_tarea_actividad: enun,
-      estado_tarea: '02_Por_Hacer',
-      notas_impedimentos: det,
-      prioridad_eisenhower: '02_P2_Media',
-      nivel_energia_requerido: 'Media_Operativa',
-      updated_at: nowIso,
-      sync_status: 'pending'
-    });
-    await marcarIdeaConvertida(idea.id, 'TAREA', codigoLegado);
-    if (onNavegarVista) onNavegarVista('kanban');
-    mostrarToastCobalt('Idea convertida en Tarea', 'success');
+    if (convirtiendoIdeaIdsRef.current.has(idea.id)) return;
+    convirtiendoIdeaIdsRef.current.add(idea.id);
+    try {
+      // Fallback directo si no hay callback de modal
+      const nowIso = new Date().toISOString();
+      const tareaId = generateSafeUUID();
+      const codigoLegado = await generarCodigoCorrelativoSeguro(db.tareas, 'TAR', 3);
+      await db.tareas.add({
+        id: tareaId,
+        user_id: '00000000-0000-0000-0000-000000000001',
+        codigo_legado: codigoLegado,
+        nombre_tarea_actividad: enun,
+        estado_tarea: '02_Por_Hacer',
+        notas_impedimentos: det,
+        prioridad_eisenhower: '02_P2_Media',
+        nivel_energia_requerido: 'Media_Operativa',
+        updated_at: nowIso,
+        sync_status: 'pending'
+      });
+      await marcarIdeaConvertida(idea.id, 'TAREA', codigoLegado);
+      if (onNavegarVista) onNavegarVista('kanban');
+      mostrarToastCobalt('Idea convertida en Tarea', 'success');
+    } finally {
+      convirtiendoIdeaIdsRef.current.delete(idea.id);
+    }
   };
 
   // Convertir idea a Proyecto (solo marca CONVERTIDA tras confirmación de guardado en App.tsx)
@@ -706,28 +784,34 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
       return;
     }
 
-    const nowIso = new Date().toISOString();
-    const proyId = generateSafeUUID();
-    const codigoLegado = await generarCodigoCorrelativoSeguro(db.proyectos, 'PRO', 3);
-    await db.proyectos.add({
-      id: proyId,
-      user_id: '00000000-0000-0000-0000-000000000001',
-      codigo_legado: codigoLegado,
-      nombre_proyecto: enun,
-      tipo_iniciativa: 'Personal',
-      estado_proyecto: '01_Ideacion',
-      avance_real_pct: 0,
-      moneda_base: 'PEN',
-      presupuesto_tope: 1000,
-      costo_ejecutado_real_pen: 0,
-      costo_ejecutado_real_usd: 0,
-      north_star_okr: det,
-      updated_at: nowIso,
-      sync_status: 'pending'
-    });
-    await marcarIdeaConvertida(idea.id, 'PROYECTO', codigoLegado);
-    if (onNavegarVista) onNavegarVista('portafolio');
-    mostrarToastCobalt('Idea convertida en Proyecto', 'success');
+    if (convirtiendoIdeaIdsRef.current.has(idea.id)) return;
+    convirtiendoIdeaIdsRef.current.add(idea.id);
+    try {
+      const nowIso = new Date().toISOString();
+      const proyId = generateSafeUUID();
+      const codigoLegado = await generarCodigoCorrelativoSeguro(db.proyectos, 'PRO', 3);
+      await db.proyectos.add({
+        id: proyId,
+        user_id: '00000000-0000-0000-0000-000000000001',
+        codigo_legado: codigoLegado,
+        nombre_proyecto: enun,
+        tipo_iniciativa: 'Personal',
+        estado_proyecto: '01_Ideacion',
+        avance_real_pct: 0,
+        moneda_base: 'PEN',
+        presupuesto_tope: 1000,
+        costo_ejecutado_real_pen: 0,
+        costo_ejecutado_real_usd: 0,
+        north_star_okr: det,
+        updated_at: nowIso,
+        sync_status: 'pending'
+      });
+      await marcarIdeaConvertida(idea.id, 'PROYECTO', codigoLegado);
+      if (onNavegarVista) onNavegarVista('portafolio');
+      mostrarToastCobalt('Idea convertida en Proyecto', 'success');
+    } finally {
+      convirtiendoIdeaIdsRef.current.delete(idea.id);
+    }
   };
 
   // Convertir idea a Hábito (solo marca CONVERTIDA tras confirmación de guardado en App.tsx)
@@ -740,80 +824,98 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
       return;
     }
 
-    const nowIso = new Date().toISOString();
-    const actId = generateSafeUUID();
-    const codigoLegado = await generarCodigoCorrelativoSeguro(db.actividades_personales, 'ACT', 3);
-    await db.actividades_personales.add({
-      id: actId,
-      user_id: '00000000-0000-0000-0000-000000000001',
-      codigo_legado: codigoLegado,
-      nombre_actividad: enun,
-      estado: '01_Backlog',
-      categoria_vida: 'PERSONAL_DESCANSO',
-      tipo_compromiso: 'HABITUAL',
-      frecuencia_ciclo: 'DIARIA',
-      racha_actual: 0,
-      fecha_programada: new Date().toISOString().split('T')[0],
-      duracion_horas: 0.5,
-      agendado_calendar: 'No',
-      version: 1,
-      created_at: nowIso,
-      updated_at: nowIso,
-      sync_status: 'pending'
-    });
-    await marcarIdeaConvertida(idea.id, 'HABITO', codigoLegado);
-    if (onNavegarVista) onNavegarVista('habitos');
-    mostrarToastCobalt('Idea convertida en Hábito', 'success');
+    if (convirtiendoIdeaIdsRef.current.has(idea.id)) return;
+    convirtiendoIdeaIdsRef.current.add(idea.id);
+    try {
+      const nowIso = new Date().toISOString();
+      const actId = generateSafeUUID();
+      const codigoLegado = await generarCodigoCorrelativoSeguro(db.actividades_personales, 'ACT', 3);
+      await db.actividades_personales.add({
+        id: actId,
+        user_id: '00000000-0000-0000-0000-000000000001',
+        codigo_legado: codigoLegado,
+        nombre_actividad: enun,
+        estado: '01_Backlog',
+        categoria_vida: 'PERSONAL_DESCANSO',
+        tipo_compromiso: 'HABITUAL',
+        frecuencia_ciclo: 'DIARIA',
+        racha_actual: 0,
+        fecha_programada: obtenerFechaLocalIsoHoy(),
+        duracion_horas: 0.5,
+        agendado_calendar: 'No',
+        version: 1,
+        created_at: nowIso,
+        updated_at: nowIso,
+        sync_status: 'pending'
+      });
+      await marcarIdeaConvertida(idea.id, 'HABITO', codigoLegado);
+      if (onNavegarVista) onNavegarVista('habitos');
+      mostrarToastCobalt('Idea convertida en Hábito', 'success');
+    } finally {
+      convirtiendoIdeaIdsRef.current.delete(idea.id);
+    }
   };
 
   // Convertir idea a Nota (correlativo seguro 5 dígitos + sin cuaderno fantasma 'Inbox')
   const handleConvertirANota = async (idea: IdeaRecord) => {
-    const enun = idea.enunciado_idea || '';
-    const det = idea.detalle_contexto || '';
-    const nowIso = new Date().toISOString();
-    const notaId = generateSafeUUID();
-    const codigoLegado = await generarCodigoCorrelativoSeguro(db.notas, 'NOT', 5);
+    if (convirtiendoIdeaIdsRef.current.has(idea.id)) return;
+    convirtiendoIdeaIdsRef.current.add(idea.id);
+    try {
+      const enun = idea.enunciado_idea || '';
+      const det = idea.detalle_contexto || '';
+      const nowIso = new Date().toISOString();
+      const notaId = generateSafeUUID();
+      const codigoLegado = await generarCodigoCorrelativoSeguro(db.notas, 'NOT', 5);
 
-    await db.notas.add({
-      id: notaId,
-      user_id: '00000000-0000-0000-0000-000000000001',
-      codigo_legado: codigoLegado,
-      titulo: enun,
-      contenido_markdown: det || enun,
-      tipo_nota: 'TEXTO_LIBRE',
-      block_nombre: '',
-      checklists_json: [],
-      color_tema: 'indigo',
-      es_fijada: false,
-      adjuntos_drive_json: [],
-      enlaces_entidades_json: [],
-      etiquetas: ['idea-convertida'],
-      created_at: nowIso,
-      updated_at: nowIso,
-      version: 1,
-      sync_status: 'pending'
-    });
+      await db.notas.add({
+        id: notaId,
+        user_id: '00000000-0000-0000-0000-000000000001',
+        codigo_legado: codigoLegado,
+        titulo: enun,
+        contenido_markdown: det || enun,
+        tipo_nota: 'TEXTO_LIBRE',
+        block_nombre: '',
+        checklists_json: [],
+        color_tema: 'indigo',
+        es_fijada: false,
+        adjuntos_drive_json: [],
+        enlaces_entidades_json: [],
+        etiquetas: ['idea-convertida'],
+        created_at: nowIso,
+        updated_at: nowIso,
+        version: 1,
+        sync_status: 'pending'
+      });
 
-    await marcarIdeaConvertida(idea.id, 'NOTA', codigoLegado);
+      await marcarIdeaConvertida(idea.id, 'NOTA', codigoLegado);
 
-    if (onConvertirANota) {
-      onConvertirANota({ id: idea.id, enunciado: enun, detalle: det });
-    } else if (onNavegarVista) {
-      onNavegarVista('notas');
+      if (onConvertirANota) {
+        onConvertirANota({ id: idea.id, enunciado: enun, detalle: det });
+      } else if (onNavegarVista) {
+        onNavegarVista('notas');
+      }
+
+      mostrarToastCobalt('Idea convertida en Nota', 'success');
+    } finally {
+      convirtiendoIdeaIdsRef.current.delete(idea.id);
     }
-
-    mostrarToastCobalt('Idea convertida en Nota', 'success');
   };
 
-  // Alternar Incubación
+  // Alternar Incubación (estado canónico INCUBACION con soporte para alias legado INCUBANDO)
   const handleToggleIncubacion = async (idea: IdeaRecord) => {
-    const nuevoEstado = idea.estado === 'INCUBANDO' ? 'CAPTURA' : 'INCUBANDO';
-    await db.ideas.update(idea.id, {
-      estado: nuevoEstado,
-      updated_at: new Date().toISOString(),
-      sync_status: 'pending'
-    });
-    syncManager.sincronizarTodo().catch(() => { });
+    if (convirtiendoIdeaIdsRef.current.has(idea.id)) return;
+    convirtiendoIdeaIdsRef.current.add(idea.id);
+    try {
+      const nuevoEstado = esIdeaIncubacion(idea.estado) ? 'CAPTURA' : 'INCUBACION';
+      await db.ideas.update(idea.id, {
+        estado: nuevoEstado,
+        updated_at: new Date().toISOString(),
+        sync_status: 'pending'
+      });
+      syncManager.sincronizarTodo().catch(() => { });
+    } finally {
+      convirtiendoIdeaIdsRef.current.delete(idea.id);
+    }
   };
 
   // Handlers para Edición Inline y Eliminación de Ideas (REQ-UX-IDEAS-EDIT-02)
@@ -880,7 +982,9 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
       // Sincronización multi-dispositivo en segundo plano
       syncManager.sincronizarTodo().catch(() => { });
     } catch (err) {
-      console.error('[WidgetIdeasBubble] Error al actualizar idea:', err);
+      if (import.meta.env.DEV) {
+        console.error('[WidgetIdeasBubble] Error al actualizar idea:', err);
+      }
       mostrarToastCobalt('Error al actualizar la idea', 'error');
     } finally {
       setGuardandoEdicion(false);
@@ -907,7 +1011,9 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
       mostrarToastCobalt('Idea eliminada', 'info');
       setConfirmandoEliminarId(null);
     } catch (err) {
-      console.error('[WidgetIdeasBubble] Error al eliminar idea:', err);
+      if (import.meta.env.DEV) {
+        console.error('[WidgetIdeasBubble] Error al eliminar idea:', err);
+      }
       mostrarToastCobalt('Error al eliminar la idea', 'error');
     }
   };
@@ -935,7 +1041,9 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
         );
       }
     } catch (err) {
-      console.error('Error al procesar archivo adjunto:', err);
+      if (import.meta.env.DEV) {
+        console.error('Error al procesar archivo adjunto:', err);
+      }
       mostrarToastCobalt('No se pudo procesar el archivo seleccionado', 'warning');
     } finally {
       setProcesandoAdjunto(false);
@@ -968,7 +1076,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
             onClick={handleBlindTap}
-            className="fixed inset-0 z-[10000] w-full h-full bg-[#040711]/85 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center cursor-pointer select-none pointer-events-auto"
+            className="fixed inset-0 z-[10002] w-full h-full bg-[#040711]/95 flex flex-col items-center justify-center p-6 text-center cursor-pointer select-none pointer-events-auto"
             role="button"
             tabIndex={0}
             aria-label="Toca cualquier parte de la pantalla para hablar"
@@ -1051,10 +1159,31 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                     '--spotlight-card-border': 'rgba(30, 41, 59, 0.8)'
                   } as React.CSSProperties
                 }
-                className={`w-80 max-w-[calc(100vw-24px)] sm:w-[360px] bg-[#0D1526]/95 border border-slate-800/80 rounded-2xl !p-3.5 shadow-2xl ${
+                className={`w-80 max-w-[calc(100vw-24px)] sm:w-[360px] bg-[#0D1526]/95 border border-slate-800/80 rounded-2xl !p-3.5 shadow-cobalt-3 ${
                   modoCaptura === 'nota' ? 'focus-within:border-emerald-500/50' : 'focus-within:border-sky-500/50'
                 } text-slate-100 flex flex-col gap-2.5 transition-colors duration-150`}
               >
+                {confirmandoDescartePopover && (
+                  <div className="px-2.5 py-2 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-amber-200 font-medium">¿Descartar borrador?</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmandoDescartePopover(false)}
+                        className="min-h-[32px] px-2 rounded-lg bg-slate-800 text-slate-200 text-[11px] font-medium cursor-pointer"
+                      >
+                        Seguir
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => cerrarPopover(true)}
+                        className="min-h-[32px] px-2 rounded-lg bg-rose-500/25 border border-rose-500/40 text-rose-200 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Descartar
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {/* Cabecera con Switcher de Pestañas Dual (Idea / Nota) y controles de ventana */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center p-0.5 rounded-lg bg-[#0B1220] border border-slate-800/80">
@@ -1103,8 +1232,8 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={cerrarPopover}
-                      className="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 flex items-center justify-center transition-colors cursor-pointer"
+                      onClick={() => cerrarPopover()}
+                      className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:w-7 sm:h-7 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 flex items-center justify-center transition-colors cursor-pointer"
                       title="Cerrar Captura"
                       aria-label="Cerrar Captura"
                     >
@@ -1311,7 +1440,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                       value={cuerpoNota}
                       onChange={(e) => setCuerpoNota(e.target.value)}
                       placeholder="Escribe el contenido de la nota..."
-                      className="w-full bg-transparent border-0 px-1 text-xs leading-relaxed text-slate-200 placeholder-slate-500 focus:outline-none resize-none min-h-[56px] font-sans"
+                      className="w-full bg-transparent border-0 px-1 text-base sm:text-xs leading-relaxed text-slate-200 placeholder-slate-400 focus:outline-none resize-none min-h-[56px] font-sans"
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
                           handleGuardarNotaRapida();
@@ -1351,8 +1480,9 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleEliminarItemChecklist(item.id)}
-                                  className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 transition-opacity p-0.5 cursor-pointer shrink-0"
+                                  className="opacity-100 md:opacity-0 md:group-hover:opacity-100 min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 flex items-center justify-center text-slate-400 hover:text-rose-400 transition-opacity p-0.5 cursor-pointer shrink-0"
                                   title="Eliminar ítem"
+                                  aria-label={`Eliminar ítem ${item.texto}`}
                                 >
                                   <X className="w-3 h-3" strokeWidth={1.75} />
                                 </button>
@@ -1492,7 +1622,7 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
             type="button"
             id="btn-widget-ideas-add"
             onClick={togglePopover}
-            className="w-10 h-10 rounded-full bg-sky-600 hover:bg-sky-500 active:scale-95 text-white flex items-center justify-center shadow-sm transition-colors duration-150 cursor-pointer border border-sky-400/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-2 shrink-0"
+            className="w-11 h-11 sm:w-10 sm:h-10 rounded-full bg-sky-600 hover:bg-sky-500 active:scale-95 text-white flex items-center justify-center shadow-sm transition-colors duration-150 cursor-pointer border border-sky-400/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-2 shrink-0"
             title="Nueva Idea Rápida (Ctrl+I / Alt+I)"
             aria-label="Nueva Idea Rápida"
           >
@@ -1521,8 +1651,8 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
           id="ventana-flotante-ideas"
           style={ventanaStyle}
           className={`ideas-floating-window fixed ${
-            ventanaMaximizada ? 'z-[10000] pb-[calc(64px+env(safe-area-inset-bottom))] md:pb-0' : 'z-[9995]'
-          } rounded-3xl bg-[#0D1526]/95 backdrop-blur-md border border-slate-800/60 shadow-[0_25px_60px_-15px_rgba(2,6,23,0.9),0_0_20px_rgba(30,58,138,0.25)] select-none flex flex-col overflow-hidden transition-[border-color] duration-200 pointer-events-auto`}
+            ventanaMaximizada ? 'z-[10002] pb-[calc(64px+env(safe-area-inset-bottom))] md:pb-0' : 'z-[10001]'
+          } rounded-3xl bg-[#0D1526]/95 border border-slate-800/60 shadow-cobalt-3 select-none flex flex-col overflow-hidden transition-[border-color] duration-200 pointer-events-auto`}
         >
           {/* Cabecera Arrastrable con Controles PIP */}
           <div
@@ -1772,10 +1902,18 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                             </span>
                           </div>
 
-                          {/* Bloque Textual con Click-to-Edit (REQ-UX-IDEAS-EDIT-02) */}
+                          {/* Bloque Textual con Click-to-Edit accesible por teclado */}
                           <div
+                            role="button"
+                            tabIndex={0}
                             onClick={() => handleIniciarEdicion(idea)}
-                            className="cursor-text group/texto rounded-lg p-1.5 -m-1.5 hover:bg-white/[0.03] transition-colors select-text"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                handleIniciarEdicion(idea);
+                              }
+                            }}
+                            className="cursor-text group/texto rounded-lg p-1.5 -m-1.5 hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition-colors select-text"
                             title="Clic para editar"
                           >
                             <p className="text-xs font-bold text-slate-200 line-clamp-2 leading-relaxed group-hover/texto:text-sky-200 transition-colors">
@@ -1840,9 +1978,9 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                                 {/* Botón 1: -> Tarea */}
                                 <button
                                   type="button"
-                                  id="btn-convertir-tarea"
+                                  id={`btn-convertir-tarea-${idea.id}`}
                                   onClick={(e) => { e.stopPropagation(); handleConvertirATarea(idea); }}
-                                  className="p-1.5 rounded-md text-slate-400/70 hover:text-indigo-400 hover:bg-white/[0.06] transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
+                                  className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 p-1.5 rounded-md flex items-center justify-center text-slate-400 hover:text-indigo-400 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-100 md:opacity-70 md:group-hover:opacity-100"
                                   title="Convertir en Tarea del Kanban"
                                   aria-label="Convertir en Tarea del Kanban"
                                 >
@@ -1852,9 +1990,9 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                                 {/* Botón 2: -> Proyecto */}
                                 <button
                                   type="button"
-                                  id="btn-convertir-proyecto"
+                                  id={`btn-convertir-proyecto-${idea.id}`}
                                   onClick={(e) => { e.stopPropagation(); handleConvertirAProyecto(idea); }}
-                                  className="p-1.5 rounded-md text-slate-400/70 hover:text-purple-400 hover:bg-white/[0.06] transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
+                                  className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 p-1.5 rounded-md flex items-center justify-center text-slate-400 hover:text-purple-400 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-100 md:opacity-70 md:group-hover:opacity-100"
                                   title="Convertir en Nuevo Proyecto"
                                   aria-label="Convertir en Nuevo Proyecto"
                                 >
@@ -1864,9 +2002,9 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                                 {/* Botón 3: -> Hábito */}
                                 <button
                                   type="button"
-                                  id="btn-convertir-habito"
+                                  id={`btn-convertir-habito-${idea.id}`}
                                   onClick={(e) => { e.stopPropagation(); handleConvertirAHabito(idea); }}
-                                  className="p-1.5 rounded-md text-slate-400/70 hover:text-emerald-400 hover:bg-white/[0.06] transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
+                                  className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 p-1.5 rounded-md flex items-center justify-center text-slate-400 hover:text-emerald-400 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-100 md:opacity-70 md:group-hover:opacity-100"
                                   title="Convertir en Hábito / Rutina"
                                   aria-label="Convertir en Hábito / Rutina"
                                 >
@@ -1876,9 +2014,9 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                                 {/* Botón 4: -> Nota */}
                                 <button
                                   type="button"
-                                  id="btn-convertir-nota"
+                                  id={`btn-convertir-nota-${idea.id}`}
                                   onClick={(e) => { e.stopPropagation(); handleConvertirANota(idea); }}
-                                  className="p-1.5 rounded-md text-slate-400/70 hover:text-amber-400 hover:bg-white/[0.06] transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-70 group-hover:opacity-100"
+                                  className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 p-1.5 rounded-md flex items-center justify-center text-slate-400 hover:text-amber-400 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-100 md:opacity-70 md:group-hover:opacity-100"
                                   title="Generar Nota en Módulo de Notas"
                                   aria-label="Generar Nota en Módulo de Notas"
                                 >
@@ -1891,15 +2029,15 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
                                 <button
                                   type="button"
                                   onClick={(e) => { e.stopPropagation(); handleToggleIncubacion(idea); }}
-                                  className={`p-1.5 rounded-md transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-70 group-hover:opacity-100 ${
-                                    idea.estado === 'INCUBANDO'
+                                  className={`min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 p-1.5 rounded-md flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition-[opacity,color,background-color] duration-150 cursor-pointer opacity-100 md:opacity-70 md:group-hover:opacity-100 ${
+                                    esIdeaIncubacion(idea.estado)
                                       ? 'text-amber-400 hover:text-sky-300 hover:bg-white/[0.06]'
-                                      : 'text-slate-400/70 hover:text-amber-400 hover:bg-white/[0.06]'
+                                      : 'text-slate-400 hover:text-amber-400 hover:bg-white/[0.06]'
                                   }`}
-                                  title={idea.estado === 'INCUBANDO' ? 'Regresar a Inbox' : 'Mover a Incubación'}
-                                  aria-label={idea.estado === 'INCUBANDO' ? 'Regresar a Inbox' : 'Mover a Incubación'}
+                                  title={esIdeaIncubacion(idea.estado) ? 'Regresar a Inbox' : 'Mover a Incubación'}
+                                  aria-label={esIdeaIncubacion(idea.estado) ? 'Regresar a Inbox' : 'Mover a Incubación'}
                                 >
-                                  {idea.estado === 'INCUBANDO' ? (
+                                  {esIdeaIncubacion(idea.estado) ? (
                                     <Inbox className="w-3.5 h-3.5" strokeWidth={1.75} />
                                   ) : (
                                     <Archive className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -2004,12 +2142,16 @@ export const WidgetIdeasBubble: React.FC<WidgetIdeasBubbleProps> = ({
           )}
         </div>
       )}
-      <LightboxAdjuntoModal
-        isOpen={adjuntoLightbox !== null}
-        adjuntos={adjuntoLightbox ? [adjuntoLightbox] : []}
-        indiceInicial={0}
-        onClose={() => setAdjuntoLightbox(null)}
-      />
+      {adjuntoLightbox !== null && (
+        <Suspense fallback={null}>
+          <LightboxAdjuntoModal
+            isOpen={adjuntoLightbox !== null}
+            adjuntos={[adjuntoLightbox]}
+            indiceInicial={0}
+            onClose={() => setAdjuntoLightbox(null)}
+          />
+        </Suspense>
+      )}
     </>
   );
 };

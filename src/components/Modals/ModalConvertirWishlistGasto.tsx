@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { DollarSign, ArrowUpRight, X, CreditCard } from 'lucide-react';
 
 export interface OpcionesPlanCuotasWishlist {
@@ -28,9 +28,11 @@ export const ModalConvertirWishlistGasto: React.FC<ModalConvertirWishlistGastoPr
   const [modo, setModo] = useState<'GASTO' | 'CUOTAS'>('GASTO');
   const [totalCuotas, setTotalCuotas] = useState<number>(3);
   const [entidadFinanciera, setEntidadFinanciera] = useState<string>('Tarjeta / Cuotas');
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     if (isOpen) {
+      submittingRef.current = false;
       setModo('GASTO');
       setTotalCuotas(3);
       setEntidadFinanciera('Tarjeta / Cuotas');
@@ -40,11 +42,14 @@ export const ModalConvertirWishlistGasto: React.FC<ModalConvertirWishlistGastoPr
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         onClose();
       } else if (e.key === 'Enter' && modo === 'GASTO') {
+        if (submittingRef.current) return;
+        submittingRef.current = true;
         onConfirmar();
       }
     };
@@ -54,10 +59,15 @@ export const ModalConvertirWishlistGasto: React.FC<ModalConvertirWishlistGastoPr
 
   if (!isOpen) return null;
 
-  const cuotasSeguras = Math.max(2, Math.min(36, Math.round(totalCuotas) || 2));
-  const montoPorCuota = cuotasSeguras > 0 ? costoEstimado / cuotasSeguras : costoEstimado;
+  const costoSeguro = Number.isFinite(costoEstimado) && costoEstimado >= 0 ? costoEstimado : 0;
+  const cuotasSeguras = Number.isFinite(totalCuotas)
+    ? Math.min(36, Math.max(2, Math.trunc(totalCuotas)))
+    : 2;
+  const montoPorCuota = cuotasSeguras > 0 ? costoSeguro / cuotasSeguras : costoSeguro;
 
   const handleAccionPrincipal = () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     if (modo === 'CUOTAS' && onConfirmarCuotas) {
       onConfirmarCuotas({
         totalCuotas: cuotasSeguras,
@@ -103,7 +113,8 @@ export const ModalConvertirWishlistGasto: React.FC<ModalConvertirWishlistGastoPr
           <button
             type="button"
             onClick={onClose}
-            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-2 sm:p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 transition-colors cursor-pointer"
+            aria-label="Cerrar modal de conversión Wishlist"
+            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-2 sm:p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition-colors cursor-pointer"
             title="Cerrar (Esc)"
           >
             <X className="w-4 h-4" strokeWidth={1.75} />
@@ -148,7 +159,7 @@ export const ModalConvertirWishlistGasto: React.FC<ModalConvertirWishlistGastoPr
             <p className="text-slate-400 text-xs leading-relaxed">
               Se registrará un gasto real vinculado a esta nota en Finanzas por:{' '}
               <b className="text-emerald-400 font-mono tabular-nums text-sm">
-                {moneda} {costoEstimado.toFixed(2)}
+                {moneda} {costoSeguro.toFixed(2)}
               </b>
               . La Wishlist se marcará como conseguida.
             </p>
@@ -162,8 +173,14 @@ export const ModalConvertirWishlistGasto: React.FC<ModalConvertirWishlistGastoPr
                     min={2}
                     max={36}
                     value={totalCuotas}
-                    onChange={(e) => setTotalCuotas(Number(e.target.value))}
-                    className="w-full h-9 px-2.5 rounded-lg bg-[#040711] border border-slate-700/70 focus:border-sky-500/60 font-mono tabular-nums text-xs text-slate-100 outline-none"
+                    onKeyDown={(e) => {
+                      if (['-', '+', 'e', 'E', '.', ','].includes(e.key)) e.preventDefault();
+                    }}
+                    onChange={(e) => {
+                      const n = Number(e.target.value);
+                      setTotalCuotas(Number.isFinite(n) ? Math.min(36, Math.max(2, Math.trunc(n))) : 2);
+                    }}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[#040711] border border-slate-700/70 focus:border-sky-500/60 font-mono tabular-nums text-base sm:text-xs text-slate-100 outline-none"
                   />
                 </label>
                 <label className="space-y-1">
@@ -173,7 +190,7 @@ export const ModalConvertirWishlistGasto: React.FC<ModalConvertirWishlistGastoPr
                     value={entidadFinanciera}
                     onChange={(e) => setEntidadFinanciera(e.target.value)}
                     placeholder="Ej. BCP Visa"
-                    className="w-full h-9 px-2.5 rounded-lg bg-[#040711] border border-slate-700/70 focus:border-sky-500/60 text-xs text-slate-100 outline-none"
+                    className="w-full h-9 px-2.5 rounded-lg bg-[#040711] border border-slate-700/70 focus:border-sky-500/60 text-base sm:text-xs text-slate-100 outline-none"
                   />
                 </label>
               </div>
@@ -185,7 +202,7 @@ export const ModalConvertirWishlistGasto: React.FC<ModalConvertirWishlistGastoPr
                 </b>{' '}
                 cada una (total{' '}
                 <span className="font-mono tabular-nums">
-                  {moneda} {costoEstimado.toFixed(2)}
+                  {moneda} {costoSeguro.toFixed(2)}
                 </span>
                 ).
               </p>

@@ -1,12 +1,11 @@
-import React, { memo, useMemo, useState } from 'react';
+import React, { memo, useMemo, useState, useRef, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
-import type { NotaRecord, VinculoEntidad } from '../../types';
+import type { AdjuntoDrive, NotaRecord, VinculoEntidad } from '../../types';
 import { actualizarNota } from '../../services/notasService';
 import { serializarNotaATextoPlano, sanitizarUrlExterna } from '../../utils/entityNormalizer';
 import { toastCobalt } from '../../utils/toastCobalt';
-import { LightboxAdjuntoModal } from './LightboxAdjuntoModal';
 import { esImagenAdjunto } from '../../utils/adjuntosHelpers';
 import {
   extraerMencionesUnicasDeTexto,
@@ -42,6 +41,7 @@ export interface TarjetaNotaProps {
   onEliminar: (id: string) => void;
   onAbrirEntidad?: (vinculo: VinculoEntidad) => void;
   onConvertirEnGasto?: (nota: NotaRecord) => void;
+  onAbrirLightbox?: (adjuntos: AdjuntoDrive[], indice: number) => void;
   modoVista?: 'masonry' | 'lista';
 }
 
@@ -70,7 +70,9 @@ const HEX_COLOR_REGEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 /** Formatea ISO a fecha compacta DD/MM para ahorrar anchura cognitiva en Bento móvil. */
 const formatearFechaCortaNota = (fechaIso?: string): string => {
   if (!fechaIso) return '--/--';
-  const d = new Date(fechaIso);
+  const raw = fechaIso.trim();
+  const normalizada = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00` : raw;
+  const d = new Date(normalizada);
   if (Number.isNaN(d.getTime())) return '--/--';
   const dia = String(d.getDate()).padStart(2, '0');
   const mes = String(d.getMonth() + 1).padStart(2, '0');
@@ -83,6 +85,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
   onEliminar,
   onAbrirEntidad,
   onConvertirEnGasto,
+  onAbrirLightbox,
   modoVista = 'masonry'
 }) => {
   const temaColor = (nota.color_tema || nota.color || 'default').trim();
@@ -93,8 +96,17 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
   const barraLateralStyle = esColorHex ? { backgroundColor: temaColor } : undefined;
 
   const [copiado, setCopiado] = useState(false);
+  const copiadoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [indiceLightbox, setIndiceLightbox] = useState<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiadoTimerRef.current) {
+        clearTimeout(copiadoTimerRef.current);
+        copiadoTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Manejadores Drag and Drop Nativo (Arrastrar nota hacia Cuadernos Temáticos)
   const handleDragStart = (e: React.DragEvent) => {
@@ -128,7 +140,11 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
     }
     setCopiado(true);
     toastCobalt.exito('Nota copiada al portapapeles');
-    setTimeout(() => setCopiado(false), 1500);
+    if (copiadoTimerRef.current) clearTimeout(copiadoTimerRef.current);
+    copiadoTimerRef.current = setTimeout(() => {
+      setCopiado(false);
+      copiadoTimerRef.current = null;
+    }, 1500);
   };
 
   // Toggle de fijado/pin optimista en Dexie
@@ -214,7 +230,29 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
   const markdownRendered = useMemo(() => {
     if (!nota.contenido_markdown || !nota.contenido_markdown.trim()) return null;
     return (
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={[rehypeSanitize]}
+        components={{
+          a: ({ href, children }) => {
+            const urlSegura = sanitizarUrlExterna(href || '');
+            if (!urlSegura) {
+              return <span className="text-slate-400 underline decoration-dotted">{children}</span>;
+            }
+            return (
+              <a
+                href={urlSegura}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="text-sky-400 hover:text-sky-300 underline"
+              >
+                {children}
+              </a>
+            );
+          }
+        }}
+      >
         {nota.contenido_markdown}
       </ReactMarkdown>
     );
@@ -485,7 +523,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
                 <a
                   href={sanitizarUrlExterna(nota.wishlist_json.urlReferencia)}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
                   className="inline-flex items-center gap-1 text-[10.5px] text-sky-400 hover:text-sky-300 underline font-sans"
                 >
@@ -593,7 +631,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setIndiceLightbox(idx);
+                  onAbrirLightbox?.(nota.adjuntos_drive_json || [], idx);
                 }}
                 title={`Ver ${adj.nombre}`}
                 className="h-14 w-14 rounded-lg overflow-hidden border border-slate-800/60 hover:border-sky-400/60 transition cursor-pointer shrink-0"
@@ -602,6 +640,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
                   src={adj.url}
                   alt={adj.nombre}
                   loading="lazy"
+                  decoding="async"
                   className="h-full w-full object-cover"
                 />
               </button>
@@ -611,7 +650,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setIndiceLightbox(idx);
+                  onAbrirLightbox?.(nota.adjuntos_drive_json || [], idx);
                 }}
                 title={`Abrir ${adj.nombre}`}
                 className="h-10 max-w-[130px] px-2 rounded-lg bg-[#040711]/70 border border-slate-800/60 hover:border-sky-400/50 text-[11px] text-slate-300 inline-flex items-center gap-1 transition cursor-pointer"
@@ -626,7 +665,7 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setIndiceLightbox(3);
+                onAbrirLightbox?.(nota.adjuntos_drive_json || [], 3);
               }}
               className="h-14 px-2.5 rounded-lg bg-[#040711]/80 border border-slate-800/70 hover:border-sky-400/50 font-mono tabular-nums text-xs font-semibold text-sky-300 cursor-pointer"
               title="Ver adjuntos restantes"
@@ -706,13 +745,6 @@ const TarjetaNotaComponent: React.FC<TarjetaNotaProps> = ({
           </button>
         </div>
       </div>
-
-      <LightboxAdjuntoModal
-        isOpen={indiceLightbox !== null}
-        adjuntos={nota.adjuntos_drive_json || []}
-        indiceInicial={indiceLightbox ?? 0}
-        onClose={() => setIndiceLightbox(null)}
-      />
     </div>
   );
 };

@@ -15,12 +15,43 @@ declare const Deno: {
   };
 };
 
-// Cabeceras CORS estándar para consumo seguro desde el cliente Vite
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS'
-};
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://miportalweb-aft.pages.dev',
+  'https://miportalweb.pages.dev',
+  'capacitor://localhost'
+];
+
+function esOrigenPermitido(origin: string | null): boolean {
+  if (!origin) return false;
+  const clean = origin.trim();
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(clean)) return true;
+  if (DEFAULT_ALLOWED_ORIGINS.includes(clean)) return true;
+  const extraRaw = Deno.env.get('ALLOWED_ORIGINS') || '';
+  if (extraRaw) {
+    const extras = extraRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (extras.includes(clean)) return true;
+  }
+  return false;
+}
+
+function construirCorsHeaders(origin: string | null): Record<string, string> {
+  const allowedOrigin = esOrigenPermitido(origin) ? origin! : DEFAULT_ALLOWED_ORIGINS[0];
+  return {
+    'Access-Control-Allow-Origin': allowedOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Vary': 'Origin'
+  };
+}
+
+const ACCIONES_JSON_ESTRUCTURADO: ReadonlySet<RequestPayload['action']> = new Set([
+  'nota_a_checklist',
+  'extraer_tareas_nota',
+  'clasificar_idea'
+]);
 
 interface RequestPayload {
   action:
@@ -230,16 +261,40 @@ Devuelve EXCLUSIVAMENTE un objeto JSON válido con este formato exacto:
 };
 
 Deno.serve(async (req: Request) => {
+  const origin = req.headers.get('Origin');
+  const corsHeaders = construirCorsHeaders(origin);
+
   // Manejo de preflight CORS
   if (req.method === 'OPTIONS') {
+    if (origin && !esOrigenPermitido(origin)) {
+      return new Response('Origen no permitido', { status: 403, headers: corsHeaders });
+    }
     return new Response('ok', { headers: corsHeaders });
   }
 
+  if (origin && !esOrigenPermitido(origin)) {
+    return new Response(
+      JSON.stringify({ error: 'Origen no autorizado.' }),
+      { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+
   try {
+    // Guard de autenticación / Local-First: exigir header Authorization Bearer o apikey válido
+    const authHeader = (req.headers.get('Authorization') || '').trim();
+    const apiKeyHeader = (req.headers.get('apikey') || '').trim();
+    const tieneBearer = /^Bearer\s+\S+$/i.test(authHeader);
+    if (!tieneBearer && apiKeyHeader.length < 16) {
+      return new Response(
+        JSON.stringify({ error: 'Credenciales de acceso requeridas.' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     const geminiApiKey = Deno.env.get('GEMINI_API_KEY');
     if (!geminiApiKey) {
       return new Response(
-        JSON.stringify({ error: 'GEMINI_API_KEY no configurada en los secretos de Supabase.' }),
+        JSON.stringify({ error: 'Servicio IA no disponible temporalmente.' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -292,7 +347,10 @@ Deno.serve(async (req: Request) => {
         ],
         generationConfig: {
           temperature: 0.2,
-          maxOutputTokens: action === 'arquitecto_proyecto_completo' ? 4096 : 2048
+          maxOutputTokens: action === 'arquitecto_proyecto_completo' ? 4096 : 2048,
+          ...(ACCIONES_JSON_ESTRUCTURADO.has(action)
+            ? { responseMimeType: 'application/json' }
+            : {})
         }
       })
     });
@@ -380,11 +438,9 @@ Deno.serve(async (req: Request) => {
         'Connection': 'keep-alive'
       }
     });
-  } catch (err: unknown) {
-    const mensajeError =
-      err instanceof Error ? err.message : 'Error interno en gemini-orchestrator.';
+  } catch {
     return new Response(
-      JSON.stringify({ error: mensajeError }),
+      JSON.stringify({ error: 'Error interno al procesar la solicitud IA.' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

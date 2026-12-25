@@ -1,11 +1,14 @@
-import React, { useState, useRef, useLayoutEffect, useEffect } from 'react';
+import React, { useState, useRef, useLayoutEffect, useEffect, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import type { TipoEntidadVinculable, NotaRecord } from '../../types';
-import { useMapaNotasVinculadas } from '../../hooks/useNotasVinculadas';
+import { useMapaNotasVinculadas, EMPTY_NOTAS_VINCULADAS } from '../../hooks/useNotasVinculadas';
 import { PopoverPreviewNotas } from './PopoverPreviewNotas';
 import { ModalVincularEntidades } from './ModalVincularEntidades';
-import { EditorNotaModal } from './EditorNotaModal';
 import { FileText } from 'lucide-react';
+
+const EditorNotaModal = lazy(() =>
+  import('./EditorNotaModal').then((m) => ({ default: m.EditorNotaModal }))
+);
 
 interface BadgeNotasVinculadasProps {
   codigo: string;
@@ -23,7 +26,7 @@ export const BadgeNotasVinculadas: React.FC<BadgeNotasVinculadasProps> = ({
   className = ''
 }) => {
   const mapaNotas = useMapaNotasVinculadas();
-  const notas = mapaNotas.get(codigo?.trim() || '') || [];
+  const notas = mapaNotas.get(codigo?.trim() || '') || EMPTY_NOTAS_VINCULADAS;
 
   const [popoverAbierto, setPopoverAbierto] = useState(false);
   const [modalVincularAbierto, setModalVincularAbierto] = useState(false);
@@ -255,13 +258,15 @@ export const BadgeNotasVinculadas: React.FC<BadgeNotasVinculadasProps> = ({
         />
       )}
 
-      {/* Editor Modal de Respaldo */}
+      {/* Editor Modal de Respaldo (lazy-loaded bajo demanda) */}
       {notaParaEditar && (
-        <EditorNotaModal
-          isOpen={Boolean(notaParaEditar)}
-          nota={notaParaEditar}
-          onClose={() => setNotaParaEditar(null)}
-        />
+        <Suspense fallback={null}>
+          <EditorNotaModal
+            isOpen={Boolean(notaParaEditar)}
+            nota={notaParaEditar}
+            onClose={() => setNotaParaEditar(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

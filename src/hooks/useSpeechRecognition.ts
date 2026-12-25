@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 
 interface SpeechRecognitionAlternativeLike {
   readonly transcript: string;
@@ -134,15 +134,22 @@ export class SpeechRecognitionController {
       return;
     }
 
+    // Coordinador singleton: detener cualquier otra instancia activa (EditorNotaModal vs WidgetIdeasBubble)
+    if (activeSpeechController && activeSpeechController !== this) {
+      activeSpeechController.abort();
+    }
+    activeSpeechController = this;
+
     this.clearSilenceTimer();
 
     if (this.recognition) {
+      const prevRec = this.recognition;
+      this.recognition = null;
       try {
-        this.recognition.abort();
+        prevRec.abort();
       } catch {
         // Tolerado
       }
-      this.recognition = null;
     }
 
     try {
@@ -155,6 +162,7 @@ export class SpeechRecognitionController {
       rec.lang = langNav.startsWith('es') ? langNav : 'es-PE';
 
       rec.onstart = () => {
+        if (this.recognition !== rec) return;
         this.isListening = true;
         if (this.onInterimChange) this.onInterimChange('');
         if (this.onStateChange) this.onStateChange(true);
@@ -162,6 +170,7 @@ export class SpeechRecognitionController {
       };
 
       rec.onresult = (event: SpeechRecognitionEventLike) => {
+        if (this.recognition !== rec) return;
         this.resetSilenceTimer();
 
         let finalTranscript = '';
@@ -191,6 +200,7 @@ export class SpeechRecognitionController {
       };
 
       rec.onerror = (event: SpeechRecognitionErrorEventLike) => {
+        if (this.recognition !== rec) return;
         this.clearSilenceTimer();
 
         let mensaje = 'Error en el reconocimiento de voz.';
@@ -208,14 +218,22 @@ export class SpeechRecognitionController {
           this.onError(mensaje);
         }
         this.isListening = false;
+        this.recognition = null;
+        if (activeSpeechController === this) {
+          activeSpeechController = null;
+        }
         if (this.onInterimChange) this.onInterimChange('');
         if (this.onStateChange) this.onStateChange(false);
       };
 
       rec.onend = () => {
+        if (this.recognition !== rec) return;
         this.clearSilenceTimer();
         this.isListening = false;
         this.recognition = null;
+        if (activeSpeechController === this) {
+          activeSpeechController = null;
+        }
         if (this.onInterimChange) this.onInterimChange('');
         if (this.onStateChange) this.onStateChange(false);
       };
@@ -225,6 +243,10 @@ export class SpeechRecognitionController {
     } catch (err: unknown) {
       this.clearSilenceTimer();
       this.isListening = false;
+      this.recognition = null;
+      if (activeSpeechController === this) {
+        activeSpeechController = null;
+      }
       if (this.onInterimChange) this.onInterimChange('');
       if (this.onStateChange) this.onStateChange(false);
       if (this.onError) {
@@ -236,13 +258,17 @@ export class SpeechRecognitionController {
 
   public stop(): void {
     this.clearSilenceTimer();
-    if (this.recognition) {
+    const rec = this.recognition;
+    this.recognition = null;
+    if (activeSpeechController === this) {
+      activeSpeechController = null;
+    }
+    if (rec) {
       try {
-        this.recognition.stop();
+        rec.stop();
       } catch {
         // Tolerado
       }
-      this.recognition = null;
     }
     this.isListening = false;
     if (this.onInterimChange) this.onInterimChange('');
@@ -251,13 +277,17 @@ export class SpeechRecognitionController {
 
   public abort(): void {
     this.clearSilenceTimer();
-    if (this.recognition) {
+    const rec = this.recognition;
+    this.recognition = null;
+    if (activeSpeechController === this) {
+      activeSpeechController = null;
+    }
+    if (rec) {
       try {
-        this.recognition.abort();
+        rec.abort();
       } catch {
         // Tolerado
       }
-      this.recognition = null;
     }
     this.isListening = false;
     if (this.onInterimChange) this.onInterimChange('');
@@ -287,10 +317,12 @@ export class SpeechRecognitionController {
   }
 }
 
+let activeSpeechController: SpeechRecognitionController | null = null;
+
 /**
- * REQ-IDEAS-VOICE-RECOGNITION-19 / REQ-NOTAS-03:
+ * REQ-IDEAS-VOICE-RECOGNITION-19 / REQ-NOTAS-03 / REQ-NOTAS-09:
  * Hook de Reconocimiento de Voz Nativo (Web Speech API, 0 `any`).
- * Provee transcripción en tiempo real con modo continuo cuando `onSilenceTimeout` es `undefined`.
+ * Provee transcripción en tiempo real con coordinador singleton y pureza React 19.
  */
 export function useSpeechRecognition({
   onTranscript,
@@ -300,40 +332,41 @@ export function useSpeechRecognition({
 }: UseSpeechRecognitionOptions): UseSpeechRecognitionReturn {
   const [isListening, setIsListening] = useState<boolean>(false);
   const [interimTranscript, setInterimTranscript] = useState<string>('');
-  const controllerRef = useRef<SpeechRecognitionController | null>(null);
+  const [controller] = useState<SpeechRecognitionController>(
+    () =>
+      new SpeechRecognitionController({
+        onTranscript,
+        onError,
+        onSilenceTimeout,
+        silenceTimeoutMs,
+        onStateChange: (listening) => setIsListening(listening),
+        onInterimChange: (interim) => setInterimTranscript(interim)
+      })
+  );
 
-  if (!controllerRef.current) {
-    controllerRef.current = new SpeechRecognitionController({
-      onTranscript,
-      onError,
-      onSilenceTimeout,
-      silenceTimeoutMs,
-      onStateChange: (listening) => setIsListening(listening),
-      onInterimChange: (interim) => setInterimTranscript(interim)
-    });
-  } else {
-    controllerRef.current.updateCallbacks(onTranscript, onError, onSilenceTimeout, silenceTimeoutMs);
-  }
+  useEffect(() => {
+    controller.updateCallbacks(onTranscript, onError, onSilenceTimeout, silenceTimeoutMs);
+  }, [controller, onTranscript, onError, onSilenceTimeout, silenceTimeoutMs]);
 
-  const isSupported = controllerRef.current.isSupported();
+  const isSupported = controller.isSupported();
 
   const startListening = useCallback(() => {
-    controllerRef.current?.start();
-  }, []);
+    controller.start();
+  }, [controller]);
 
   const stopListening = useCallback(() => {
-    controllerRef.current?.stop();
-  }, []);
+    controller.stop();
+  }, [controller]);
 
   const toggleListening = useCallback(() => {
-    controllerRef.current?.toggle();
-  }, []);
+    controller.toggle();
+  }, [controller]);
 
   useEffect(() => {
     return () => {
-      controllerRef.current?.abort();
+      controller.abort();
     };
-  }, []);
+  }, [controller]);
 
   return {
     isListening,

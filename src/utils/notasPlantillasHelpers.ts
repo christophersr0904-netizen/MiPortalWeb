@@ -170,3 +170,91 @@ export function insertarDictadoEnPosicionCursor(
 
   return `${prefijo}${necesitaEspacioAntes ? ' ' : ''}${dictado}${necesitaEspacioDespues ? ' ' : ''}${sufijo}`;
 }
+
+export const NOTAS_CUADERNOS_ELIMINADOS_KEY = 'pmo_notas_cuadernos_eliminados';
+export const NOTAS_CUADERNOS_META_KEY = 'pmo_notas_cuadernos_meta';
+export const NOTAS_PLANTILLAS_CUSTOM_KEY = 'pmo_notas_plantillas_custom';
+
+/**
+ * REQ-NOTAS-09: Unión sin duplicados de nombres de cuadernos eliminados (remoto U local).
+ */
+export function mergeCuadernosEliminados(remoto: unknown, local: unknown): string[] {
+  const resultado = new Set<string>();
+  const agregar = (fuente: unknown) => {
+    if (!Array.isArray(fuente)) return;
+    for (const item of fuente) {
+      if (typeof item === 'string' && item.trim()) {
+        resultado.add(item.trim());
+      }
+    }
+  };
+  agregar(remoto);
+  agregar(local);
+  return Array.from(resultado);
+}
+
+/**
+ * REQ-NOTAS-09: Merge por clave (`nombre`) de metadatos de cuadernos, priorizando
+ * cambios locales en conflictos concurrentes y excluyendo cuadernos eliminados.
+ */
+export function mergeCuadernosMeta(
+  remoto: unknown,
+  local: unknown,
+  eliminados?: ReadonlySet<string>
+): Record<string, unknown> {
+  const combinado: Record<string, unknown> = {};
+  if (remoto && typeof remoto === 'object' && !Array.isArray(remoto)) {
+    for (const [k, v] of Object.entries(remoto as Record<string, unknown>)) {
+      const key = k.trim();
+      if (key && !eliminados?.has(key)) {
+        combinado[key] = v;
+      }
+    }
+  }
+  if (local && typeof local === 'object' && !Array.isArray(local)) {
+    for (const [k, v] of Object.entries(local as Record<string, unknown>)) {
+      const key = k.trim();
+      if (key && !eliminados?.has(key)) {
+        combinado[key] = v;
+      }
+    }
+  }
+  return combinado;
+}
+
+/**
+ * REQ-NOTAS-09: Merge por `id` de plantillas custom de notas, conservando
+ * la entrada más reciente por timestamp (o local en empate).
+ */
+export function mergePlantillasNotasPorId(
+  remoto: unknown,
+  local: unknown
+): Array<Record<string, unknown>> {
+  const mapa = new Map<string, Record<string, unknown>>();
+  const leerTs = (obj: Record<string, unknown>): string =>
+    String(obj.updated_at || obj.created_at || '');
+
+  const insertar = (fuente: unknown, preferirEnEmpate: boolean) => {
+    if (!Array.isArray(fuente)) return;
+    for (const item of fuente) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const reg = item as Record<string, unknown>;
+      const id = String(reg.id || '').trim();
+      if (!id) continue;
+      const previo = mapa.get(id);
+      if (!previo) {
+        mapa.set(id, reg);
+        continue;
+      }
+      const tsPrev = leerTs(previo);
+      const tsNuevo = leerTs(reg);
+      if (tsNuevo > tsPrev || (preferirEnEmpate && tsNuevo >= tsPrev)) {
+        mapa.set(id, reg);
+      }
+    }
+  };
+
+  insertar(remoto, false);
+  insertar(local, true);
+  return Array.from(mapa.values());
+}

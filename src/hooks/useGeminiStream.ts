@@ -1,4 +1,5 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
+import { formatFechaIsoLocal } from '../utils/timeFormatters';
 
 export type GeminiAction =
   | 'clarificar_idea'
@@ -81,6 +82,13 @@ export function useGeminiStream(): UseGeminiStreamReturn {
     setStatus((prev) => (prev === 'streaming' ? 'completed' : prev));
   }, []);
 
+  // REQ-NOTAS-11: Cancelar cualquier fetch/stream activo al desmontar el consumidor
+  useEffect(() => {
+    return () => {
+      abortStream();
+    };
+  }, [abortStream]);
+
   const reset = useCallback(() => {
     abortStream();
     setStreamedText('');
@@ -132,10 +140,17 @@ export function useGeminiStream(): UseGeminiStreamReturn {
           signal: abortControllerRef.current.signal
         });
 
-        if (!response.ok) {
-          console.warn(
-            `[useGeminiStream] Edge Function remota respondió HTTP ${response.status}. Conmutando a simulador IA local...`
-          );
+        const MAX_STREAM_BYTES = 128 * 1024;
+        const contentType = (response.headers.get('content-type') || '').toLowerCase();
+        const esSse = contentType.includes('text/event-stream');
+        const esJson = contentType.includes('application/json');
+
+        if (!response.ok || (!esSse && !esJson)) {
+          if (import.meta.env.DEV) {
+            console.warn(
+              `[useGeminiStream] Edge Function remota respondió HTTP ${response.status} (Content-Type: ${contentType || 'desconocido'}). Conmutando a simulador IA local...`
+            );
+          }
           if (runIdRef.current !== currentRunId) return;
           setIsFallback(true);
           await simularStreamingLocal(
@@ -145,6 +160,20 @@ export function useGeminiStream(): UseGeminiStreamReturn {
             setStatus,
             () => runIdRef.current !== currentRunId
           );
+          return;
+        }
+
+        if (esJson) {
+          const jsonText = await response.text();
+          if (jsonText.length > MAX_STREAM_BYTES) {
+            abortControllerRef.current?.abort();
+            if (runIdRef.current === currentRunId) setStatus('completed');
+            return;
+          }
+          if (runIdRef.current === currentRunId) {
+            setStreamedText(jsonText);
+            setStatus('completed');
+          }
           return;
         }
 
@@ -178,6 +207,19 @@ export function useGeminiStream(): UseGeminiStreamReturn {
                   done?: boolean;
                 };
                 if (parsed.text) {
+                  if (acumulado.length + parsed.text.length > MAX_STREAM_BYTES) {
+                    const restante = Math.max(0, MAX_STREAM_BYTES - acumulado.length);
+                    if (restante > 0) {
+                      acumulado += parsed.text.slice(0, restante);
+                      setStreamedText(acumulado);
+                    }
+                    await reader.cancel().catch(() => {});
+                    abortControllerRef.current?.abort();
+                    if (runIdRef.current === currentRunId) {
+                      setStatus('completed');
+                    }
+                    return;
+                  }
                   acumulado += parsed.text;
                   setStreamedText(acumulado);
                 }
@@ -205,10 +247,12 @@ export function useGeminiStream(): UseGeminiStreamReturn {
             setStatus('completed');
           }
         } else {
-          console.warn(
-            '[useGeminiStream] Error de red o CORS al conectar con Edge Function. Conmutando a simulador IA local...',
-            err
-          );
+          if (import.meta.env.DEV) {
+            console.warn(
+              '[useGeminiStream] Error de red o CORS al conectar con Edge Function. Conmutando a simulador IA local...',
+              err
+            );
+          }
           setIsFallback(true);
           await simularStreamingLocal(
             action,
@@ -243,7 +287,7 @@ function construirJsonArquitectoOffline(payload: Record<string, unknown>): strin
     `Completar y validar ${nombre} cumpliendo el alcance, plazo y presupuesto definidos`;
   const tipoIniciativa = leerTextoPayload(payload, 'tipo_iniciativa') || 'Personal / General';
   const refinamiento = leerTextoPayload(payload, 'instruccion_refinamiento');
-  const hoyIso = new Date().toISOString().slice(0, 10);
+  const hoyIso = formatFechaIsoLocal(new Date());
   const fechaInicio =
     /^\d{4}-\d{2}-\d{2}$/.test(leerTextoPayload(payload, 'fecha_inicio'))
       ? leerTextoPayload(payload, 'fecha_inicio')
@@ -561,8 +605,9 @@ La iniciativa aborda la optimización de procesos mediante arquitectura modular.
     contenidoMock = JSON.stringify(items, null, 2);
   } else if (action === 'extraer_tareas_nota') {
     const titulo = leerTextoPayload(payload, 'titulo') || 'Nota';
-    const hoyIso = sumarDiasIsoLocal(new Date().toISOString().slice(0, 10), 1);
-    const proxIso = sumarDiasIsoLocal(new Date().toISOString().slice(0, 10), 3);
+    const hoyLocalIso = formatFechaIsoLocal(new Date());
+    const hoyIso = sumarDiasIsoLocal(hoyLocalIso, 1);
+    const proxIso = sumarDiasIsoLocal(hoyLocalIso, 3);
     contenidoMock = JSON.stringify(
       [
         {

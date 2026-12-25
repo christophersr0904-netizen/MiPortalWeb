@@ -79,8 +79,9 @@ export function esIdeaProcesada(estado?: string): boolean {
   return upper === 'CONVERTIDA' || upper === 'DESCARTADA' || upper === 'ARCHIVADA';
 }
 
-export function esIdeaIncubacion(estado?: string): boolean {
-  return (estado || '').toUpperCase() === 'INCUBACION';
+export function esIdeaIncubacion(estado?: string | null): boolean {
+  const upper = (estado || '').trim().toUpperCase();
+  return upper === 'INCUBACION' || upper === 'INCUBANDO';
 }
 
 export function esIdeaInbox(estado?: string): boolean {

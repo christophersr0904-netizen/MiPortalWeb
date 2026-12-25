@@ -972,12 +972,19 @@ export function normalizeNota(raw: unknown): NotaRecord {
   const rawAdjuntos = parseArray<Record<string, unknown>>(
     getProp(raw, 'adjuntos_drive_json', 'Adjuntos_Drive_JSON', 'adjuntosDriveJson', 'Adjuntos', 'adjuntos')
   );
-  const adjuntos_drive_json: AdjuntoDrive[] = rawAdjuntos.map((a, idx) => ({
-    id: String(a.id || `adj_${idx + 1}`),
-    nombre: String(a.nombre || a.name || 'Archivo Adjunto'),
-    url: String(a.url || a.link || ''),
-    mimeType: String(a.mimeType || a.tipo || 'application/octet-stream')
-  }));
+  const adjuntos_drive_json: AdjuntoDrive[] = rawAdjuntos.map((a, idx) => {
+    const rawTamano = Number(a.tamano_bytes);
+    const base: AdjuntoDrive = {
+      id: String(a.id || `adj_${idx + 1}`),
+      nombre: String(a.nombre || a.name || 'Archivo Adjunto'),
+      url: String(a.url || a.link || ''),
+      mimeType: String(a.mimeType || a.mime_type || a.tipo || 'application/octet-stream')
+    };
+    if (a.tamano_bytes !== undefined && Number.isFinite(rawTamano) && rawTamano >= 0) {
+      base.tamano_bytes = Math.trunc(rawTamano);
+    }
+    return base;
+  });
 
   // Enlaces a entidades
   const rawEnlaces = parseArray<Record<string, unknown>>(
@@ -1463,19 +1470,60 @@ export function resolverDependenciasTarea(
  * Evita colisiones por conteos reducidos tras borrados o desfasajes entre múltiples dispositivos.
  */
 export async function generarCodigoCorrelativoSeguro(
-  tableRef: { toArray?: () => Promise<Array<Record<string, unknown>>>; count?: () => Promise<number> } | unknown,
+  tableRef:
+    | {
+        toArray?: () => Promise<Array<Record<string, unknown>>>;
+        count?: () => Promise<number>;
+        schema?: { idxByName?: Record<string, unknown> };
+        orderBy?: (index: string) => { keys: () => Promise<unknown[]> };
+      }
+    | unknown,
   prefijo: string,
   padding: number = 3
 ): Promise<string> {
   try {
-    const tRef = tableRef as { toArray?: () => Promise<Array<Record<string, unknown>>>; count?: () => Promise<number> } | null | undefined;
+    const tRef = tableRef as
+      | {
+          toArray?: () => Promise<Array<Record<string, unknown>>>;
+          count?: () => Promise<number>;
+          schema?: { idxByName?: Record<string, unknown> };
+          orderBy?: (index: string) => { keys: () => Promise<unknown[]> };
+        }
+      | null
+      | undefined;
+
+    const regex = new RegExp(`^${prefijo}-(\\d+)`, 'i');
+
+    // REQ-NOTAS-11: Camino rápido indexado en navegador (evita deserializar Markdown/Base64 vía toArray)
+    if (
+      typeof indexedDB !== 'undefined' &&
+      tRef &&
+      typeof tRef.orderBy === 'function' &&
+      Boolean(tRef.schema?.idxByName?.['codigo_legado'])
+    ) {
+      try {
+        const keys = await tRef.orderBy('codigo_legado').keys();
+        let maxNum = 0;
+        for (const key of keys) {
+          const cod = String(key ?? '');
+          const m = cod.match(regex);
+          if (m) {
+            const num = parseInt(m[1], 10);
+            if (!Number.isNaN(num) && num > maxNum) maxNum = num;
+          }
+        }
+        return `${prefijo}-${String(maxNum + 1).padStart(padding, '0')}`;
+      } catch {
+        // Fallback seguro a toArray() si el índice no está disponible en el entorno actual
+      }
+    }
+
     if (!tRef || typeof tRef.toArray !== 'function') {
       const cnt = (await tRef?.count?.().catch(() => 0)) || 0;
       return `${prefijo}-${String(cnt + 1).padStart(padding, '0')}`;
     }
     const items = await tRef.toArray();
     let maxNum = 0;
-    const regex = new RegExp(`^${prefijo}-(\\d+)`, 'i');
     for (const item of items) {
       const cod = String(item.codigo_legado || item.codigo || item.id || '');
       const m = cod.match(regex);
@@ -1501,25 +1549,32 @@ export function sanitizarUrlExterna(url?: string | null): string | undefined {
   const trimmed = url.trim();
   if (!trimmed) return undefined;
 
-  // Bloqueo explícito de esquemas ejecutables o peligrosos
-  const lower = trimmed.toLowerCase();
-  if (
-    lower.startsWith('javascript:') ||
-    lower.startsWith('data:') ||
-    lower.startsWith('vbscript:') ||
-    lower.startsWith('file:')
-  ) {
+  // Allowlist estricta de esquemas: https://, http://, mailto:
+  if (/^mailto:/i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'mailto:' ? trimmed : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  let candidate = trimmed;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(candidate)) {
+    if (/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(\/.*)?$/i.test(candidate)) {
+      candidate = `https://${candidate}`;
+    } else {
+      return undefined;
+    }
+  }
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return candidate;
+    }
+  } catch {
     return undefined;
-  }
-
-  // Permitir protocolos seguros estándar
-  if (/^(https?:\/\/|mailto:)/i.test(trimmed)) {
-    return trimmed;
-  }
-
-  // Si no tiene protocolo pero parece dominio web válido (ej. drive.google.com/...)
-  if (/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(\/.*)?$/i.test(trimmed)) {
-    return `https://${trimmed}`;
   }
 
   return undefined;

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   BookOpen,
@@ -70,6 +71,7 @@ export const ModalCrearCuaderno: React.FC<ModalCrearCuadernoProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -80,7 +82,7 @@ export const ModalCrearCuaderno: React.FC<ModalCrearCuadernoProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -107,17 +109,18 @@ export const ModalCrearCuaderno: React.FC<ModalCrearCuadernoProps> = ({
     onClose();
   };
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm select-none transition-opacity duration-200"
+      aria-label={cuadernoEnEdicion ? 'Editar Cuaderno' : 'Nuevo Cuaderno'}
+      className="fixed inset-0 z-[10001] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-sm select-none transition-opacity duration-200"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className="w-full max-w-md bg-[#0D1526] border border-slate-800/60 rounded-2xl shadow-cobalt-2 p-5 text-slate-100 flex flex-col gap-4 relative"
+        className="relative z-[10002] w-full max-w-md max-h-[90dvh] overflow-y-auto bg-[#0D1526] border border-slate-800/60 rounded-t-3xl sm:rounded-2xl shadow-cobalt-3 p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 text-slate-100 flex flex-col gap-4"
       >
         {/* Cabecera del Modal */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-800/60">
@@ -137,7 +140,8 @@ export const ModalCrearCuaderno: React.FC<ModalCrearCuadernoProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-2 sm:p-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 transition-colors cursor-pointer"
+            aria-label="Cerrar modal de cuaderno"
+            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-2 sm:p-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition-colors cursor-pointer"
             title="Cerrar"
           >
             <X className="w-4 h-4" strokeWidth={1.75} />
@@ -160,7 +164,7 @@ export const ModalCrearCuaderno: React.FC<ModalCrearCuadernoProps> = ({
                 if (error) setError(null);
               }}
               placeholder="Ej. Arquitectura, Finanzas, Personal..."
-              className="w-full bg-slate-900/80 border border-slate-700/60 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-hidden focus:border-sky-500/60 focus:ring-1 focus:ring-sky-500/40 transition"
+              className="w-full bg-slate-900/80 border border-slate-700/60 rounded-xl px-3 py-2 text-base sm:text-xs text-slate-100 placeholder-slate-400 focus:outline-none focus:border-sky-500/60 focus:ring-1 focus:ring-sky-500/40 transition"
               maxLength={40}
             />
             {error && (
@@ -178,7 +182,7 @@ export const ModalCrearCuaderno: React.FC<ModalCrearCuadernoProps> = ({
               value={descripcion}
               onChange={(e) => setDescripcion(e.target.value)}
               placeholder="Breve propósito de este cuaderno (ej. Decisiones técnicas y notas de arquitectura)"
-              className="w-full bg-slate-900/80 border border-slate-700/60 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-hidden focus:border-sky-500/60 focus:ring-1 focus:ring-sky-500/40 transition resize-none custom-scrollbar"
+              className="w-full bg-slate-900/80 border border-slate-700/60 rounded-xl px-3 py-2 text-base sm:text-xs text-slate-100 placeholder-slate-400 focus:outline-none focus:border-sky-500/60 focus:ring-1 focus:ring-sky-500/40 transition resize-none custom-scrollbar"
               maxLength={200}
             />
           </div>
@@ -198,7 +202,8 @@ export const ModalCrearCuaderno: React.FC<ModalCrearCuadernoProps> = ({
                     type="button"
                     onClick={() => setIcono(item.id)}
                     title={item.label}
-                    className={`p-2 rounded-lg flex flex-col items-center justify-center transition-[transform,colors] duration-150 cursor-pointer ${
+                    aria-label={`Ícono ${item.label}`}
+                    className={`min-h-[36px] p-2 rounded-lg flex flex-col items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition-[transform,colors] duration-150 cursor-pointer ${
                       seleccionado
                         ? 'bg-sky-500/20 text-sky-300 border border-sky-500/50 shadow-xs scale-105'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent'
@@ -216,21 +221,22 @@ export const ModalCrearCuaderno: React.FC<ModalCrearCuadernoProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-1.5 rounded-xl border border-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 text-xs font-semibold transition cursor-pointer"
+              className="min-h-[44px] sm:min-h-[32px] px-3.5 py-1.5 rounded-xl border border-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 text-xs font-semibold transition cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={!nombre.trim()}
-              className="px-4 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold transition cursor-pointer shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+              className="min-h-[44px] sm:min-h-[32px] px-4 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 text-xs font-bold transition cursor-pointer shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {cuadernoEnEdicion ? 'Guardar Cambios' : 'Crear Cuaderno'}
             </button>
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 

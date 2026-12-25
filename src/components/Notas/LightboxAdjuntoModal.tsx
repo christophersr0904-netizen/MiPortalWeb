@@ -7,7 +7,7 @@
  * ============================================================================
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -24,7 +24,8 @@ import type { AdjuntoDrive } from '../../types';
 import {
   descargarAdjunto,
   esAdjuntoMetaSoloReferencia,
-  esImagenAdjunto
+  esImagenAdjunto,
+  esUrlAdjuntoSegura
 } from '../../utils/adjuntosHelpers';
 
 export interface LightboxAdjuntoModalProps {
@@ -37,7 +38,7 @@ export interface LightboxAdjuntoModalProps {
 
 const NIVELES_ZOOM = [1, 2, 3] as const;
 
-export const LightboxAdjuntoModal: React.FC<LightboxAdjuntoModalProps> = ({
+const LightboxAdjuntoModalComponent: React.FC<LightboxAdjuntoModalProps> = ({
   isOpen,
   adjuntos,
   indiceInicial = 0,
@@ -46,12 +47,27 @@ export const LightboxAdjuntoModal: React.FC<LightboxAdjuntoModalProps> = ({
 }) => {
   const [indiceActual, setIndiceActual] = useState(indiceInicial);
   const [zoomIdx, setZoomIdx] = useState<number>(0);
+  const [confirmandoEliminarId, setConfirmandoEliminarId] = useState<string | null>(null);
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    return () => {
+      if (confirmTimerRef.current) {
+        clearTimeout(confirmTimerRef.current);
+        confirmTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setConfirmandoEliminarId(null);
+      return;
+    }
     const clamped = Math.max(0, Math.min(indiceInicial, Math.max(0, adjuntos.length - 1)));
     setIndiceActual(clamped);
     setZoomIdx(0);
+    setConfirmandoEliminarId(null);
   }, [isOpen, indiceInicial, adjuntos.length]);
 
   const handleAnterior = useCallback(() => {
@@ -74,6 +90,7 @@ export const LightboxAdjuntoModal: React.FC<LightboxAdjuntoModalProps> = ({
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -99,7 +116,8 @@ export const LightboxAdjuntoModal: React.FC<LightboxAdjuntoModalProps> = ({
 
   const indiceSeguro = Math.max(0, Math.min(indiceActual, adjuntos.length - 1));
   const actual = adjuntos[indiceSeguro];
-  const esImagen = esImagenAdjunto(actual);
+  const urlSegura = esUrlAdjuntoSegura(actual.url);
+  const esImagen = urlSegura && esImagenAdjunto(actual);
   const esSoloMeta = esAdjuntoMetaSoloReferencia(actual.url);
   const zoomFactor = NIVELES_ZOOM[zoomIdx];
 
@@ -164,7 +182,7 @@ export const LightboxAdjuntoModal: React.FC<LightboxAdjuntoModalProps> = ({
             </>
           )}
 
-          {!esSoloMeta && actual.url && (
+          {!esSoloMeta && urlSegura && (
             <button
               type="button"
               onClick={() => descargarAdjunto(actual)}
@@ -180,6 +198,20 @@ export const LightboxAdjuntoModal: React.FC<LightboxAdjuntoModalProps> = ({
             <button
               type="button"
               onClick={() => {
+                if (confirmandoEliminarId !== actual.id) {
+                  setConfirmandoEliminarId(actual.id);
+                  if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+                  confirmTimerRef.current = setTimeout(() => {
+                    setConfirmandoEliminarId(null);
+                    confirmTimerRef.current = null;
+                  }, 4000);
+                  return;
+                }
+                if (confirmTimerRef.current) {
+                  clearTimeout(confirmTimerRef.current);
+                  confirmTimerRef.current = null;
+                }
+                setConfirmandoEliminarId(null);
                 onEliminar(actual.id);
                 if (adjuntos.length <= 1) {
                   onClose();
@@ -187,11 +219,16 @@ export const LightboxAdjuntoModal: React.FC<LightboxAdjuntoModalProps> = ({
                   setIndiceActual(Math.max(0, adjuntos.length - 2));
                 }
               }}
-              className="min-h-[44px] min-w-[44px] rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer"
-              title="Eliminar adjunto"
-              aria-label="Eliminar adjunto"
+              className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center gap-1.5 px-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition cursor-pointer ${
+                confirmandoEliminarId === actual.id
+                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 text-xs font-semibold'
+                  : 'text-slate-400 hover:text-rose-400 hover:bg-rose-500/10'
+              }`}
+              title={confirmandoEliminarId === actual.id ? 'Confirmar eliminación' : 'Eliminar adjunto'}
+              aria-label={confirmandoEliminarId === actual.id ? 'Confirmar eliminación del adjunto' : 'Eliminar adjunto'}
             >
-              <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+              <Trash2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+              {confirmandoEliminarId === actual.id && <span>Confirmar</span>}
             </button>
           )}
 
@@ -224,7 +261,7 @@ export const LightboxAdjuntoModal: React.FC<LightboxAdjuntoModalProps> = ({
               handleCiclarZoom();
             }}
             style={{ transform: `scale(${zoomFactor})` }}
-            className="max-h-full max-w-full object-contain rounded-xl transition-transform duration-200 ease-out cursor-zoom-in shadow-2xl"
+            className="max-h-full max-w-full object-contain rounded-xl transition-transform duration-200 ease-out cursor-zoom-in shadow-cobalt-3"
           />
         ) : (
           <div
@@ -241,9 +278,11 @@ export const LightboxAdjuntoModal: React.FC<LightboxAdjuntoModalProps> = ({
             <p className="text-xs text-slate-400 leading-relaxed">
               {esSoloMeta
                 ? 'Referencia local de metadatos: el archivo supera el límite de almacenamiento sincronizado y no contiene binario descargable.'
-                : 'Archivo disponible para descarga directa en este dispositivo.'}
+                : !urlSegura
+                  ? 'Recurso bloqueado por política de seguridad: solo se permiten enlaces HTTPS o archivos PDF/texto/imagen raster válidos.'
+                  : 'Archivo disponible para descarga directa en este dispositivo.'}
             </p>
-            {!esSoloMeta && actual.url && (
+            {!esSoloMeta && urlSegura && (
               <button
                 type="button"
                 onClick={() => descargarAdjunto(actual)}
@@ -290,3 +329,5 @@ export const LightboxAdjuntoModal: React.FC<LightboxAdjuntoModalProps> = ({
     document.body
   );
 };
+
+export const LightboxAdjuntoModal = React.memo(LightboxAdjuntoModalComponent);

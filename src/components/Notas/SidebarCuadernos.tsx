@@ -106,7 +106,7 @@ const ACCESOS_RAPIDOS_CONFIG: Array<{
   }
 ];
 
-export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
+const SidebarCuadernosComponent: React.FC<SidebarCuadernosProps> = ({
   blockActivo,
   setBlockActivo,
   bloquesUnicos,
@@ -503,13 +503,13 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
         createPortal(
           <div
             id="drawer-cuadernos-movil-backdrop"
-            className="fixed inset-0 z-[10000] md:hidden bg-slate-950/80 backdrop-blur-sm flex items-end"
+            className="fixed inset-0 z-[10001] md:hidden bg-slate-950/80 backdrop-blur-sm flex items-end"
             onClick={() => onCerrarDrawerMovil?.()}
           >
             <div
               id="drawer-cuadernos-movil"
               onClick={(e) => e.stopPropagation()}
-              className="w-full bg-[#0D1526] border-t border-white/[0.08] rounded-t-3xl max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl pb-[calc(env(safe-area-inset-bottom)+0.75rem)]"
+              className="relative z-[10002] w-full bg-[#0D1526] border-t border-white/[0.08] rounded-t-3xl max-h-[85dvh] flex flex-col overflow-hidden shadow-cobalt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]"
             >
               {/* Drag handle táctil */}
               <div className="mx-auto mt-2.5 mb-1 h-1.5 w-12 rounded-full bg-slate-700/70 shrink-0" />
@@ -545,7 +545,7 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
                     onCerrarDrawerMovil?.();
                     onAbrirModalCrear();
                   }}
-                  className="w-full h-10 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/30 font-semibold text-xs flex items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer"
+                  className="w-full min-h-[44px] h-11 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/30 font-semibold text-xs flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition active:scale-[0.98] cursor-pointer"
                 >
                   <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
                   <span>Nuevo Cuaderno</span>
@@ -558,6 +558,8 @@ export const SidebarCuadernos: React.FC<SidebarCuadernosProps> = ({
     </>
   );
 };
+
+export const SidebarCuadernos = React.memo(SidebarCuadernosComponent);
 
 export interface CarruselCuadernosMovilProps {
   blockActivo: string | null;

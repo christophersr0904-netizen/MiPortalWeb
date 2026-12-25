@@ -18,6 +18,14 @@ import {
   mergeGastosPorDetallar
 } from '../utils/plantillasGastoHelpers';
 import {
+  NOTAS_CUADERNOS_ELIMINADOS_KEY,
+  NOTAS_CUADERNOS_META_KEY,
+  NOTAS_PLANTILLAS_CUSTOM_KEY,
+  mergeCuadernosEliminados,
+  mergeCuadernosMeta,
+  mergePlantillasNotasPorId
+} from '../utils/notasPlantillasHelpers';
+import {
   DEFAULT_USER_ID,
   isUuid,
   sanitizarProyectoPayload,
@@ -957,7 +965,11 @@ class SyncManager {
                   };
                 }
               }
-              if (esTablaFinancieraCore) {
+              if (targetTable === 'notas') {
+                registroSanitizado = sanitizarNotaInbound(rawNew, localPrevio);
+              } else if (targetTable === 'ideas') {
+                registroSanitizado = sanitizarIdeaInbound(rawNew, localPrevio);
+              } else if (esTablaFinancieraCore) {
                 registroSanitizado = this.preservarCamposLocalesFinanzas(targetTable, rawNew, localPrevio);
               }
               await refConGet.put(registroSanitizado as Parameters<typeof refDexie.put>[0]);
@@ -2862,12 +2874,30 @@ class SyncManager {
 
     try {
       const activeUserId = await this.resolverUsuarioActivo();
-      // REQ-FINANZAS-12: Merge por elemento en claves KV de arrays antes de push para evitar lost updates
-      const clavesArrayPresentes = pendientes
-        .map((p) => String(p.id))
-        .filter((k) => k === PLANTILLAS_GASTO_CONFIG_KEY || k === GASTOS_POR_DETALLAR_CONFIG_KEY);
+      // REQ-FINANZAS-12 / REQ-NOTAS-09: Merge por elemento en claves KV antes de push para evitar lost updates
+      const clavesMergeables = new Set<string>([
+        PLANTILLAS_GASTO_CONFIG_KEY,
+        GASTOS_POR_DETALLAR_CONFIG_KEY,
+        NOTAS_CUADERNOS_ELIMINADOS_KEY,
+        NOTAS_CUADERNOS_META_KEY,
+        NOTAS_PLANTILLAS_CUSTOM_KEY
+      ]);
+      const clavesArrayPresentes = Array.from(
+        new Set(
+          pendientes
+            .map((p) => String(p.id))
+            .filter((k) => clavesMergeables.has(k))
+        )
+      );
+      if (
+        clavesArrayPresentes.includes(NOTAS_CUADERNOS_META_KEY) &&
+        !clavesArrayPresentes.includes(NOTAS_CUADERNOS_ELIMINADOS_KEY)
+      ) {
+        clavesArrayPresentes.push(NOTAS_CUADERNOS_ELIMINADOS_KEY);
+      }
       const remotoKvMap = new Map<string, unknown>();
       let idsGastosLocales: Set<string> | undefined;
+      let cuadernosEliminadosSet: Set<string> | undefined;
 
       if (clavesArrayPresentes.length > 0) {
         try {
@@ -2893,6 +2923,21 @@ class SyncManager {
             // Sin filtrado en entorno mock
           }
         }
+        if (clavesArrayPresentes.includes(NOTAS_CUADERNOS_META_KEY)) {
+          const pendElim = pendientes.find((p) => String(p.id) === NOTAS_CUADERNOS_ELIMINADOS_KEY);
+          let localElimValor: unknown = pendElim?.valor;
+          if (localElimValor === undefined && db.configuracion_usuario && typeof db.configuracion_usuario.get === 'function') {
+            try {
+              const localElimRec = await db.configuracion_usuario.get(NOTAS_CUADERNOS_ELIMINADOS_KEY);
+              localElimValor = localElimRec?.valor;
+            } catch {
+              // Ignorar en entorno mock
+            }
+          }
+          cuadernosEliminadosSet = new Set(
+            mergeCuadernosEliminados(remotoKvMap.get(NOTAS_CUADERNOS_ELIMINADOS_KEY), localElimValor)
+          );
+        }
       }
 
       const payloads = pendientes.map((p) => {
@@ -2902,6 +2947,12 @@ class SyncManager {
           valorFinal = mergePlantillasGastoPorId(remotoKvMap.get(keyStr), valorFinal);
         } else if (keyStr === GASTOS_POR_DETALLAR_CONFIG_KEY) {
           valorFinal = mergeGastosPorDetallar(remotoKvMap.get(keyStr), valorFinal, idsGastosLocales);
+        } else if (keyStr === NOTAS_CUADERNOS_ELIMINADOS_KEY && remotoKvMap.has(keyStr)) {
+          valorFinal = mergeCuadernosEliminados(remotoKvMap.get(keyStr), valorFinal);
+        } else if (keyStr === NOTAS_CUADERNOS_META_KEY) {
+          valorFinal = mergeCuadernosMeta(remotoKvMap.get(keyStr), valorFinal, cuadernosEliminadosSet);
+        } else if (keyStr === NOTAS_PLANTILLAS_CUSTOM_KEY && remotoKvMap.has(keyStr)) {
+          valorFinal = mergePlantillasNotasPorId(remotoKvMap.get(keyStr), valorFinal);
         }
         return {
           id: keyStr,
@@ -3874,6 +3925,12 @@ class SyncManager {
                 valorFusionado = mergePlantillasGastoPorId(valorFusionado, localPrevio.valor);
               } else if (idStr === GASTOS_POR_DETALLAR_CONFIG_KEY) {
                 valorFusionado = mergeGastosPorDetallar(valorFusionado, localPrevio.valor);
+              } else if (idStr === NOTAS_CUADERNOS_ELIMINADOS_KEY) {
+                valorFusionado = mergeCuadernosEliminados(valorFusionado, localPrevio.valor);
+              } else if (idStr === NOTAS_CUADERNOS_META_KEY) {
+                valorFusionado = mergeCuadernosMeta(valorFusionado, localPrevio.valor);
+              } else if (idStr === NOTAS_PLANTILLAS_CUSTOM_KEY) {
+                valorFusionado = mergePlantillasNotasPorId(valorFusionado, localPrevio.valor);
               }
             }
             registroFinal = {

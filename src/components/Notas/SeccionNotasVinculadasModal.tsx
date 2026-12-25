@@ -77,7 +77,7 @@ export const SeccionNotasVinculadasModal: React.FC<SeccionNotasVinculadasModalPr
           <div>
             <h4 className="font-bold text-slate-100 text-xs flex items-center gap-1.5">
               <span>Notas Vinculadas</span>
-              <span className="font-mono tabular-nums text-[10px] font-bold px-2 py-0.2 rounded-full bg-sky-950/60 text-sky-300 border border-sky-800/40">
+              <span className="font-mono tabular-nums text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-950/60 text-sky-300 border border-sky-800/40">
                 {notas.length}
               </span>
             </h4>
@@ -120,7 +120,7 @@ export const SeccionNotasVinculadasModal: React.FC<SeccionNotasVinculadasModalPr
                     {nota.titulo}
                   </h5>
                   {nota.block_nombre && (
-                    <span className="inline-flex items-center gap-0.5 text-[9px] px-1.5 py-0.2 rounded bg-slate-800/80 text-slate-300 border border-slate-700/70 shrink-0">
+                    <span className="inline-flex items-center gap-0.5 text-[9px] px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-300 border border-slate-700/70 shrink-0">
                       <BookOpen className="w-2.5 h-2.5 text-sky-400" strokeWidth={1.75} />
                       <span>{nota.block_nombre}</span>
                     </span>
@@ -135,7 +135,8 @@ export const SeccionNotasVinculadasModal: React.FC<SeccionNotasVinculadasModalPr
                 <button
                   type="button"
                   onClick={() => setNotaParaEditar(nota)}
-                  className="min-h-[32px] min-w-[32px] p-1 rounded text-slate-400 hover:text-sky-400 hover:bg-slate-800/70 transition inline-flex items-center justify-center cursor-pointer"
+                  aria-label={`Abrir nota ${nota.titulo}`}
+                  className="min-h-[36px] min-w-[36px] sm:min-h-[32px] sm:min-w-[32px] p-1 rounded text-slate-400 hover:text-sky-400 hover:bg-slate-800/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition inline-flex items-center justify-center cursor-pointer"
                   title="Abrir editor completo de la nota"
                 >
                   <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -143,7 +144,8 @@ export const SeccionNotasVinculadasModal: React.FC<SeccionNotasVinculadasModalPr
                 <button
                   type="button"
                   onClick={(e) => handleDesvincular(e, nota)}
-                  className="min-h-[32px] min-w-[32px] p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition inline-flex items-center justify-center cursor-pointer"
+                  aria-label={`Desvincular nota ${nota.titulo}`}
+                  className="min-h-[36px] min-w-[36px] sm:min-h-[32px] sm:min-w-[32px] p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 transition inline-flex items-center justify-center cursor-pointer"
                   title="Desvincular nota"
                 >
                   <Unlink className="w-3.5 h-3.5" strokeWidth={1.75} />
