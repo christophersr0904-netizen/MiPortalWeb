@@ -14,7 +14,10 @@ import { GraficoDesfaseEsfuerzo } from './GraficoDesfaseEsfuerzo';
 import { ResumenSemanalAccionable } from './ResumenSemanalAccionable';
 import { ModalDetalleMeta360 } from '../Metas/ModalDetalleMeta360';
 import { ModalActividadFlow } from '../../Modals/ModalActividadFlow';
-import type { ActividadPersonal } from '../../../types';
+import type { ActividadPersonal, HitoPlanRecord, HabitoLogRecord } from '../../../types';
+
+const EMPTY_HITOS_DASH: HitoPlanRecord[] = [];
+const EMPTY_LOGS_DASH: HabitoLogRecord[] = [];
 
 interface DashboardHabitosProps {
   onCrearActividad?: () => void;
@@ -25,9 +28,21 @@ export const DashboardHabitos: React.FC<DashboardHabitosProps> = ({ onCrearActiv
   const [meta360Id, setMeta360Id] = useState<string | null>(null);
   const [actividadAjustar, setActividadAjustar] = useState<ActividadPersonal | null>(null);
 
-  const hitosRaw = useLiveQuery(() => db.planes_accion_hitos.toArray(), []) || [];
+  // Consulta consolidada Dexie (1 único useLiveQuery con Promise.all síncrono)
+  const dashLiveData = useLiveQuery(
+    async () => {
+      const [hitosArr, logsArr] = await Promise.all([
+        db.planes_accion_hitos.toArray(),
+        db.habito_cumplimiento_logs.toArray()
+      ]);
+      return { hitosArr, logsArr };
+    },
+    []
+  );
+
+  const hitosRaw = dashLiveData?.hitosArr ?? EMPTY_HITOS_DASH;
   const hitos = React.useMemo(() => deduplicarHitosPlan(hitosRaw), [hitosRaw]);
-  const logs = useLiveQuery(() => db.habito_cumplimiento_logs.toArray(), []) || [];
+  const logs = dashLiveData?.logsArr ?? EMPTY_LOGS_DASH;
 
   const meta360Seleccionada: MetaConDetalle | null = React.useMemo(() => {
     if (!meta360Id) return null;
@@ -52,7 +67,7 @@ export const DashboardHabitos: React.FC<DashboardHabitosProps> = ({ onCrearActiv
   return (
     <div
       id="dashboard-habitos-container"
-      className="flex-1 flex flex-col min-h-0 overflow-y-auto overscroll-contain p-4 lg:p-6 pb-24 md:pb-8 bg-[#040711] transition-colors duration-200 space-y-4 lg:space-y-5 scrollbar-thin scrollbar-thumb-slate-800"
+      className="flex-1 flex flex-col min-h-0 overflow-y-auto overscroll-contain p-4 lg:p-6 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-8 bg-[#040711] transition-colors duration-200 space-y-4 lg:space-y-5 scrollbar-thin scrollbar-thumb-slate-800"
     >
       {/* 0. BLOQUE HERO ACCIONABLE: RESUMEN SEMANAL DE HÁBITOS (REQ-HABITOS-05) */}
       <ResumenSemanalAccionable

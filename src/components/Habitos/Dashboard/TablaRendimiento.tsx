@@ -155,8 +155,20 @@ const TablaRendimientoComponent: React.FC<TablaRendimientoProps> = ({ actividade
       {/* VISTA DE TARJETAS APILADAS MÓVIL (<640px — Cero Scroll Horizontal) */}
       <div className="block sm:hidden space-y-2.5">
         {actividadesFiltradas.length === 0 ? (
-          <div className="py-8 text-center text-slate-400 text-xs rounded-xl bg-[#040711]/60 border border-slate-800/60">
-            No se encontraron hábitos con los criterios de búsqueda.
+          <div className="py-8 px-4 text-center text-slate-400 text-xs rounded-xl bg-[#040711]/60 border border-slate-800/60 space-y-3">
+            <p>No se encontraron hábitos con los criterios de búsqueda.</p>
+            {(busqueda.trim() !== '' || filtroCategoria !== 'TODOS') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBusqueda('');
+                  setFiltroCategoria('TODOS');
+                }}
+                className="min-h-[40px] px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                Limpiar filtros
+              </button>
+            )}
           </div>
         ) : (
           actividadesFiltradas.map((a) => {
@@ -235,7 +247,21 @@ const TablaRendimientoComponent: React.FC<TablaRendimientoProps> = ({ actividade
             {actividadesFiltradas.length === 0 ? (
               <tr>
                 <td colSpan={6} className="py-8 text-center text-slate-400 text-xs">
-                  No se encontraron hábitos con los criterios de búsqueda.
+                  <div className="flex flex-col items-center gap-3">
+                    <span>No se encontraron hábitos con los criterios de búsqueda.</span>
+                    {(busqueda.trim() !== '' || filtroCategoria !== 'TODOS') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBusqueda('');
+                          setFiltroCategoria('TODOS');
+                        }}
+                        className="min-h-[40px] px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      >
+                        Limpiar filtros
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ) : (

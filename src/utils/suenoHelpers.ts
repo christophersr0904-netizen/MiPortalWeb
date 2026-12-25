@@ -45,15 +45,29 @@ export function minutosAHora(minutos: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+const REGEX_HORA_HHMM = /^\d{1,2}:\d{2}$/;
+
+/**
+ * Valida que una cadena tenga formato horario HH:MM real.
+ */
+function esHoraValidaHHMM(hora?: string | null): boolean {
+  if (!hora || typeof hora !== 'string') return false;
+  return REGEX_HORA_HHMM.test(hora.trim());
+}
+
 /**
  * Calcula la duración neta en minutos entre horaInicio y horaFin soportando
  * cruce de medianoche (ej. 23:30 -> 07:00 = 450 min; 00:30 -> 07:30 = 420 min).
+ * Retorna 0 si alguna de las horas viene vacía o con formato inválido.
  */
 export function calcularDuracionEntreHorasMin(
   horaInicio: string,
   horaFin: string,
   despertaresMin: number = 0
 ): number {
+  if (!esHoraValidaHHMM(horaInicio) || !esHoraValidaHHMM(horaFin)) {
+    return 0;
+  }
   const ini = horaAMinutos(horaInicio);
   const fin = horaAMinutos(horaFin);
   let bruto = fin - ini;
@@ -334,6 +348,11 @@ export function calcularResumenSemanalSueno(
         ? Math.round(reg.duracion_real_min)
         : calcularDuracionEntreHorasMin(reg.hora_dormir, reg.hora_despertar, reg.despertares_min || 0);
 
+    const tieneNocheReal =
+      esHoraValidaHHMM(reg.hora_dormir) &&
+      esHoraValidaHHMM(reg.hora_despertar) &&
+      duracionNocturnaMin > 0;
+
     const siestas = Array.isArray(reg.siestas_json) ? reg.siestas_json : [];
     const duracionSiestasMin = siestas.reduce((acc, s) => {
       const d = Number.isFinite(s.duracion_min) && s.duracion_min > 0
@@ -342,15 +361,36 @@ export function calcularResumenSemanalSueno(
       return acc + d;
     }, 0);
 
-    const duracionTotalMin = duracionNocturnaMin + duracionSiestasMin;
+    const duracionTotalMin = (tieneNocheReal ? duracionNocturnaMin : 0) + duracionSiestasMin;
+    totalSiestasMin += duracionSiestasMin;
+    cantidadSiestas += siestas.length;
+
+    if (!tieneNocheReal) {
+      // Registro de solo siesta: no contaminar promedio nocturno, regularidad ni jetlag social
+      dias.push({
+        fecha,
+        registro: reg,
+        planHoraDormir: plan.horaDormir,
+        planHoraDespertar: plan.horaDespertar,
+        metaMin: plan.duracionMetaMin,
+        duracionNocturnaMin: 0,
+        duracionSiestasMin,
+        duracionTotalMin,
+        deltaMin: 0,
+        estado: 'SIN_REGISTRO',
+        etiquetaEstado: duracionSiestasMin > 0 ? 'Solo siesta' : 'Sin registro',
+        desfaseDormirMin: null,
+        desfaseDespertarMin: null
+      });
+      continue;
+    }
+
     const duracionEvaluada = cfg.incluir_siestas_en_balance ? duracionTotalMin : duracionNocturnaMin;
     const evaluacion = evaluarEstadoSueno(duracionEvaluada, plan.duracionMetaMin);
 
     diasRegistrados += 1;
     sumaNocturna += duracionNocturnaMin;
     sumaTotal += duracionTotalMin;
-    totalSiestasMin += duracionSiestasMin;
-    cantidadSiestas += siestas.length;
     balanceSemanalMin += evaluacion.deltaMin;
 
     horasDormirMin.push(horaAMinutos(reg.hora_dormir));
@@ -457,7 +497,14 @@ export function calcularFranjasSuenoVisiblesEnDia(
   const franjas: FranjaSuenoVisual[] = [];
 
   // 1. Franja AMANECER: cierre del descanso nocturno que termina en fechaIso
-  const horaDespertarEfectiva = registroDelDia?.hora_despertar || planHoy.horaDespertar;
+  const tieneDespertarReal = Boolean(
+    registroDelDia &&
+      esHoraValidaHHMM(registroDelDia.hora_dormir) &&
+      esHoraValidaHHMM(registroDelDia.hora_despertar)
+  );
+  const horaDespertarEfectiva = tieneDespertarReal
+    ? registroDelDia!.hora_despertar
+    : planHoy.horaDespertar;
   const despertarMin = horaAMinutos(horaDespertarEfectiva);
   if (despertarMin > inicioVentanaMin) {
     const finAcotado = Math.min(despertarMin, finVentanaMin);
@@ -468,14 +515,21 @@ export function calcularFranjasSuenoVisiblesEnDia(
         horaFin: minutosAHora(finAcotado),
         inicioMin: inicioVentanaMin,
         finMin: finAcotado,
-        esReal: Boolean(registroDelDia),
+        esReal: tieneDespertarReal,
         duracionMin: finAcotado - inicioVentanaMin
       });
     }
   }
 
   // 2. Franja NOCHE: inicio del descanso nocturno de la noche de fechaIso
-  const horaDormirEfectiva = registroDiaSiguiente?.hora_dormir || planHoy.horaDormir;
+  const tieneDormirReal = Boolean(
+    registroDiaSiguiente &&
+      esHoraValidaHHMM(registroDiaSiguiente.hora_dormir) &&
+      esHoraValidaHHMM(registroDiaSiguiente.hora_despertar)
+  );
+  const horaDormirEfectiva = tieneDormirReal
+    ? registroDiaSiguiente!.hora_dormir
+    : planHoy.horaDormir;
   const dormirMin = horaAMinutos(horaDormirEfectiva);
   // Solo proyectar en la noche de fechaIso si la hora de dormir ocurre antes de medianoche (>= 12:00)
   if (dormirMin >= 720 && dormirMin < finVentanaMin) {
@@ -487,7 +541,7 @@ export function calcularFranjasSuenoVisiblesEnDia(
         horaFin: minutosAHora(finVentanaMin),
         inicioMin: iniAcotado,
         finMin: finVentanaMin,
-        esReal: Boolean(registroDiaSiguiente),
+        esReal: tieneDormirReal,
         duracionMin: finVentanaMin - iniAcotado
       });
     }

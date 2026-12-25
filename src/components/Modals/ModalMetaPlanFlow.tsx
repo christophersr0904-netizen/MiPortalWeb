@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -20,15 +20,21 @@ import {
 } from 'lucide-react';
 import {
   CATEGORIAS_VIDA_MAP,
+  type ActividadPersonal,
   type CategoriaVida,
   type MetaPlanRecord,
   type ModoComputoVinculo,
+  type ProyectoRecord,
   type TipoEnfoqueMeta,
   type TipoMeta
 } from '../../types';
+
+const EMPTY_ACTIVIDADES_META_FLOW: ActividadPersonal[] = [];
+const EMPTY_PROYECTOS_META_FLOW: ProyectoRecord[] = [];
 import { guardarMetaPlanLocal, resolverEnfoqueMeta } from '../../services/metasService';
 import { mostrarToastCobalt } from '../../utils/toastCobalt';
 import { InputFechaCobalt } from '../UI/InputFechaCobalt';
+import { formatFechaIsoLocal } from '../../utils/timeFormatters';
 
 interface ModalMetaPlanFlowProps {
   isOpen: boolean;
@@ -78,7 +84,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
   const [nivelRescateMinimo, setNivelRescateMinimo] = useState<number>(20);
   const [pesoHitosPct, setPesoHitosPct] = useState<number>(50);
   const [pesoHabitosPct, setPesoHabitosPct] = useState<number>(50);
-  const [fechaInicio, setFechaInicio] = useState(new Date().toISOString().split('T')[0]);
+  const [fechaInicio, setFechaInicio] = useState(() => formatFechaIsoLocal(new Date()));
   const [fechaFin, setFechaFin] = useState('');
   const [estado, setEstado] = useState('02_En_Progreso');
   const [proyectoId, setProyectoId] = useState('');
@@ -97,16 +103,27 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
   const [metaVolumenSel, setMetaVolumenSel] = useState<number>(50);
   const [pesoContribSel, setPesoContribSel] = useState<number>(100);
 
-  // Hábitos y Proyectos disponibles en Dexie
-  const actividadesDisponibles = useLiveQuery(() => db.actividades_personales.toArray(), [], []);
-  const proyectosDisponibles = useLiveQuery(
-    () => db.proyectos.toArray().then((list) => list.filter((p) => p.estado_proyecto !== '05_Archivado')),
-    [],
-    []
+  // Hábitos y Proyectos consolidados en 1 único useLiveQuery con bypass cuando está cerrado
+  const catalogosMetaLive = useLiveQuery(
+    async () => {
+      if (!isOpen) return null;
+      const [actsArr, proysArr] = await Promise.all([
+        db.actividades_personales.toArray(),
+        db.proyectos.toArray()
+      ]);
+      return {
+        actsArr,
+        proysArr: proysArr.filter((p) => p.estado_proyecto !== '05_Archivado')
+      };
+    },
+    [isOpen]
   );
+  const actividadesDisponibles = catalogosMetaLive?.actsArr ?? EMPTY_ACTIVIDADES_META_FLOW;
+  const proyectosDisponibles = catalogosMetaLive?.proysArr ?? EMPTY_PROYECTOS_META_FLOW;
 
-  // Cargar datos si se recibe metaParaEditar
+  // Cargar datos si se recibe metaParaEditar (con guarda cancelled anti-stale)
   useEffect(() => {
+    let cancelled = false;
     if (metaParaEditar) {
       setNombreMeta(metaParaEditar.nombre_meta || '');
       setDescripcion(metaParaEditar.descripcion || '');
@@ -123,7 +140,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
       setNivelRescateMinimo(metaParaEditar.nivel_rescate_minimo || 0);
       setPesoHitosPct(metaParaEditar.peso_hitos_pct ?? 50);
       setPesoHabitosPct(metaParaEditar.peso_habitos_pct ?? 50);
-      setFechaInicio(metaParaEditar.fecha_inicio || new Date().toISOString().split('T')[0]);
+      setFechaInicio(metaParaEditar.fecha_inicio || formatFechaIsoLocal(new Date()));
       setFechaFin(metaParaEditar.fecha_fin || '');
       setEstado(metaParaEditar.estado || '02_En_Progreso');
       setProyectoId(metaParaEditar.proyecto_id || '');
@@ -134,6 +151,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
         .equals(metaParaEditar.id)
         .toArray()
         .then((items) => {
+          if (cancelled) return;
           setHitos(
             items.map((h) => ({
               id: h.id,
@@ -152,6 +170,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
         .equals(metaParaEditar.id)
         .toArray()
         .then((items) => {
+          if (cancelled) return;
           setVinculos(
             items.map((v) => ({
               id: v.id,
@@ -176,7 +195,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
       setNivelRescateMinimo(20);
       setPesoHitosPct(50);
       setPesoHabitosPct(50);
-      setFechaInicio(new Date().toISOString().split('T')[0]);
+      setFechaInicio(formatFechaIsoLocal(new Date()));
       setFechaFin('');
       setEstado('02_En_Progreso');
       setProyectoId('');
@@ -184,6 +203,9 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
       setVinculos([]);
     }
     setTabActiva('datos');
+    return () => {
+      cancelled = true;
+    };
   }, [metaParaEditar, isOpen]);
 
   // Manejo de teclado Escape respetando gobernanza LIFO
@@ -191,6 +213,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -250,13 +273,19 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
     setVinculos(vinculos.filter((_, i) => i !== index));
   };
 
-  // Guardado Final Atómico
+  const [isSaving, setIsSaving] = useState(false);
+  const submitLockRef = useRef(false);
+
+  // Guardado Final Atómico con lock síncrono
   const handleGuardar = async () => {
     if (!nombreMeta.trim()) {
       mostrarToastCobalt('Por favor asigna un título descriptivo a la meta.', 'warning');
       setTabActiva('datos');
       return;
     }
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
+    setIsSaving(true);
 
     try {
       await guardarMetaPlanLocal(
@@ -288,8 +317,11 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
       if (onGuardado) onGuardado();
       onClose();
     } catch (error) {
-      console.error('Error al guardar meta:', error);
+      console.error('Error al guardar meta:', import.meta.env.DEV ? error : (error instanceof Error ? error.message : 'Error interno'));
       mostrarToastCobalt('No se pudo guardar la meta en Dexie Local-First.', 'error');
+    } finally {
+      submitLockRef.current = false;
+      setIsSaving(false);
     }
   };
 
@@ -301,7 +333,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
       cardId="modal-meta-plan-container"
       ariaLabel="Meta y Plan de Accion"
       backdropClassName="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm"
-      cardClassName="w-full max-w-3xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-700/60 shadow-2xl overflow-hidden flex flex-col text-slate-100"
+      cardClassName="w-full max-w-3xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-700/60 shadow-cobalt-3 overflow-hidden flex flex-col text-slate-100"
       cardStyle={{
         boxShadow: '0 20px 40px -10px rgba(2, 6, 23, 0.9), 0 10px 20px -5px rgba(30, 58, 138, 0.25)'
       }}
@@ -330,6 +362,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Cerrar modal"
             className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:w-8 sm:h-8 p-2 sm:p-0 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 flex items-center justify-center transition-colors cursor-pointer"
             title="Cerrar modal (Esc)"
           >
@@ -447,7 +480,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
                   value={nombreMeta}
                   onChange={(e) => setNombreMeta(e.target.value)}
                   placeholder="Ej: Correr Media Maratón (21 km), Aprender Alemán B1..."
-                  className="w-full px-3.5 py-2 rounded-xl bg-slate-900/80 border border-slate-700/80 text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-teal-500 focus:ring-1 focus:ring-teal-500 transition"
+                  className="w-full px-3.5 py-2 rounded-xl bg-slate-900/80 border border-slate-700/80 text-base sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500 transition"
                   autoFocus
                 />
               </div>
@@ -514,7 +547,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
                   value={descripcion}
                   onChange={(e) => setDescripcion(e.target.value)}
                   placeholder="¿Por qué es crucial esta meta? ¿Qué entregable o transformación persigue?"
-                  className="w-full px-3.5 py-2 rounded-xl bg-slate-900/80 border border-slate-700/80 text-xs text-white placeholder-slate-500 focus:outline-hidden focus:border-teal-500 focus:ring-1 focus:ring-teal-500 transition resize-none"
+                  className="w-full px-3.5 py-2 rounded-xl bg-slate-900/80 border border-slate-700/80 text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500 transition resize-none"
                 />
               </div>
 
@@ -547,7 +580,13 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
                       type="number"
                       min={0}
                       value={metaObjetivoTotal}
-                      onChange={(e) => setMetaObjetivoTotal(Number(e.target.value))}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        setMetaObjetivoTotal(Number.isFinite(n) ? Math.max(0, n) : 0);
+                      }}
                       placeholder={tipoEnfoque === 'PLAN_PROGRESIVO' ? '0 (sin techo)' : '100'}
                       className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono tabular-nums text-white"
                     />
@@ -559,8 +598,15 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
                     </label>
                     <input
                       type="number"
+                      min={0}
                       value={nivelRescateMinimo}
-                      onChange={(e) => setNivelRescateMinimo(Number(e.target.value))}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        setNivelRescateMinimo(Number.isFinite(n) ? Math.max(0, n) : 0);
+                      }}
                       className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono tabular-nums text-amber-400"
                     />
                   </div>
@@ -662,7 +708,13 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
                   min={0.1}
                   step={0.5}
                   value={nuevoHitoPeso}
-                  onChange={(e) => setNuevoHitoPeso(Number(e.target.value))}
+                  onKeyDown={(e) => {
+                    if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                  }}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    setNuevoHitoPeso(Number.isFinite(n) ? Math.min(999.99, Math.max(0.1, n)) : 1);
+                  }}
                   className="w-full sm:w-20 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
                   title="Peso relativo del hito (ej: 1.0)"
                 />
@@ -692,7 +744,8 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
                         <button
                           type="button"
                           onClick={() => handleToggleHitoCheck(idx)}
-                          className={`w-5 h-5 rounded-md flex items-center justify-center transition cursor-pointer shrink-0 ${
+                          aria-label={h.completado ? `Desmarcar hito ${h.titulo_hito}` : `Completar hito ${h.titulo_hito}`}
+                          className={`min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 sm:w-5 sm:h-5 rounded-md flex items-center justify-center transition cursor-pointer shrink-0 ${
                             h.completado
                               ? 'bg-emerald-500 text-white'
                               : 'bg-slate-800 border border-slate-700 text-slate-400 hover:border-teal-500'
@@ -724,7 +777,8 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
                       <button
                         type="button"
                         onClick={() => handleEliminarHito(idx)}
-                        className="text-slate-500 hover:text-rose-400 p-1.5 transition cursor-pointer"
+                        aria-label={`Eliminar hito ${h.titulo_hito}`}
+                        className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-rose-400 p-1.5 transition cursor-pointer"
                         title="Eliminar hito"
                       >
                         <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -787,9 +841,16 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
                     </label>
                     <input
                       type="number"
+                      min={0}
                       step={0.1}
                       value={factorConvSel}
-                      onChange={(e) => setFactorConvSel(Number(e.target.value))}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        setFactorConvSel(Number.isFinite(n) ? Math.min(999.99, Math.max(0, n)) : 1);
+                      }}
                       className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
                     />
                   </div>
@@ -800,8 +861,15 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
                     </label>
                     <input
                       type="number"
+                      min={0}
                       value={metaVolumenSel}
-                      onChange={(e) => setMetaVolumenSel(Number(e.target.value))}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        setMetaVolumenSel(Number.isFinite(n) ? Math.max(0, n) : 0);
+                      }}
                       className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
                     />
                   </div>
@@ -812,8 +880,16 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
                     </label>
                     <input
                       type="number"
+                      min={0}
+                      max={100}
                       value={pesoContribSel}
-                      onChange={(e) => setPesoContribSel(Number(e.target.value))}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        setPesoContribSel(Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0);
+                      }}
                       className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
                     />
                   </div>
@@ -861,7 +937,8 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
                         <button
                           type="button"
                           onClick={() => handleEliminarVinculo(idx)}
-                          className="text-slate-500 hover:text-rose-400 p-1.5 transition cursor-pointer"
+                          aria-label={`Desvincular hábito ${habito?.nombre_actividad || 'vinculado'}`}
+                          className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-rose-400 p-1.5 transition cursor-pointer"
                           title="Desvincular hábito"
                         >
                           <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -876,7 +953,7 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
         </div>
 
         {/* PIE DEL MODAL DE ACCIONES */}
-        <div className="sticky bottom-0 shrink-0 bg-[#0D1526]/95 backdrop-blur-md p-3 border-t border-slate-800/80 flex items-center justify-between">
+        <div className="sticky bottom-0 shrink-0 bg-[#0D1526]/95 backdrop-blur-md p-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-slate-800/80 flex items-center justify-between">
           <div>
             {tabActiva !== 'datos' ? (
               <button
@@ -912,11 +989,12 @@ export const ModalMetaPlanFlow: React.FC<ModalMetaPlanFlowProps> = ({
 
             <button
               type="button"
+              disabled={isSaving}
               onClick={handleGuardar}
-              className="px-4 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-md shadow-teal-900/40 cursor-pointer"
+              className="px-4 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-md shadow-teal-900/40 cursor-pointer disabled:opacity-50"
             >
               <Save className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>Guardar Meta & Plan</span>
+              <span>{isSaving ? 'Guardando...' : 'Guardar Meta & Plan'}</span>
             </button>
           </div>
         </div>

@@ -17,6 +17,10 @@ import { TabSuenoHoy } from './TabSuenoHoy';
 import { TabSuenoSemana } from './TabSuenoSemana';
 import { TabSuenoPlan } from './TabSuenoPlan';
 
+import type { RegistroSuenoRecord } from '../../types';
+
+const EMPTY_REGISTROS_SUENO_MODAL: RegistroSuenoRecord[] = [];
+
 export interface ModalControlSuenoProps {
   isOpen: boolean;
   onClose: () => void;
@@ -50,6 +54,8 @@ export const ModalControlSueno: React.FC<ModalControlSuenoProps> = ({
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
         e.stopPropagation();
         onClose();
       }
@@ -58,19 +64,21 @@ export const ModalControlSueno: React.FC<ModalControlSuenoProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [isOpen, onClose]);
 
-  const registros = useLiveQuery(
-    async () => (db.registros_sueno ? await db.registros_sueno.toArray() : []),
-    [],
-    []
+  // Consulta consolidada Dexie con bypass cuando el modal está cerrado (1 único useLiveQuery)
+  const suenoModalLive = useLiveQuery(
+    async () => {
+      if (!isOpen) return null;
+      const [registrosArr, configRec] = await Promise.all([
+        db.registros_sueno ? db.registros_sueno.toArray() : Promise.resolve(EMPTY_REGISTROS_SUENO_MODAL),
+        db.configuracion_usuario ? db.configuracion_usuario.get(SUENO_CONFIG_KEY) : Promise.resolve(undefined)
+      ]);
+      return { registrosArr, configRec };
+    },
+    [isOpen]
   );
 
-  const configRecord = useLiveQuery(
-    async () =>
-      db.configuracion_usuario
-        ? await db.configuracion_usuario.get(SUENO_CONFIG_KEY)
-        : undefined,
-    []
-  );
+  const registros = suenoModalLive?.registrosArr ?? EMPTY_REGISTROS_SUENO_MODAL;
+  const configRecord = suenoModalLive?.configRec;
 
   const planConfig = useMemo(
     () => normalizarPlanSuenoConfig(configRecord?.valor),

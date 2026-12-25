@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalMotionShell } from '../UI/ModalMotionShell';
 import { X, PlusCircle, AlertCircle, Sparkles } from 'lucide-react';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 
@@ -31,22 +31,32 @@ export const ModalRegistroAvanceHabito: React.FC<ModalRegistroAvanceHabitoProps>
   const [errorLocal, setErrorLocal] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     if (isOpen) {
       setCantidad('');
       setErrorLocal(null);
       setGuardando(false);
-      setTimeout(() => {
+      if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = setTimeout(() => {
         inputRef.current?.focus();
       }, 50);
     }
+    return () => {
+      if (focusTimerRef.current) {
+        clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+    };
   }, [isOpen]);
 
-  // Listener para atajo Escape
+  // Listener para atajo Escape (LIFO)
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -56,24 +66,27 @@ export const ModalRegistroAvanceHabito: React.FC<ModalRegistroAvanceHabitoProps>
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
+  const submitLockRef = useRef(false);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const val = parseFloat(cantidad);
-    if (isNaN(val) || val <= 0) {
-      setErrorLocal('Ingresa una cantidad numérica mayor a 0');
+    if (!Number.isFinite(val) || val <= 0) {
+      setErrorLocal('Ingresa una cantidad numérica válida mayor a 0');
       return;
     }
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
 
     try {
       setGuardando(true);
       setErrorLocal(null);
       await onRegistrar(val);
       onClose();
-    } catch (err: any) {
-      setErrorLocal(err?.message || 'Error al registrar el avance');
+    } catch (err: unknown) {
+      setErrorLocal(err instanceof Error ? err.message : 'Error al registrar el avance');
     } finally {
+      submitLockRef.current = false;
       setGuardando(false);
     }
   };
@@ -84,20 +97,15 @@ export const ModalRegistroAvanceHabito: React.FC<ModalRegistroAvanceHabitoProps>
     setErrorLocal(null);
   };
 
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-avance-titulo"
-      className="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm"
-      onClick={onClose}
+  return (
+    <ModalMotionShell
+      isOpen={isOpen}
+      onClose={onClose}
+      id="modal-registro-avance-habito"
+      ariaLabelledBy="modal-avance-titulo"
+      backdropClassName="fixed inset-0 z-[10000] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm"
+      cardClassName="w-full max-w-md max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-700/60 shadow-[0_10px_35px_-5px_rgba(2,6,23,0.8),0_0_20px_rgba(6,182,212,0.15)] overflow-hidden flex flex-col"
     >
-      <div
-        className="w-full max-w-md max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-[#0D1526] border-t sm:border border-slate-700/60 shadow-[0_10px_35px_-5px_rgba(2,6,23,0.8),0_0_20px_rgba(6,182,212,0.15)] overflow-hidden flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="w-12 h-1.5 bg-slate-700/80 rounded-full mx-auto my-2 sm:hidden flex-shrink-0" />
-
         {/* Header Bento */}
         <div className="flex items-center justify-between p-4 border-b border-slate-800/80 bg-slate-900/40 shrink-0">
           <div className="flex items-center gap-2.5">
@@ -116,7 +124,8 @@ export const ModalRegistroAvanceHabito: React.FC<ModalRegistroAvanceHabitoProps>
           <button
             type="button"
             onClick={onClose}
-            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 flex items-center justify-center transition-colors cursor-pointer"
+            aria-label="Cerrar modal de registro de avance"
+            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             title="Cerrar (Escape)"
           >
             <X className="w-4 h-4" />
@@ -168,6 +177,9 @@ export const ModalRegistroAvanceHabito: React.FC<ModalRegistroAvanceHabitoProps>
                 step="any"
                 min="0.01"
                 value={cantidad}
+                onKeyDown={(e) => {
+                  if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                }}
                 onChange={(e) => {
                   setCantidad(e.target.value);
                   setErrorLocal(null);
@@ -190,7 +202,7 @@ export const ModalRegistroAvanceHabito: React.FC<ModalRegistroAvanceHabitoProps>
                   key={inc}
                   type="button"
                   onClick={() => aplicarIncrementoRapido(inc)}
-                  className="px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700/60 text-xs font-mono tabular-nums font-semibold transition active:scale-95 cursor-pointer"
+                  className="min-h-[36px] sm:min-h-[28px] px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700/60 text-xs font-mono tabular-nums font-semibold transition active:scale-95 cursor-pointer"
                 >
                   +{inc}
                 </button>
@@ -199,7 +211,7 @@ export const ModalRegistroAvanceHabito: React.FC<ModalRegistroAvanceHabitoProps>
                 <button
                   type="button"
                   onClick={() => setCantidad(String(rescateMinimo))}
-                  className="ml-auto px-2.5 py-1 rounded-lg bg-amber-950/40 hover:bg-amber-900/60 text-amber-300 border border-amber-800/50 text-xs font-mono tabular-nums font-bold transition active:scale-95 flex items-center gap-1 cursor-pointer"
+                  className="ml-auto min-h-[36px] sm:min-h-[28px] px-2.5 py-1 rounded-lg bg-amber-950/40 hover:bg-amber-900/60 text-amber-300 border border-amber-800/50 text-xs font-mono tabular-nums font-bold transition active:scale-95 flex items-center gap-1 cursor-pointer"
                   title={`Fijar avance al mínimo de rescate (${rescateMinimo})`}
                 >
                   <Sparkles className="w-3 h-3 text-amber-400" />
@@ -212,28 +224,26 @@ export const ModalRegistroAvanceHabito: React.FC<ModalRegistroAvanceHabitoProps>
           </div>
 
           {/* Acciones */}
-          <div className="sticky bottom-0 shrink-0 bg-[#0D1526]/95 backdrop-blur-md p-3 border-t border-slate-800/80 flex items-center justify-end gap-2">
+          <div className="sticky bottom-0 shrink-0 bg-[#0D1526]/95 backdrop-blur-md p-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-slate-800/80 flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
               disabled={guardando}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition-colors cursor-pointer"
+              className="min-h-[44px] sm:min-h-[36px] px-3.5 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-slate-100 hover:bg-slate-800/60 transition-colors cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={guardando}
-              className="h-10 px-5 rounded-xl bg-gradient-to-r from-cyan-600 via-sky-500 to-sky-600 hover:from-cyan-500 hover:to-sky-500 text-white font-bold text-xs shadow-[0_0_20px_rgba(6,182,212,0.25)] hover:shadow-[0_0_25px_rgba(6,182,212,0.4)] transition-[transform,box-shadow] duration-150 active:scale-95 disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+              className="min-h-[44px] sm:min-h-[40px] px-5 rounded-xl bg-gradient-to-r from-cyan-600 via-sky-500 to-sky-600 hover:from-cyan-500 hover:to-sky-500 text-white font-bold text-xs shadow-[0_0_20px_rgba(6,182,212,0.25)] hover:shadow-[0_0_25px_rgba(6,182,212,0.4)] transition-[transform,box-shadow] duration-150 active:scale-95 disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
             >
               <PlusCircle className="w-4 h-4" />
               <span>{guardando ? 'Guardando...' : 'Registrar Avance'}</span>
             </button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body
+    </ModalMotionShell>
   );
 };
 

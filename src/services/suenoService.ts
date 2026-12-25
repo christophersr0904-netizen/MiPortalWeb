@@ -79,7 +79,16 @@ export async function guardarRegistroSuenoLocal(
     ? await db.registros_sueno.get(input.id)
     : await obtenerRegistroPorFechaClave(input.fecha_clave);
 
-  const despertaresMin = Math.max(0, Math.round(Number(input.despertares_min ?? existente?.despertares_min ?? 0)));
+  const despertaresRaw = Number(input.despertares_min ?? existente?.despertares_min ?? 0);
+  const despertaresMin = Number.isFinite(despertaresRaw)
+    ? Math.min(720, Math.max(0, Math.round(despertaresRaw)))
+    : 0;
+  const acotarEscala15 = (val: number | undefined): number | undefined => {
+    if (val === undefined || val === null) return undefined;
+    const n = Number(val);
+    if (!Number.isFinite(n)) return undefined;
+    return Math.min(5, Math.max(1, Math.round(n)));
+  };
   const duracionRealMin =
     input.hora_dormir && input.hora_despertar
       ? calcularDuracionEntreHorasMin(input.hora_dormir, input.hora_despertar, despertaresMin)
@@ -93,8 +102,8 @@ export async function guardarRegistroSuenoLocal(
     hora_despertar: input.hora_despertar,
     duracion_real_min: duracionRealMin,
     despertares_min: despertaresMin,
-    calidad_1_5: input.calidad_1_5 ?? existente?.calidad_1_5,
-    energia_despertar_1_5: input.energia_despertar_1_5 ?? existente?.energia_despertar_1_5,
+    calidad_1_5: acotarEscala15(input.calidad_1_5 ?? existente?.calidad_1_5),
+    energia_despertar_1_5: acotarEscala15(input.energia_despertar_1_5 ?? existente?.energia_despertar_1_5),
     etiquetas_contexto: input.etiquetas_contexto ?? existente?.etiquetas_contexto ?? [],
     siestas_json: input.siestas_json ?? existente?.siestas_json ?? [],
     nota: input.nota !== undefined ? input.nota.trim() : (existente?.nota ?? ''),
@@ -120,8 +129,10 @@ export async function agregarSiestaLocal(
   const existente = await obtenerRegistroPorFechaClave(fechaClave);
 
   const duracionCalculada =
-    typeof siestaInput.duracion_min === 'number' && siestaInput.duracion_min > 0
-      ? Math.round(siestaInput.duracion_min)
+    typeof siestaInput.duracion_min === 'number' &&
+    Number.isFinite(siestaInput.duracion_min) &&
+    siestaInput.duracion_min > 0
+      ? Math.min(720, Math.round(siestaInput.duracion_min))
       : calcularDuracionEntreHorasMin(siestaInput.hora_inicio, siestaInput.hora_fin, 0);
 
   const nuevaSiesta: SiestaRecord = {
@@ -195,8 +206,8 @@ export async function eliminarSiestaLocal(
  * Elimina un registro de sueño local y registra tombstone para borrado en nube.
  */
 export async function eliminarRegistroSuenoLocal(id: string): Promise<void> {
-  await db.registros_sueno.delete(id);
   await registrarTombstone('registros_sueno', id);
+  await db.registros_sueno.delete(id);
   dispararSyncYPuenteNoBloqueante();
 }
 

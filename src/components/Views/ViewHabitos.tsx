@@ -43,22 +43,24 @@ export const ViewHabitos: React.FC<ViewHabitosProps> = ({
 
   const hoyIso = useMemo(() => formatFechaIsoLocal(new Date()), []);
 
-  const registrosSuenoHoy = useLiveQuery(
-    async () =>
-      db.registros_sueno
-        ? await db.registros_sueno.where('fecha_clave').equals(hoyIso).toArray()
-        : [],
-    [hoyIso],
-    []
+  // Consulta consolidada Dexie (1 único useLiveQuery con Promise.all síncrono)
+  const suenoHoyLive = useLiveQuery(
+    async () => {
+      const [registrosHoy, configRec] = await Promise.all([
+        db.registros_sueno
+          ? db.registros_sueno.where('fecha_clave').equals(hoyIso).toArray()
+          : Promise.resolve([]),
+        db.configuracion_usuario
+          ? db.configuracion_usuario.get(SUENO_CONFIG_KEY)
+          : Promise.resolve(undefined)
+      ]);
+      return { registrosHoy, configRec };
+    },
+    [hoyIso]
   );
 
-  const configSuenoRecord = useLiveQuery(
-    async () =>
-      db.configuracion_usuario
-        ? await db.configuracion_usuario.get(SUENO_CONFIG_KEY)
-        : undefined,
-    []
-  );
+  const registrosSuenoHoy = suenoHoyLive?.registrosHoy;
+  const configSuenoRecord = suenoHoyLive?.configRec;
 
   const resumenSuenoHoy = useMemo(() => {
     const planConfig = normalizarPlanSuenoConfig(configSuenoRecord?.valor);
@@ -98,23 +100,23 @@ export const ViewHabitos: React.FC<ViewHabitosProps> = ({
         <div
           role="toolbar"
           aria-label="Barra de herramientas de Hábitos y Vida"
-          className="h-12 px-2.5 sm:px-5 flex flex-nowrap items-center justify-between gap-1.5 sm:gap-2 overflow-visible relative"
+          className="min-h-[52px] sm:h-12 px-2 sm:px-5 py-1 sm:py-0 flex flex-nowrap items-center justify-between gap-1 sm:gap-2 overflow-visible relative"
         >
-          {/* Zona Izquierda: Identidad Minimalista */}
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+          {/* Zona Izquierda: Identidad Minimalista (oculta en <640px para priorizar 3 pestañas en 360px) */}
+          <div className="hidden sm:flex items-center gap-2 min-w-0 shrink-0">
             <Activity className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <h2 className="hidden sm:block text-sm font-semibold tracking-tight text-slate-100 truncate">
+            <h2 className="text-sm font-semibold tracking-tight text-slate-100 truncate">
               Hábitos & Vida
             </h2>
           </div>
 
           {/* Zona Derecha: Subpestañas Segmentadas + Separador + CTA Cobalt Único */}
-          <div className="flex items-center gap-1.5 flex-1 sm:flex-initial justify-end min-w-0">
-            {/* Selector de Subpestañas Compacto Estilo Linear (Deslizable en Móvil) */}
+          <div className="flex items-center gap-1 sm:gap-1.5 flex-1 sm:flex-initial justify-between sm:justify-end min-w-0">
+            {/* Selector de Subpestañas Compacto Estilo Linear (3 pestañas visibles en 360px) */}
             <div
               role="tablist"
               aria-label="Navegación estratégica del módulo de Hábitos y Vida"
-              className="h-7 inline-flex items-center p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.06] gap-0.5 overflow-x-auto max-w-full flex-nowrap scrollbar-none"
+              className="min-h-[40px] sm:min-h-0 sm:h-7 inline-flex items-center p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.06] gap-0.5 overflow-x-auto max-w-full flex-nowrap scrollbar-none"
             >
               {[
                 { id: 'tablero' as const, etiqueta: 'Tablero', icono: LayoutGrid },
@@ -131,7 +133,7 @@ export const ViewHabitos: React.FC<ViewHabitosProps> = ({
                     aria-selected={estaActiva}
                     id={`subtab-habitos-${tab.id}`}
                     onClick={() => startTabTransition(() => setTabActiva(tab.id))}
-                    className={`relative h-6 px-2 sm:px-2.5 rounded-md text-xs font-medium transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer select-none shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                    className={`relative min-h-[36px] sm:min-h-0 sm:h-6 px-2 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-medium transition-colors inline-flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer select-none shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
                       estaActiva
                         ? 'text-sky-200'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
@@ -144,7 +146,7 @@ export const ViewHabitos: React.FC<ViewHabitosProps> = ({
                         transition={SPRING_SNAPPY}
                       />
                     )}
-                    <span className="relative z-10 inline-flex items-center gap-1.5">
+                    <span className="relative z-10 inline-flex items-center gap-1 sm:gap-1.5">
                       <Icono className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                       <span>{tab.etiqueta}</span>
                     </span>
@@ -153,6 +155,7 @@ export const ViewHabitos: React.FC<ViewHabitosProps> = ({
               })}
             </div>
 
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {/* Acceso Compacto a Control de Descanso y Sueño (REQ-SUENO-02) */}
             <button
               type="button"
@@ -161,7 +164,7 @@ export const ViewHabitos: React.FC<ViewHabitosProps> = ({
                 triggerHaptic('light');
                 abrirModalControlSueno({ fechaClave: hoyIso, tabInicial: 'HOY' });
               }}
-              className="relative h-7 w-7 sm:w-auto sm:px-2 shrink-0 rounded-lg border border-slate-800/50 bg-[#0D1526]/80 hover:border-indigo-500/40 text-slate-300 hover:text-indigo-200 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/70"
+              className="relative min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-7 sm:w-auto sm:px-2 shrink-0 rounded-lg border border-slate-800/50 bg-[#0D1526]/80 hover:border-indigo-500/40 text-slate-300 hover:text-indigo-200 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60"
               title={
                 resumenSuenoHoy.duracionMin > 0
                   ? `Descanso de anoche: ${formatearDuracionHorasMin(resumenSuenoHoy.duracionMin)} (${resumenSuenoHoy.estilo.label})`
@@ -174,7 +177,7 @@ export const ViewHabitos: React.FC<ViewHabitosProps> = ({
               }
             >
               <span className="relative inline-flex items-center justify-center">
-                <Moon className="w-3.5 h-3.5 text-indigo-300 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <Moon className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-indigo-300 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span
                   className={`absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full ${resumenSuenoHoy.estilo.dotClass}`}
                   aria-hidden="true"
@@ -190,15 +193,15 @@ export const ViewHabitos: React.FC<ViewHabitosProps> = ({
             <span
               role="separator"
               aria-orientation="vertical"
-              className="w-px h-4 bg-white/[0.07] mx-0.5 shrink-0"
+              className="hidden sm:block w-px h-4 bg-white/[0.07] mx-0.5 shrink-0"
             />
 
-            {/* Acción Primaria Contextual (+ Hábito / + Meta / Plan en Cobalt) */}
+            {/* Acción Primaria Contextual (+ en móvil <640px, + Hábito / + Meta / Plan en desktop) */}
             <button
               type="button"
               id="btn-nuevo-habito-header"
               onClick={handleAccionCrearContextual}
-              className="h-8 sm:h-7 px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70"
+              className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-7 px-2 sm:px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1 transition active:scale-95 cursor-pointer shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
               title={
                 tabActiva === 'metas'
                   ? 'Crear nueva Meta o Plan Estratégico'
@@ -206,16 +209,14 @@ export const ViewHabitos: React.FC<ViewHabitosProps> = ({
               }
               aria-label={tabActiva === 'metas' ? 'Nueva Meta o Plan' : 'Nuevo Hábito'}
             >
-              <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               {tabActiva === 'metas' ? (
-                <span>Meta / Plan</span>
+                <span className="hidden sm:inline">Meta / Plan</span>
               ) : (
-                <>
-                  <span className="hidden sm:inline">Nuevo</span>
-                  <span>Hábito</span>
-                </>
+                <span className="hidden sm:inline">Nuevo Hábito</span>
               )}
             </button>
+            </div>
           </div>
         </div>
       </header>
@@ -247,13 +248,11 @@ export const ViewHabitos: React.FC<ViewHabitosProps> = ({
         </AnimatePresence>
       </div>
 
-      {/* Modal Canónico ActividadFlow para creación directa */}
-      {modalActividadAbierto && (
-        <ModalActividadFlow
-          isOpen={modalActividadAbierto}
-          onClose={() => setModalActividadAbierto(false)}
-        />
-      )}
+      {/* Modal Canónico ActividadFlow montado estable para animación exit */}
+      <ModalActividadFlow
+        isOpen={modalActividadAbierto}
+        onClose={() => setModalActividadAbierto(false)}
+      />
     </div>
   );
 };

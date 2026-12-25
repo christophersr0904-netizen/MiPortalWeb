@@ -10,6 +10,7 @@
  * ============================================================================
  */
 
+import { formatFechaIsoLocal } from '../utils/timeFormatters';
 import type {
   ProyectoRecord,
   HitoWbsRecord,
@@ -856,26 +857,32 @@ export function sanitizarActividadPayload(raw: ActividadPersonal, userId: string
     ? catRaw
     : 'PERSONAL_DESCANSO';
 
+  const rawDuracion =
+    raw.duracion_horas !== undefined && raw.duracion_horas !== null
+      ? Number(raw.duracion_horas)
+      : 1.0;
+  const duracionSegura = Number.isFinite(rawDuracion)
+    ? Number(Math.min(99.99, Math.max(0, rawDuracion)).toFixed(2))
+    : 1.0;
+
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
-    user_id: isUuid(raw.user_id) ? raw.user_id : userId,
+    user_id: resolverUserIdSeguro(raw.user_id, userId),
     codigo_legado: raw.codigo_legado,
     nombre: truncar(raw.nombre_actividad || ((raw as unknown as Record<string, unknown>).nombre as string), 255) || 'Actividad sin nombre',
     tipo_registro: tipoRegistroNormalizado(raw),
     categoria_vida: categoriaRemotaSegura,
     meta_macro_nombre: raw.meta_macro_nombre?.trim() || null,
     unidad_medida: raw.unidad_medida?.trim() || null,
-    meta_objetivo_total: Math.max(0, Number(raw.meta_objetivo_total) || 0),
-    valor_acumulado_actual: Math.max(0, Number(raw.valor_acumulado_actual) || 0),
-    meta_diaria_estandar: Math.max(0, Number(raw.meta_diaria_estandar) || 0),
-    nivel_rescate_minimo: Math.max(0, Number(raw.nivel_rescate_minimo) || 0),
+    meta_objetivo_total: clampFiniteNonNegative(raw.meta_objetivo_total, 0, 1_000_000_000),
+    valor_acumulado_actual: clampFiniteNonNegative(raw.valor_acumulado_actual, 0, 1_000_000_000),
+    meta_diaria_estandar: clampFiniteNonNegative(raw.meta_diaria_estandar, 0, 1_000_000_000),
+    nivel_rescate_minimo: clampFiniteNonNegative(raw.nivel_rescate_minimo, 0, 1_000_000_000),
     estado: estadoNormalizado(raw.estado),
-    racha_actual: Math.max(0, Number(raw.racha_actual) || 0),
+    racha_actual: Math.round(clampFiniteNonNegative(raw.racha_actual, 0, 1_000_000)),
     fecha_programada: sanitizeDate(raw.fecha_programada),
     hora_inicio: raw.hora_inicio?.trim() || '08:00',
-    duracion_horas: raw.duracion_horas !== undefined && raw.duracion_horas !== null && !Number.isNaN(Number(raw.duracion_horas))
-      ? Math.max(0, Number(raw.duracion_horas))
-      : 1.00,
+    duracion_horas: duracionSegura,
     agendado_calendar: raw.agendado_calendar || 'No',
     id_evento_calendar: raw.id_evento_calendar?.trim() || null,
     frecuencia_ciclo: raw.frecuencia_ciclo || 'DIARIA',
@@ -887,8 +894,8 @@ export function sanitizarActividadPayload(raw: ActividadPersonal, userId: string
     historial_fechas: Array.isArray(raw.historial_fechas) ? raw.historial_fechas : [],
     actividad_padre_id: isUuid(raw.actividad_padre_id) ? raw.actividad_padre_id : null,
     notas_checklist: raw.notas_checklist ? truncar(raw.notas_checklist, 4000) : '',
-    monto_gasto_asociado: Math.max(0, Number(raw.monto_gasto_asociado) || 0),
-    version: Math.max(1, Number(raw.version) || 1),
+    monto_gasto_asociado: clampFiniteNonNegative(raw.monto_gasto_asociado, 0, 1_000_000_000),
+    version: Math.max(1, Math.round(clampFiniteNonNegative(raw.version, 1, 1_000_000))),
     sync_status: 'synced',
     updated_at: sanitizeTimestamp(raw.updated_at) || new Date().toISOString()
   };
@@ -942,7 +949,7 @@ export function sanitizarActividadInbound(
     nivel_rescate_minimo: Math.max(0, Number(remoto.nivel_rescate_minimo ?? localPrevio?.nivel_rescate_minimo ?? 0)),
     estado: remoto.estado || localPrevio?.estado || '02_Por_Hacer',
     racha_actual: Math.max(0, Number(remoto.racha_actual ?? localPrevio?.racha_actual ?? 0)),
-    fecha_programada: sanitizeDate(remoto.fecha_programada) || sanitizeDate(localPrevio?.fecha_programada) || new Date().toISOString().split('T')[0],
+    fecha_programada: sanitizeDate(remoto.fecha_programada) || sanitizeDate(localPrevio?.fecha_programada) || formatFechaIsoLocal(new Date()),
     fecha_fin: sanitizeDate(remoto.fecha_fin) ?? localPrevio?.fecha_fin,
     hora_inicio: (typeof remoto.hora_inicio === 'string' ? remoto.hora_inicio.trim() : '') || (typeof localPrevio?.hora_inicio === 'string' ? localPrevio.hora_inicio.trim() : '08:00'),
     duracion_horas: remoto.duracion_horas !== undefined && remoto.duracion_horas !== null && !Number.isNaN(Number(remoto.duracion_horas))
@@ -1187,6 +1194,9 @@ export function resolverUserIdSeguro(rawUserId?: string | null, fallbackUserId: 
 }
 
 export function sanitizarMetaPlanPayload(raw: MetaPlanRecord, userId: string = DEFAULT_USER_ID) {
+  const pesoHitosRaw = raw.peso_hitos_pct ?? 50;
+  const pesoHabitosRaw = raw.peso_habitos_pct ?? 50;
+
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
     user_id: resolverUserIdSeguro(raw.user_id, userId),
@@ -1197,11 +1207,11 @@ export function sanitizarMetaPlanPayload(raw: MetaPlanRecord, userId: string = D
     tipo_meta: raw.tipo_meta || 'CUANTITATIVA',
     tipo_enfoque: raw.tipo_enfoque === 'PLAN_PROGRESIVO' ? 'PLAN_PROGRESIVO' : 'META_FINITA',
     unidad_medida: raw.unidad_medida?.trim() || 'unidades',
-    meta_objetivo_total: Math.max(0, Number(raw.meta_objetivo_total) || 0),
-    valor_acumulado_actual: Math.max(0, Number(raw.valor_acumulado_actual) || 0),
-    nivel_rescate_minimo: Math.max(0, Number(raw.nivel_rescate_minimo) || 0),
-    peso_hitos_pct: Math.max(0, Number(raw.peso_hitos_pct) || 50),
-    peso_habitos_pct: Math.max(0, Number(raw.peso_habitos_pct) || 50),
+    meta_objetivo_total: clampFiniteNonNegative(raw.meta_objetivo_total, 0, 1_000_000_000),
+    valor_acumulado_actual: clampFiniteNonNegative(raw.valor_acumulado_actual, 0, 1_000_000_000),
+    nivel_rescate_minimo: clampFiniteNonNegative(raw.nivel_rescate_minimo, 0, 1_000_000_000),
+    peso_hitos_pct: clampFiniteNonNegative(pesoHitosRaw, 50, 100),
+    peso_habitos_pct: clampFiniteNonNegative(pesoHabitosRaw, 50, 100),
     fecha_inicio: sanitizeDate(raw.fecha_inicio),
     fecha_fin: sanitizeDate(raw.fecha_fin),
     estado: raw.estado || '01_Backlog',
@@ -1234,11 +1244,11 @@ export function sanitizarHitoPlanPayload(
     codigo_legado: raw.codigo_legado,
     meta_id: resolvedMetaUuid,
     titulo_hito: raw.titulo_hito?.trim() || 'Hito sin título',
-    orden_secuencia: Math.max(1, Number(raw.orden_secuencia) || 1),
+    orden_secuencia: Math.max(1, Math.round(clampFiniteNonNegative(raw.orden_secuencia, 1, 100_000))),
     fecha_objetivo: sanitizeDate(raw.fecha_objetivo),
     completado: Boolean(raw.completado),
     fecha_completado: sanitizeDate(raw.fecha_completado),
-    peso_relativo: Math.max(1, Number(raw.peso_relativo) || 1),
+    peso_relativo: Math.max(1, clampFiniteNonNegative(raw.peso_relativo, 1, 999.99)),
     sync_status: 'synced',
     updated_at: sanitizeTimestamp(raw.updated_at) || new Date().toISOString()
   };
@@ -1270,15 +1280,18 @@ export function sanitizarVinculoPayload(
     resolvedMetaUuid = metaId;
   }
 
+  const factorRaw = raw.factor_conversion ?? 1.0;
+  const pesoContribRaw = raw.peso_contribucion_pct ?? 100;
+
   return {
     id: isUuid(raw.id) ? raw.id : undefined,
     user_id: resolverUserIdSeguro(raw.user_id, userId),
     habito_id: resolvedHabitoUuid,
     meta_id: resolvedMetaUuid,
     modo_computo: raw.modo_computo || 'VOLUMEN_DIRECTO',
-    factor_conversion: Number(raw.factor_conversion) || 1.0,
-    peso_contribucion_pct: Math.max(0, Number(raw.peso_contribucion_pct) || 100),
-    meta_volumen_esperada: Math.max(0, Number(raw.meta_volumen_esperada) || 0),
+    factor_conversion: clampFiniteNonNegative(factorRaw, 1.0, 999.99),
+    peso_contribucion_pct: clampFiniteNonNegative(pesoContribRaw, 100, 100),
+    meta_volumen_esperada: clampFiniteNonNegative(raw.meta_volumen_esperada, 0, 1_000_000_000),
     sync_status: 'synced',
     updated_at: sanitizeTimestamp(raw.updated_at) || new Date().toISOString()
   };
@@ -1313,7 +1326,7 @@ export function sanitizarHabitoLogPayload(
     id: isUuid(raw.id) ? raw.id : undefined,
     user_id: resolverUserIdSeguro(raw.user_id, userId),
     habito_id: habitoIdFinal,
-    fecha_registro: sanitizeDate(raw.fecha_registro) || new Date().toISOString().split('T')[0],
+    fecha_registro: sanitizeDate(raw.fecha_registro) || formatFechaIsoLocal(new Date()),
     hora_registro: raw.hora_registro?.trim() || null,
     completado: Boolean(raw.completado),
     valor_cuantitativo_sumado: Math.max(0, valorSumado),
@@ -1338,7 +1351,7 @@ export function sanitizarHabitoLogInbound(
     id: (remoto.id ? String(remoto.id) : (localPrevio?.id ? String(localPrevio.id) : '')),
     user_id: String(remoto.user_id || localPrevio?.user_id || DEFAULT_USER_ID),
     habito_id: String(remoto.habito_id || localPrevio?.habito_id || ''),
-    fecha_registro: sanitizeDate(remoto.fecha_registro) || sanitizeDate(localPrevio?.fecha_registro) || new Date().toISOString().split('T')[0],
+    fecha_registro: sanitizeDate(remoto.fecha_registro) || sanitizeDate(localPrevio?.fecha_registro) || formatFechaIsoLocal(new Date()),
     hora_registro: typeof remoto.hora_registro === 'string' ? remoto.hora_registro.trim() : (typeof localPrevio?.hora_registro === 'string' ? localPrevio.hora_registro.trim() : undefined),
     completado: Boolean(remoto.completado ?? localPrevio?.completado ?? true),
     valor_cuantitativo_sumado: Number(remoto.valor_cuantitativo_sumado ?? localPrevio?.valor_cuantitativo_sumado ?? 0),
@@ -1717,7 +1730,7 @@ export function sanitizarRegistroSuenoPayload(
   userIdActivo: string = DEFAULT_USER_ID
 ) {
   const nowIso = new Date().toISOString();
-  const hoyIso = nowIso.split('T')[0];
+  const hoyIso = formatFechaIsoLocal(new Date());
 
   const acotarEscala15 = (val: unknown): number | null => {
     if (val === null || val === undefined || val === '') return null;
@@ -1759,7 +1772,7 @@ export function sanitizarRegistroSuenoInbound(
   const fechaClave =
     sanitizeDate(remoto.fecha_clave) ||
     sanitizeDate(localPrevio?.fecha_clave) ||
-    nowIso.split('T')[0];
+    formatFechaIsoLocal(new Date());
 
   const leerEscala = (val: unknown, fallback: unknown): number | undefined => {
     const n = Number(val);

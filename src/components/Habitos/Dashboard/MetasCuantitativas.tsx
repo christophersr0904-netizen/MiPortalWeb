@@ -54,35 +54,41 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
   const [itemParaAvance, setItemParaAvance] = useState<ItemMetaCuantitativa | null>(null);
 
   // Mapear desde metas_planes si existen registros, o fallback transparente a actividades_personales
-  const itemsMetas: ItemMetaCuantitativa[] = (metas && metas.length > 0)
-    ? metas.map((m) => ({
-        id: m.id,
-        esMetaPlan: true,
-        nombre: resolverNombreMeta(m),
-        categoria_vida: m.categoria_vida,
-        meta_macro_nombre: m.descripcion,
-        unidad_medida: m.unidad_medida || 'unidades',
-        valor_acumulado_actual: Number(m.valor_acumulado_actual) || 0,
-        meta_objetivo_total: Math.max(1, Number(m.meta_objetivo_total) || 1),
-        nivel_rescate_minimo: Math.max(0, Number(m.nivel_rescate_minimo) || 0),
-        targetRef: m
-      }))
-    : actividades
-        .filter(
-          (a) => a.tipo_compromiso === 'META' || (a.meta_objetivo_total && Number(a.meta_objetivo_total) > 0)
-        )
-        .map((a) => ({
-          id: a.id,
-          esMetaPlan: false,
-          nombre: resolverNombreMeta(a),
-          categoria_vida: a.categoria_vida,
-          meta_macro_nombre: a.meta_macro_nombre,
-          unidad_medida: a.unidad_medida || 'unidades',
-          valor_acumulado_actual: Number(a.valor_acumulado_actual) || 0,
-          meta_objetivo_total: Math.max(1, Number(a.meta_objetivo_total) || 1),
-          nivel_rescate_minimo: Math.max(0, Number(a.nivel_rescate_minimo) || 0),
-          targetRef: a
-        }));
+  const itemsMetas: ItemMetaCuantitativa[] = React.useMemo(
+    () =>
+      metas && metas.length > 0
+        ? metas.map((m) => ({
+            id: m.id,
+            esMetaPlan: true,
+            nombre: resolverNombreMeta(m),
+            categoria_vida: m.categoria_vida,
+            meta_macro_nombre: m.descripcion,
+            unidad_medida: m.unidad_medida || 'unidades',
+            valor_acumulado_actual: Number(m.valor_acumulado_actual) || 0,
+            meta_objetivo_total: Math.max(1, Number(m.meta_objetivo_total) || 1),
+            nivel_rescate_minimo: Math.max(0, Number(m.nivel_rescate_minimo) || 0),
+            targetRef: m
+          }))
+        : actividades
+            .filter(
+              (a) =>
+                a.tipo_compromiso === 'META' ||
+                (a.meta_objetivo_total && Number(a.meta_objetivo_total) > 0)
+            )
+            .map((a) => ({
+              id: a.id,
+              esMetaPlan: false,
+              nombre: resolverNombreMeta(a),
+              categoria_vida: a.categoria_vida,
+              meta_macro_nombre: a.meta_macro_nombre,
+              unidad_medida: a.unidad_medida || 'unidades',
+              valor_acumulado_actual: Number(a.valor_acumulado_actual) || 0,
+              meta_objetivo_total: Math.max(1, Number(a.meta_objetivo_total) || 1),
+              nivel_rescate_minimo: Math.max(0, Number(a.nivel_rescate_minimo) || 0),
+              targetRef: a
+            })),
+    [metas, actividades]
+  );
 
   const handleSumarAvance = async (item: ItemMetaCuantitativa, incremento: number) => {
     try {
@@ -187,7 +193,7 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
                         <button
                           type="button"
                           onClick={() => onAbrirMeta360(m.id)}
-                          className="px-1.5 py-0.5 rounded-md bg-sky-950/60 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-800/60 text-[9.5px] font-bold flex items-center gap-1 transition cursor-pointer"
+                          className="min-h-[36px] sm:min-h-[24px] px-2 sm:px-1.5 py-0.5 rounded-md bg-sky-950/60 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-800/60 text-[9.5px] font-bold flex items-center gap-1 transition cursor-pointer"
                           title="Abrir Vista Detallada 360°"
                         >
                           <Compass className="w-3 h-3" strokeWidth={1.75} />
@@ -195,7 +201,7 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
                         </button>
                       )}
                       {cfg && (
-                        <span className={`text-[9.5px] font-bold px-2 py-0.2 rounded-md border ${cfg.badgeClase} truncate`}>
+                        <span className={`text-[9.5px] font-bold px-2 py-0.5 rounded-md border ${cfg.badgeClase} truncate`}>
                           {cfg.nombre.split(' ')[0]}
                         </span>
                       )}
@@ -203,23 +209,23 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
                   </div>
 
                   {m.meta_macro_nombre && (
-                    <p className="text-[10px] text-slate-400 dark:text-slate-500 font-medium truncate mb-2">
+                    <p className="text-[10px] text-slate-400 font-medium truncate mb-2">
                       Macro: {m.meta_macro_nombre}
                     </p>
                   )}
 
                   {/* Números de progreso */}
                   <div className="flex items-baseline justify-between mb-1.5">
-                    <span className="text-sm font-black font-mono tabular-nums text-slate-800 dark:text-white">
+                    <span className="text-sm font-black font-mono tabular-nums text-slate-100">
                       {actual.toLocaleString('es-PE')} <span className="text-[10px] text-slate-400 font-normal">/ {total.toLocaleString('es-PE')} {unidad}</span>
                     </span>
-                    <span className="text-xs font-bold font-mono tabular-nums text-teal-600 dark:text-teal-400">
+                    <span className="text-xs font-bold font-mono tabular-nums text-teal-400">
                       {pct}%
                     </span>
                   </div>
 
                   {/* Barra de progreso con indicador de rescate */}
-                  <div className="relative w-full bg-slate-200 dark:bg-slate-800 h-2 rounded-full overflow-hidden mb-1.5">
+                  <div className="relative w-full bg-slate-800 h-2 rounded-full overflow-hidden mb-1.5">
                     <div
                       className="bg-gradient-to-r from-teal-500 to-emerald-400 h-full rounded-full transition-[width] duration-500 ease-out"
                       style={{ width: `${pct}%` }}
@@ -235,22 +241,22 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
 
                   {/* Leyenda de rescate */}
                   {rescate > 0 && (
-                    <div className="flex items-center gap-1 text-[9.5px] text-slate-400 dark:text-slate-500 font-medium mb-3">
+                    <div className="flex items-center gap-1 text-[9.5px] text-slate-400 font-medium mb-3">
                       <ShieldCheck className="w-3 h-3 text-amber-500 shrink-0" strokeWidth={1.75} />
-                      <span>Rescate mínimo: <span className="font-mono font-bold text-amber-500">{rescate} {unidad}</span></span>
+                      <span>Rescate mínimo: <span className="font-mono font-bold text-amber-400">{rescate} {unidad}</span></span>
                     </div>
                   )}
                 </div>
 
                 {/* Acciones rápidas de avance */}
-                <div className="flex items-center justify-between pt-2 border-t border-slate-200/50 dark:border-slate-800/60 mt-1">
+                <div className="flex items-center justify-between pt-2 border-t border-slate-800/60 mt-1">
                   <span className="text-[10px] text-slate-400">Sumar avance:</span>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       disabled={loadingId === m.id}
                       onClick={() => handleSumarAvance(m, 1)}
-                      className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-800 hover:bg-teal-600 hover:text-white text-slate-700 dark:text-slate-300 font-mono text-[10px] font-bold transition cursor-pointer"
+                      className="min-h-[36px] sm:min-h-[24px] px-2.5 sm:px-2 py-0.5 rounded-md bg-[#0D1526] border border-slate-800/60 hover:bg-teal-600 hover:border-teal-500 hover:text-white text-slate-300 font-mono text-[10px] font-bold transition cursor-pointer"
                     >
                       +1
                     </button>
@@ -258,7 +264,7 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
                       type="button"
                       disabled={loadingId === m.id}
                       onClick={() => handleSumarAvance(m, 5)}
-                      className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-800 hover:bg-teal-600 hover:text-white text-slate-700 dark:text-slate-300 font-mono text-[10px] font-bold transition cursor-pointer"
+                      className="min-h-[36px] sm:min-h-[24px] px-2.5 sm:px-2 py-0.5 rounded-md bg-[#0D1526] border border-slate-800/60 hover:bg-teal-600 hover:border-teal-500 hover:text-white text-slate-300 font-mono text-[10px] font-bold transition cursor-pointer"
                     >
                       +5
                     </button>
@@ -266,7 +272,7 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
                       type="button"
                       disabled={loadingId === m.id}
                       onClick={() => handlePromptAvance(m)}
-                      className="px-2 py-0.5 rounded-md bg-teal-600/20 text-teal-400 hover:bg-teal-600 hover:text-white text-[10px] font-bold transition cursor-pointer flex items-center gap-1"
+                      className="min-h-[36px] sm:min-h-[24px] px-2.5 sm:px-2 py-0.5 rounded-md bg-teal-600/20 text-teal-400 hover:bg-teal-600 hover:text-white text-[10px] font-bold transition cursor-pointer flex items-center gap-1"
                     >
                       <span>Otro</span>
                       <ChevronRight className="w-3 h-3" strokeWidth={1.75} />
@@ -279,21 +285,21 @@ const MetasCuantitativasComponent: React.FC<MetasCuantitativasProps> = ({
         </div>
       )}
 
-      {/* Modal Declarativo Bento para Avance Cuantitativo (Zero Swal) */}
-      {itemParaAvance && (
-        <ModalRegistroAvanceHabito
-          isOpen={Boolean(itemParaAvance)}
-          titulo={itemParaAvance.nombre}
-          unidadMedida={itemParaAvance.unidad_medida}
-          valorActual={itemParaAvance.valor_acumulado_actual}
-          metaTotal={itemParaAvance.meta_objetivo_total}
-          rescateMinimo={itemParaAvance.nivel_rescate_minimo}
-          onRegistrar={async (cantidad) => {
+      {/* Modal Declarativo Bento para Avance Cuantitativo (Zero Swal, montado para animación exit) */}
+      <ModalRegistroAvanceHabito
+        isOpen={Boolean(itemParaAvance)}
+        titulo={itemParaAvance?.nombre || 'Meta cuantitativa'}
+        unidadMedida={itemParaAvance?.unidad_medida || 'unidades'}
+        valorActual={itemParaAvance?.valor_acumulado_actual || 0}
+        metaTotal={itemParaAvance?.meta_objetivo_total || 0}
+        rescateMinimo={itemParaAvance?.nivel_rescate_minimo || 0}
+        onRegistrar={async (cantidad) => {
+          if (itemParaAvance) {
             await handleSumarAvance(itemParaAvance, cantidad);
-          }}
-          onClose={() => setItemParaAvance(null)}
-        />
-      )}
+          }
+        }}
+        onClose={() => setItemParaAvance(null)}
+      />
     </div>
   );
 };

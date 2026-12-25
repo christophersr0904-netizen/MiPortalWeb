@@ -25,6 +25,7 @@ export const ModalAlcanceRecurrencia: React.FC<ModalAlcanceRecurrenciaProps> = (
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -74,7 +75,7 @@ export const ModalAlcanceRecurrencia: React.FC<ModalAlcanceRecurrenciaProps> = (
       onClose={onClose}
       ariaLabelledBy="modal-alcance-titulo"
       backdropClassName="fixed inset-0 z-[10002] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm"
-      cardClassName="w-full max-w-md bg-[#0D1526] border border-slate-800/80 rounded-2xl shadow-2xl overflow-hidden p-5 flex flex-col gap-4 text-slate-100"
+      cardClassName="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-[#0D1526] border border-slate-800/80 rounded-2xl shadow-cobalt-3 p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] flex flex-col gap-4 text-slate-100"
     >
         {/* Cabecera del Modal */}
         <div className="flex items-start justify-between gap-3 border-b border-slate-800/80 pb-3">

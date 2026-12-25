@@ -1,8 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AnimatePresence, motion } from 'motion/react';
-import { EASE_IOS, EASE_IOS_EXIT, SPRING_IOS_SHEET } from '../../../constants/motionPresets';
+import { ModalMotionShell } from '../../UI/ModalMotionShell';
 import {
   X,
   Target,
@@ -130,11 +128,45 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
     setProyectoId(meta.proyecto_id || '');
   }, [meta]);
 
-  // Cierre directo con Escape respetando gobernanza unificada
+  // Estado de confirmación 2-toques inline (4s auto-reset)
+  const [confirmandoHitoId, setConfirmandoHitoId] = useState<string | null>(null);
+  const [confirmandoVinculoId, setConfirmandoVinculoId] = useState<string | null>(null);
+  const confirmTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (confirmTimerRef.current !== null) {
+        window.clearTimeout(confirmTimerRef.current);
+      }
+    };
+  }, []);
+
+  const solicitarConfirmacionHito = (hitoId: string) => {
+    if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
+    setConfirmandoVinculoId(null);
+    setConfirmandoHitoId(hitoId);
+    confirmTimerRef.current = window.setTimeout(() => {
+      setConfirmandoHitoId(null);
+      confirmTimerRef.current = null;
+    }, 4000);
+  };
+
+  const solicitarConfirmacionVinculo = (vinculoId: string) => {
+    if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
+    setConfirmandoHitoId(null);
+    setConfirmandoVinculoId(vinculoId);
+    confirmTimerRef.current = window.setTimeout(() => {
+      setConfirmandoVinculoId(null);
+      confirmTimerRef.current = null;
+    }, 4000);
+  };
+
+  // Cierre directo con Escape respetando gobernanza LIFO
   useEffect(() => {
     if (!meta) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -188,14 +220,32 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
     };
   }, [meta, logs, hoyStr]);
 
+  const enfoqueMeta360 = useMemo(() => resolverEnfoqueMeta(meta), [meta]);
+  const resumenEnfoque360 = useMemo(() => {
+    if (enfoqueMeta360 === 'PLAN_PROGRESIVO') {
+      return {
+        tipo: 'PLAN_PROGRESIVO' as const,
+        resumenPlan: calcularResumenPlanProgresivo(meta, meta.hitos, meta.vinculos.length)
+      };
+    }
+    return {
+      tipo: 'META_FINITA' as const,
+      ritmoFinito: calcularRitmoMetaFinita(meta)
+    };
+  }, [enfoqueMeta360, meta]);
+
   // Hábitos disponibles para vincular (que no estén ya vinculados)
   const habitosDisponiblesParaVincular = useMemo(() => {
     const yaVinculados = new Set(meta.vinculos.map((v) => v.habito_id));
     return todasLasActividades.filter((a) => !yaVinculados.has(a.id));
   }, [todasLasActividades, meta.vinculos]);
 
+  const submitLockRef = useRef(false);
+
   const handleGuardarParametrosMeta = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     try {
       setGuardandoEdicion(true);
       const nowIso = new Date().toISOString();
@@ -222,74 +272,97 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
       syncManager.syncPendingRecords().catch(() => {});
       mostrarToastCobalt('Parámetros de la meta actualizados', 'success');
     } catch (err) {
-      console.error('Error al actualizar meta:', err);
+      console.error('Error al actualizar meta:', import.meta.env.DEV ? err : (err instanceof Error ? err.message : 'Error interno'));
       mostrarToastCobalt('No se pudo actualizar la meta', 'error');
     } finally {
+      submitLockRef.current = false;
       setGuardandoEdicion(false);
     }
   };
 
   const handleSumarVolumenDirectoMeta = async (incremento: number) => {
-    const actualizada = await registrarAvanceMetaLocal(meta.id, incremento);
-    if (actualizada) {
-      setValorAcumuladoActual(Number(actualizada.valor_acumulado_actual || 0));
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
+    try {
+      const actualizada = await registrarAvanceMetaLocal(meta.id, incremento);
+      if (actualizada) {
+        setValorAcumuladoActual(Number(actualizada.valor_acumulado_actual || 0));
+      }
+      mostrarToastCobalt(`+${incremento} ${meta.unidad_medida || 'unid'} registrados en la meta`, 'success');
+    } finally {
+      submitLockRef.current = false;
     }
-    mostrarToastCobalt(`+${incremento} ${meta.unidad_medida || 'unid'} registrados en la meta`, 'success');
   };
 
   const handleAgregarHitoRapido = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nuevoHitoTitulo.trim()) return;
+    if (!nuevoHitoTitulo.trim() || submitLockRef.current) return;
+    submitLockRef.current = true;
+    try {
+      const codigoHito = await generarSiguienteCodigoHitoPlan();
+      const nowIso = new Date().toISOString();
+      const nuevoHito: HitoPlanRecord = {
+        id: generateSafeUUID(),
+        user_id: meta.user_id || '00000000-0000-0000-0000-000000000001',
+        codigo_legado: codigoHito,
+        meta_id: meta.id,
+        titulo_hito: nuevoHitoTitulo.trim(),
+        orden_secuencia: meta.hitos.length + 1,
+        fecha_objetivo: nuevoHitoFecha || undefined,
+        completado: false,
+        peso_relativo: Number(nuevoHitoPeso || 1),
+        created_at: nowIso,
+        updated_at: nowIso,
+        version: 1,
+        sync_status: 'pending'
+      };
 
-    const codigoHito = await generarSiguienteCodigoHitoPlan();
-    const nowIso = new Date().toISOString();
-    const nuevoHito: HitoPlanRecord = {
-      id: generateSafeUUID(),
-      user_id: meta.user_id || '00000000-0000-0000-0000-000000000001',
-      codigo_legado: codigoHito,
-      meta_id: meta.id,
-      titulo_hito: nuevoHitoTitulo.trim(),
-      orden_secuencia: meta.hitos.length + 1,
-      fecha_objetivo: nuevoHitoFecha || undefined,
-      completado: false,
-      peso_relativo: Number(nuevoHitoPeso || 1),
-      created_at: nowIso,
-      updated_at: nowIso,
-      version: 1,
-      sync_status: 'pending'
-    };
-
-    await db.planes_accion_hitos.put(nuevoHito);
-    await recalcularProgresoMetaLocal(meta.id);
-    setNuevoHitoTitulo('');
-    setNuevoHitoFecha('');
-    setNuevoHitoPeso(1);
-    mostrarToastCobalt(`Hito ${codigoHito} agregado al plan`, 'success');
+      await db.planes_accion_hitos.put(nuevoHito);
+      await recalcularProgresoMetaLocal(meta.id);
+      syncManager.syncPendingRecords().catch(() => {});
+      setNuevoHitoTitulo('');
+      setNuevoHitoFecha('');
+      setNuevoHitoPeso(1);
+      mostrarToastCobalt(`Hito ${codigoHito} agregado al plan`, 'success');
+    } finally {
+      submitLockRef.current = false;
+    }
   };
 
   const handleEliminarHitoPlan = async (hitoId: string) => {
-    await registrarTombstone('planes_accion_hitos', hitoId);
-    await db.planes_accion_hitos.delete(hitoId);
-    await recalcularProgresoMetaLocal(meta.id);
-    syncManager.syncPendingRecords().catch((err) => {
-      console.warn('[ModalDetalleMeta360] Error sincronizando tras eliminar hito plan:', err);
-    });
-    mostrarToastCobalt('Hito eliminado del plan', 'info');
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
+    try {
+      await registrarTombstone('planes_accion_hitos', hitoId);
+      await db.planes_accion_hitos.delete(hitoId);
+      await recalcularProgresoMetaLocal(meta.id);
+      syncManager.syncPendingRecords().catch((err) => {
+        console.warn('[ModalDetalleMeta360] Error sincronizando tras eliminar hito plan:', import.meta.env.DEV ? err : (err instanceof Error ? err.message : 'Error interno'));
+      });
+      mostrarToastCobalt('Hito eliminado del plan', 'info');
+    } finally {
+      submitLockRef.current = false;
+    }
   };
 
   const handleVincularHabito = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!habitoAVincularId) return;
-    await vincularHabitoAMetaLocal(
-      habitoAVincularId,
-      meta.id,
-      'VOLUMEN_DIRECTO',
-      Number(factorNuevoVinculo || 1),
-      Number(pesoNuevoVinculo || 100),
-      Number(meta.meta_objetivo_total || 100)
-    );
-    setHabitoAVincularId('');
-    mostrarToastCobalt('Hábito motor vinculado a la EDT de la meta', 'success');
+    if (!habitoAVincularId || submitLockRef.current) return;
+    submitLockRef.current = true;
+    try {
+      await vincularHabitoAMetaLocal(
+        habitoAVincularId,
+        meta.id,
+        'VOLUMEN_DIRECTO',
+        Number(factorNuevoVinculo || 1),
+        Number(pesoNuevoVinculo || 100),
+        Number(meta.meta_objetivo_total || 100)
+      );
+      setHabitoAVincularId('');
+      mostrarToastCobalt('Hábito motor vinculado a la EDT de la meta', 'success');
+    } finally {
+      submitLockRef.current = false;
+    }
   };
 
   const handleRegistrarAvanceHabitoVinculado = async (habito: ActividadPersonal, incremento: number) => {
@@ -305,25 +378,16 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
 
   const cfgCat = CATEGORIAS_VIDA_MAP[meta.categoria_vida];
 
-  const modalContent = (
-    <AnimatePresence>
-      <motion.div
-        key={`modal-detalle-meta-360-${meta.id}`}
-        id="modal-detalle-meta-360"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Vista Detallada 360° de ${meta.nombre_meta}`}
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1, transition: { duration: 0.16, ease: EASE_IOS } }}
-        exit={{ opacity: 0, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
-        className="fixed inset-0 z-[120] bg-[#070C18]/95 backdrop-blur-md overflow-y-auto will-change-[opacity]"
-      >
-        <motion.div
-          initial={{ opacity: 0, y: 12, scale: 0.99 }}
-          animate={{ opacity: 1, y: 0, scale: 1, transition: SPRING_IOS_SHEET }}
-          exit={{ opacity: 0, y: 10, scale: 0.99, transition: { duration: 0.12, ease: EASE_IOS_EXIT } }}
-          className="max-w-7xl mx-auto p-4 lg:p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] space-y-6 will-change-[transform,opacity]"
-        >
+  return (
+    <ModalMotionShell
+      isOpen={Boolean(meta)}
+      onClose={onClose}
+      id="modal-detalle-meta-360"
+      cardId={`modal-detalle-meta-360-card-${meta.id}`}
+      ariaLabel={`Vista Detallada 360° de ${meta.nombre_meta}`}
+      backdropClassName="fixed inset-0 z-[120] bg-[#070C18]/95 backdrop-blur-md overflow-y-auto block"
+      cardClassName="max-w-7xl mx-auto p-4 lg:p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] space-y-6"
+    >
         {/* ================================================================= */}
         {/* 1. CABECERA TÁCTICA STICKY (TÍTULO, ENFOQUE, CÓDIGO, CIERRE)      */}
         {/* ================================================================= */}
@@ -515,43 +579,35 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
             </div>
 
             <div>
-              {(() => {
-                const enfoqueActual = resolverEnfoqueMeta(meta);
-                if (enfoqueActual === 'PLAN_PROGRESIVO') {
-                  const resumenPlan = calcularResumenPlanProgresivo(meta, meta.hitos, meta.vinculos.length);
-                  return (
-                    <>
-                      <div className="flex items-baseline justify-between">
-                        <span className="text-lg font-black font-mono tabular-nums text-indigo-300">
-                          Nivel {resumenPlan.nivelActual}
-                        </span>
-                        <span className="text-xs font-mono tabular-nums text-emerald-400 font-bold">
-                          {resumenPlan.habitosMotoresActivos} Hábitos
-                        </span>
-                      </div>
-                      <p className="text-[11px] font-mono tabular-nums text-slate-400 mt-1">
-                        Hitos: <b className="text-slate-200">{resumenPlan.hitosCompletados}/{resumenPlan.hitosTotal}</b> · Consistencia continua
-                      </p>
-                    </>
-                  );
-                }
-                const ritmoFinito = calcularRitmoMetaFinita(meta);
-                return (
-                  <>
-                    <div className="flex items-baseline justify-between">
-                      <span className="text-lg font-black font-mono tabular-nums text-sky-300">
-                        {metricas360.hitosCompletados}/{metricas360.totalHitos} Hitos
-                      </span>
-                      <span className="text-xs font-mono tabular-nums text-emerald-400 font-bold">
-                        {meta.vinculos.length} Hábitos
-                      </span>
-                    </div>
-                    <p className="text-[11px] font-mono tabular-nums text-sky-300 mt-1 font-semibold">
-                      {ritmoFinito.etiquetaRitmo}
-                    </p>
-                  </>
-                );
-              })()}
+              {resumenEnfoque360.tipo === 'PLAN_PROGRESIVO' ? (
+                <>
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-lg font-black font-mono tabular-nums text-indigo-300">
+                      Nivel {resumenEnfoque360.resumenPlan.nivelActual}
+                    </span>
+                    <span className="text-xs font-mono tabular-nums text-emerald-400 font-bold">
+                      {resumenEnfoque360.resumenPlan.habitosMotoresActivos} Hábitos
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-400 mt-1">
+                    Hitos: <b className="text-slate-200">{resumenEnfoque360.resumenPlan.hitosCompletados}/{resumenEnfoque360.resumenPlan.hitosTotal}</b> · Consistencia continua
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-lg font-black font-mono tabular-nums text-sky-300">
+                      {metricas360.hitosCompletados}/{metricas360.totalHitos} Hitos
+                    </span>
+                    <span className="text-xs font-mono tabular-nums text-emerald-400 font-bold">
+                      {meta.vinculos.length} Hábitos
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-mono tabular-nums text-sky-300 mt-1 font-semibold">
+                    {resumenEnfoque360.ritmoFinito.etiquetaRitmo}
+                  </p>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -618,9 +674,10 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                                   await completarActividadPersonalLocal(hab, !completadoHoy);
                                   await recalcularProgresoMetaLocal(meta.id);
                                 }}
-                                className={`mt-0.5 w-4 h-4 rounded-sm flex items-center justify-center shrink-0 cursor-pointer transition ${
+                                aria-label={completadoHoy ? `Desmarcar hábito ${hab.nombre_actividad}` : `Completar hábito ${hab.nombre_actividad} hoy`}
+                                className={`min-w-[36px] min-h-[36px] -ml-1.5 sm:ml-0 sm:min-w-0 sm:min-h-0 sm:mt-0.5 sm:w-4 sm:h-4 rounded-md sm:rounded-sm flex items-center justify-center shrink-0 cursor-pointer transition ${
                                   completadoHoy
-                                    ? 'bg-emerald-500 text-white'
+                                    ? 'bg-emerald-500/20 sm:bg-emerald-500 text-emerald-300 sm:text-white'
                                     : 'border border-slate-600 text-slate-400 hover:border-emerald-400'
                                 }`}
                                 title={completadoHoy ? 'Completado hoy' : 'Marcar hábito como completado hoy'}
@@ -667,21 +724,45 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                                       Number(hab.meta_diaria_estandar || 1)
                                     )
                                   }
-                                  className="px-2 py-1 rounded-lg bg-emerald-950/50 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-800/50 text-[10px] font-mono tabular-nums font-bold transition cursor-pointer"
+                                  className="min-h-[36px] sm:min-h-0 px-2.5 sm:px-2 py-1 rounded-lg bg-emerald-950/50 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-800/50 text-[10px] font-mono tabular-nums font-bold transition cursor-pointer"
                                   title="Sumar meta diaria estándar del hábito"
                                 >
                                   +{hab.meta_diaria_estandar || 1} {hab.unidad_medida || meta.unidad_medida}
                                 </button>
                               </>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => desvincularHabitoLocal(v.id)}
-                              className="p-1 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-950/30 transition cursor-pointer"
-                              title="Desvincular hábito de esta meta"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                            </button>
+                            {confirmandoVinculoId === v.id ? (
+                              <div className="inline-flex items-center gap-1 rounded-lg bg-rose-950/50 border border-rose-500/40 px-1.5 py-0.5">
+                                <span className="text-[10px] text-rose-200 font-medium">¿Desvincular?</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmandoVinculoId(null);
+                                    void desvincularHabitoLocal(v.id);
+                                  }}
+                                  className="min-h-[32px] px-2 rounded bg-rose-500/30 hover:bg-rose-500/50 text-rose-100 text-[10px] font-bold transition cursor-pointer"
+                                >
+                                  Sí
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmandoVinculoId(null)}
+                                  className="min-h-[32px] px-1.5 rounded text-slate-300 hover:text-white text-[10px] transition cursor-pointer"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => solicitarConfirmacionVinculo(v.id)}
+                                aria-label={`Desvincular hábito ${hab?.nombre_actividad || 'vinculado'} de esta meta`}
+                                className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 sm:p-1 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-950/30 transition cursor-pointer"
+                                title="Desvincular hábito de esta meta"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                              </button>
+                            )}
                           </div>
                         </div>
 
@@ -733,7 +814,13 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                       min={1}
                       max={100}
                       value={pesoNuevoVinculo}
-                      onChange={(e) => setPesoNuevoVinculo(Number(e.target.value))}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        setPesoNuevoVinculo(Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0);
+                      }}
                       className="w-16 px-2 py-1.5 rounded-xl bg-[#040711] border border-slate-800 text-xs font-mono tabular-nums text-slate-200"
                       title="Peso de contribución (%)"
                       placeholder="Peso %"
@@ -743,7 +830,13 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                       step="0.1"
                       min={0.1}
                       value={factorNuevoVinculo}
-                      onChange={(e) => setFactorNuevoVinculo(Number(e.target.value))}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        setFactorNuevoVinculo(Number.isFinite(n) ? Math.min(999.99, Math.max(0, n)) : 1);
+                      }}
                       className="w-14 px-2 py-1.5 rounded-xl bg-[#040711] border border-slate-800 text-xs font-mono tabular-nums text-slate-200"
                       title="Factor de conversión"
                       placeholder="1.0x"
@@ -792,9 +885,10 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                         <button
                           type="button"
                           onClick={() => conmutarHitoPlanLocal(h.id, !h.completado)}
-                          className={`w-4 h-4 rounded-sm flex items-center justify-center shrink-0 cursor-pointer transition ${
+                          aria-label={h.completado ? `Desmarcar hito ${h.titulo_hito}` : `Completar hito ${h.titulo_hito}`}
+                          className={`min-w-[36px] min-h-[36px] -ml-1.5 sm:ml-0 sm:min-w-0 sm:min-h-0 sm:w-4 sm:h-4 rounded-md sm:rounded-sm flex items-center justify-center shrink-0 cursor-pointer transition ${
                             h.completado
-                              ? 'bg-emerald-500 text-white'
+                              ? 'bg-emerald-500/20 sm:bg-emerald-500 text-emerald-300 sm:text-white'
                               : 'border border-slate-600 text-slate-400 hover:border-sky-400'
                           }`}
                         >
@@ -823,14 +917,38 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                             {h.fecha_objetivo}
                           </span>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => handleEliminarHitoPlan(h.id)}
-                          className="p-1 rounded-lg text-slate-500 hover:text-rose-400 transition cursor-pointer"
-                          title="Eliminar hito"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        </button>
+                        {confirmandoHitoId === h.id ? (
+                          <div className="inline-flex items-center gap-1 rounded-lg bg-rose-950/50 border border-rose-500/40 px-1.5 py-0.5">
+                            <span className="text-[10px] text-rose-200 font-medium">¿Eliminar?</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmandoHitoId(null);
+                                void handleEliminarHitoPlan(h.id);
+                              }}
+                              className="min-h-[32px] px-2 rounded bg-rose-500/30 hover:bg-rose-500/50 text-rose-100 text-[10px] font-bold transition cursor-pointer"
+                            >
+                              Sí
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmandoHitoId(null)}
+                              className="min-h-[32px] px-1.5 rounded text-slate-300 hover:text-white text-[10px] transition cursor-pointer"
+                            >
+                              No
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => solicitarConfirmacionHito(h.id)}
+                            aria-label={`Eliminar hito ${h.titulo_hito}`}
+                            className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 sm:p-1 rounded-lg text-slate-400 hover:text-rose-400 transition cursor-pointer"
+                            title="Eliminar hito"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -988,7 +1106,13 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                       min={0}
                       step="any"
                       value={metaObjetivoTotal}
-                      onChange={(e) => setMetaObjetivoTotal(Number(e.target.value))}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        setMetaObjetivoTotal(Number.isFinite(n) ? Math.max(0, n) : 0);
+                      }}
                       className="w-full px-2.5 py-2 rounded-xl bg-[#040711] border border-slate-800 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500"
                     />
                   </div>
@@ -1002,7 +1126,13 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                       min={0}
                       step="any"
                       value={valorAcumuladoActual}
-                      onChange={(e) => setValorAcumuladoActual(Number(e.target.value))}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        setValorAcumuladoActual(Number.isFinite(n) ? Math.max(0, n) : 0);
+                      }}
                       className="w-full px-2.5 py-2 rounded-xl bg-[#040711] border border-slate-800 text-xs font-mono tabular-nums text-emerald-300 focus:outline-none focus:border-sky-500"
                     />
                   </div>
@@ -1018,7 +1148,13 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                       min={0}
                       step="any"
                       value={nivelRescateMinimo}
-                      onChange={(e) => setNivelRescateMinimo(Number(e.target.value))}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        setNivelRescateMinimo(Number.isFinite(n) ? Math.max(0, n) : 0);
+                      }}
                       className="w-full px-2.5 py-2 rounded-xl bg-[#040711] border border-slate-800 text-xs font-mono tabular-nums text-amber-300 focus:outline-none focus:border-sky-500"
                     />
                   </div>
@@ -1032,8 +1168,12 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                       min={0}
                       max={100}
                       value={pesoHitosPct}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
                       onChange={(e) => {
-                        const v = Math.min(100, Math.max(0, Number(e.target.value)));
+                        const parsed = Number(e.target.value);
+                        const v = Number.isFinite(parsed) ? Math.min(100, Math.max(0, parsed)) : 0;
                         setPesoHitosPct(v);
                         setPesoHabitosPct(100 - v);
                       }}
@@ -1050,8 +1190,12 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                       min={0}
                       max={100}
                       value={pesoHabitosPct}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
                       onChange={(e) => {
-                        const v = Math.min(100, Math.max(0, Number(e.target.value)));
+                        const parsed = Number(e.target.value);
+                        const v = Number.isFinite(parsed) ? Math.min(100, Math.max(0, parsed)) : 0;
                         setPesoHabitosPct(v);
                         setPesoHitosPct(100 - v);
                       }}
@@ -1169,7 +1313,7 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
                     'success'
                   );
                 } catch (err) {
-                  console.error('[ModalDetalleMeta360] Error vinculando proyecto:', err);
+                  console.error('[ModalDetalleMeta360] Error vinculando proyecto:', import.meta.env.DEV ? err : (err instanceof Error ? err.message : 'Error interno'));
                   mostrarToastCobalt('No se pudo actualizar el vínculo con el proyecto', 'error');
                 }
               }}
@@ -1201,13 +1345,6 @@ export const ModalDetalleMeta360: React.FC<ModalDetalleMeta360Props> = ({
             />
           </div>
         </div>
-      </motion.div>
-    </motion.div>
-    </AnimatePresence>
+    </ModalMotionShell>
   );
-
-  if (typeof document !== 'undefined' && document.body) {
-    return createPortal(modalContent, document.body);
-  }
-  return modalContent;
 };

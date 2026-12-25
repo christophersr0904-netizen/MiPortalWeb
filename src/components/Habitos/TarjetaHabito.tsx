@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { SPRING_IOS_TIGHT } from '../../constants/motionPresets';
 import { triggerHaptic } from '../../utils/haptics';
@@ -186,16 +186,20 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
     onEliminar(actConTitulo);
   };
 
-  // Toggle de check-in con guard anti doble clic rápido y micro-háptica móvil sobria
+  const toggleLockRef = useRef(false);
+
+  // Toggle de check-in con lock síncrono anti doble clic rápido y micro-háptica móvil sobria
   const handleToggleCheck = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (toggleInFlight) return;
+    if (toggleLockRef.current || toggleInFlight) return;
+    toggleLockRef.current = true;
     setToggleInFlight(true);
     try {
       const nuevoEstadoDeseado = !esCompletada;
       triggerHaptic(nuevoEstadoDeseado ? 'success' : 'light');
       await onToggleCompletar(actividad, nuevoEstadoDeseado);
     } finally {
+      toggleLockRef.current = false;
       setToggleInFlight(false);
     }
   };
@@ -424,8 +428,16 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
         </button>
 
         <h4
+          role={onEditar ? 'button' : undefined}
+          tabIndex={onEditar ? 0 : undefined}
           onClick={handleSolicitarEditar}
-          className={`text-[13.5px] font-bold leading-snug line-clamp-2 flex-1 select-none transition-colors mb-0 break-words ${esCompletada ? 'line-through text-slate-500' : 'text-slate-100'
+          onKeyDown={onEditar ? (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              handleSolicitarEditar(e as unknown as React.MouseEvent);
+            }
+          } : undefined}
+          className={`text-[13.5px] font-bold leading-snug line-clamp-2 flex-1 select-none transition-colors mb-0 break-words ${esCompletada ? 'line-through text-slate-400' : 'text-slate-100'
             } ${onEditar ? 'cursor-pointer hover:text-sky-300' : ''}`}
           title={onEditar ? `${tituloHabito} (Click para editar)` : tituloHabito}
         >
@@ -439,8 +451,17 @@ const TarjetaHabitoComponent: React.FC<TarjetaHabitoProps> = ({
           {/* Fila superior: Chip violeta de Meta + % global + Botón 360° */}
           <div className="flex items-center justify-between gap-1.5 min-w-0">
             <div
+              role={metaAsociada && onAbrirMeta360 ? 'button' : undefined}
+              tabIndex={metaAsociada && onAbrirMeta360 ? 0 : undefined}
               onClick={(e) => {
                 if (metaAsociada && onAbrirMeta360) {
+                  e.stopPropagation();
+                  onAbrirMeta360(metaAsociada);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (metaAsociada && onAbrirMeta360 && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
                   e.stopPropagation();
                   onAbrirMeta360(metaAsociada);
                 }
@@ -734,6 +755,8 @@ export const areHabitoPropsEqual = (prev: TarjetaHabitoProps, next: TarjetaHabit
     prev.optimisticCompletado === next.optimisticCompletado &&
     prev.pomodoroActivo === next.pomodoroActivo &&
     prev.subtareas?.length === next.subtareas?.length &&
+    (prev.subtareas?.filter((s) => s.completado).length ?? 0) ===
+      (next.subtareas?.filter((s) => s.completado).length ?? 0) &&
     prev.metaVinculada?.id === next.metaVinculada?.id &&
     (prev.metaVinculada?.valor_acumulado_actual ?? leerNumeroExtra(prev.metaVinculada, 'valor_acumulado')) ===
     (next.metaVinculada?.valor_acumulado_actual ?? leerNumeroExtra(next.metaVinculada, 'valor_acumulado'))

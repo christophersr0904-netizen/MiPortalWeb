@@ -62,6 +62,11 @@ export async function generarSiguienteCodigoHitoPlan(): Promise<string> {
   return `HIT-PLN-${String(maxNum + 1).padStart(3, '0')}`;
 }
 
+function numFinitoNoNegativo(val: unknown, fallback = 0, max = 1_000_000_000): number {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.min(max, Math.max(0, n)) : fallback;
+}
+
 /**
  * Calcula el progreso bimodal de una meta dado sus hitos y hábitos vinculados.
  * Fórmula: Progress = (Avance_Hitos * Peso_Hitos / 100) + (Avance_Habitos * Peso_Habitos / 100)
@@ -78,64 +83,66 @@ export function calcularProgresoBimodal(
   // 1. Cálculo de Hitos
   let avanceHitosPct = 0;
   if (hitos.length > 0) {
-    const pesoTotalHitos = hitos.reduce((acc, h) => acc + (h.peso_relativo || 1), 0);
+    const pesoTotalHitos = hitos.reduce((acc, h) => acc + Math.max(0.01, numFinitoNoNegativo(h.peso_relativo, 1, 999.99)), 0);
     const pesoCompletadoHitos = hitos
       .filter((h) => h.completado)
-      .reduce((acc, h) => acc + (h.peso_relativo || 1), 0);
+      .reduce((acc, h) => acc + Math.max(0.01, numFinitoNoNegativo(h.peso_relativo, 1, 999.99)), 0);
 
     avanceHitosPct = pesoTotalHitos > 0
-      ? Math.min(100, Math.round((pesoCompletadoHitos / pesoTotalHitos) * 100))
+      ? Math.min(100, Math.max(0, Math.round((pesoCompletadoHitos / pesoTotalHitos) * 100)))
       : 0;
   }
 
   // 2. Cálculo de Hábitos Motores
+  const metaObjetivoSeguro = numFinitoNoNegativo(meta.meta_objetivo_total, 0);
+  const valorAcumuladoSeguro = numFinitoNoNegativo(meta.valor_acumulado_actual, 0);
   let avanceHabitosPct = 0;
   if (vinculos.length > 0) {
     let sumaPonderada = 0;
     let pesoTotalVinculos = 0;
 
     for (const v of vinculos) {
-      const pesoV = v.peso_contribucion_pct || 100;
+      const pesoV = numFinitoNoNegativo(v.peso_contribucion_pct ?? 100, 100, 100);
       pesoTotalVinculos += pesoV;
 
       if (v.habito) {
-        const factor = v.factor_conversion || 1.0;
-        const metaEsperada = v.meta_volumen_esperada || meta.meta_objetivo_total || 1;
-        const acumuladoHabito = (v.habito.valor_acumulado_actual || 0) * factor;
+        const factor = numFinitoNoNegativo(v.factor_conversion ?? 1.0, 1.0, 999.99);
+        const metaEsperada = numFinitoNoNegativo(v.meta_volumen_esperada, 0) || metaObjetivoSeguro || 1;
+        const acumuladoHabito = numFinitoNoNegativo(v.habito.valor_acumulado_actual, 0) * factor;
 
         const pctIndividual = metaEsperada > 0
-          ? Math.min(100, (acumuladoHabito / metaEsperada) * 100)
+          ? Math.min(100, Math.max(0, (acumuladoHabito / metaEsperada) * 100))
           : 0;
         sumaPonderada += pctIndividual * (pesoV / 100);
       }
     }
 
     avanceHabitosPct = pesoTotalVinculos > 0
-      ? Math.min(100, Math.round((sumaPonderada / (pesoTotalVinculos / 100))))
+      ? Math.min(100, Math.max(0, Math.round((sumaPonderada / (pesoTotalVinculos / 100)))))
       : 0;
-  } else if (meta.meta_objetivo_total > 0) {
+  } else if (metaObjetivoSeguro > 0) {
     // Si no hay hábitos vinculados pero tiene valor acumulado directo
     avanceHabitosPct = Math.min(
       100,
-      Math.round(((meta.valor_acumulado_actual || 0) / meta.meta_objetivo_total) * 100)
+      Math.max(0, Math.round((valorAcumuladoSeguro / metaObjetivoSeguro) * 100))
     );
   }
 
   // 3. Balance Ponderado Bimodal
-  const pesoH = meta.peso_hitos_pct ?? 50;
-  const pesoHab = meta.peso_habitos_pct ?? 50;
+  const pesoH = numFinitoNoNegativo(meta.peso_hitos_pct ?? 50, 50, 100);
+  const pesoHab = numFinitoNoNegativo(meta.peso_habitos_pct ?? 50, 50, 100);
   const totalPesos = pesoH + pesoHab || 100;
 
   // Si solo hay hitos y 0 vínculos
   let progresoGlobalPct = 0;
-  if (hitos.length > 0 && vinculos.length === 0 && (meta.meta_objetivo_total || 0) === 0) {
+  if (hitos.length > 0 && vinculos.length === 0 && metaObjetivoSeguro === 0) {
     progresoGlobalPct = avanceHitosPct;
-  } else if (hitos.length === 0 && (vinculos.length > 0 || (meta.meta_objetivo_total || 0) > 0)) {
+  } else if (hitos.length === 0 && (vinculos.length > 0 || metaObjetivoSeguro > 0)) {
     progresoGlobalPct = avanceHabitosPct;
   } else {
     progresoGlobalPct = Math.min(
       100,
-      Math.round((avanceHitosPct * (pesoH / totalPesos)) + (avanceHabitosPct * (pesoHab / totalPesos)))
+      Math.max(0, Math.round((avanceHitosPct * (pesoH / totalPesos)) + (avanceHabitosPct * (pesoHab / totalPesos))))
     );
   }
 
@@ -601,7 +608,7 @@ export async function crearMetaRapidaDesdeActividadLocal(params: {
     nivel_rescate_minimo: params.nivelRescate || 0,
     peso_hitos_pct: 0,
     peso_habitos_pct: 100,
-    fecha_inicio: nowIso.split('T')[0],
+    fecha_inicio: formatFechaIsoLocal(new Date()),
     estado: '02_En_Progreso',
     proyecto_id: null,
     created_at: nowIso,

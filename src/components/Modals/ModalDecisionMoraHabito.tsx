@@ -48,6 +48,7 @@ export const ModalDecisionMoraHabito: React.FC<ModalDecisionMoraHabitoProps> = (
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();

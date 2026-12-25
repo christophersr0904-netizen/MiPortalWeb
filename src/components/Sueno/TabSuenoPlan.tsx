@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Moon, Sliders } from 'lucide-react';
 import type { PlanSuenoConfig } from '../../types';
 import { guardarPlanSuenoConfigLocal } from '../../services/suenoService';
@@ -24,6 +24,7 @@ export const TabSuenoPlan: React.FC<TabSuenoPlanProps> = ({ planConfig }) => {
   const [incluirSiestas, setIncluirSiestas] = useState(planConfig.incluir_siestas_en_balance);
   const [umbralSiestaMin, setUmbralSiestaMin] = useState(planConfig.umbral_siesta_tardia_min);
   const [guardando, setGuardando] = useState(false);
+  const submitLockRef = useRef(false);
 
   useEffect(() => {
     setLvDormir(planConfig.lv_hora_dormir);
@@ -46,6 +47,8 @@ export const TabSuenoPlan: React.FC<TabSuenoPlanProps> = ({ planConfig }) => {
   const metaSemanalMin = durLvMin * 5 + durSdMin * 2;
 
   const handleGuardarPlan = async () => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setGuardando(true);
     try {
       await guardarPlanSuenoConfigLocal({
@@ -60,6 +63,7 @@ export const TabSuenoPlan: React.FC<TabSuenoPlanProps> = ({ planConfig }) => {
       triggerHaptic('medium');
       mostrarToastCobalt('Plan base de sueno actualizado', 'success');
     } finally {
+      submitLockRef.current = false;
       setGuardando(false);
     }
   };
@@ -185,8 +189,12 @@ export const TabSuenoPlan: React.FC<TabSuenoPlanProps> = ({ planConfig }) => {
               min={0}
               max={180}
               value={windDownMin}
+              onKeyDown={(e) => {
+                if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+              }}
               onChange={(e) => {
-                const v = Math.min(180, Math.max(0, Number(e.target.value) || 0));
+                const parsed = Number(e.target.value);
+                const v = Number.isFinite(parsed) ? Math.min(180, Math.max(0, parsed)) : 0;
                 setWindDownMin(v);
               }}
               className="min-h-[40px] w-20 rounded-lg bg-[#0D1526] border border-slate-800/60 px-2.5 text-xs font-mono tabular-nums text-slate-100"
@@ -239,8 +247,12 @@ export const TabSuenoPlan: React.FC<TabSuenoPlanProps> = ({ planConfig }) => {
             max={720}
             step={30}
             value={umbralSiestaMin}
+            onKeyDown={(e) => {
+              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+            }}
             onChange={(e) => {
-              const v = Math.min(720, Math.max(120, Number(e.target.value) || 360));
+              const parsed = Number(e.target.value);
+              const v = Number.isFinite(parsed) ? Math.min(720, Math.max(120, parsed)) : 360;
               setUmbralSiestaMin(v);
             }}
             className="min-h-[44px] w-full sm:w-40 rounded-lg bg-[#0D1526] border border-slate-800/60 px-3 text-sm font-mono tabular-nums text-slate-100"

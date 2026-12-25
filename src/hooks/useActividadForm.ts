@@ -25,6 +25,7 @@ import {
 } from '../services/calendarSyncService';
 import { syncManager } from '../services/syncManager';
 import { generarCodigoCorrelativoSeguro } from '../utils/entityNormalizer';
+import { generateSafeUUID } from '../utils/uuidGenerator';
 import {
   aplicarCountEnRegla,
   eliminarCountDeRegla,
@@ -46,8 +47,13 @@ import {
   type TipoCompromiso,
   type FrecuenciaCiclo,
   type SubtareaPaso,
-  type AlcanceRecurrencia
+  type AlcanceRecurrencia,
+  type MetaPlanRecord,
+  type GastoRecord
 } from '../types';
+
+const EMPTY_METAS_FORM: MetaPlanRecord[] = [];
+const EMPTY_GASTOS_FORM: GastoRecord[] = [];
 import {
   convertirHorasDecimalAString,
   convertirStringToHorasDecimal,
@@ -282,15 +288,32 @@ export function useActividadForm({
   const [metaDiaria, setMetaDiaria] = useState<string>('');
   const [rescateMinimo, setRescateMinimo] = useState<string>('');
 
-  // Copia rápida del código de actividad
+  // Copia rápida del código de actividad con cleanup de timer
   const [copiado, setCopiado] = useState(false);
+  const copiadoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiadoTimerRef.current) {
+        clearTimeout(copiadoTimerRef.current);
+        copiadoTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const handleCopiarCodigo = () => {
     const cod = actividadEditar?.codigo_legado;
-    if (cod) {
-      navigator.clipboard.writeText(cod);
+    if (!cod) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(cod).catch(() => {});
+      }
       setCopiado(true);
-      setTimeout(() => setCopiado(false), 1200);
+      if (copiadoTimerRef.current) clearTimeout(copiadoTimerRef.current);
+      copiadoTimerRef.current = setTimeout(() => setCopiado(false), 1200);
       mostrarToastCobalt(`Código ${cod} copiado al portapapeles`, 'info');
+    } catch {
+      mostrarToastCobalt(`Código: ${cod}`, 'info');
     }
   };
 
@@ -309,8 +332,20 @@ export function useActividadForm({
     }))
   ], []);
 
-  // Metas & Planes existentes en Dexie
-  const metasDisponibles = useLiveQuery(() => db.metas_planes.toArray(), []) || [];
+  // Consulta consolidada Dexie con bypass cuando el modal está cerrado (1 único useLiveQuery)
+  const catalogosFormLive = useLiveQuery(
+    async () => {
+      if (!isOpen) return null;
+      const [metasArr, gastosArr] = await Promise.all([
+        db.metas_planes.toArray(),
+        db.gastos.orderBy('fecha_gasto').reverse().limit(50).toArray()
+      ]);
+      return { metasArr, gastosArr };
+    },
+    [isOpen]
+  );
+  const metasDisponibles = catalogosFormLive?.metasArr ?? EMPTY_METAS_FORM;
+  const listaGastos = catalogosFormLive?.gastosArr ?? EMPTY_GASTOS_FORM;
 
   const opcionesMetasCobalt = useMemo(() => [
     { valor: '', etiqueta: 'Sin vinculación a metas', subtitulo: 'Hábito independiente', icono: Target },
@@ -341,9 +376,10 @@ export function useActividadForm({
     return suscribirEstadoGoogleCalendar(setGcalEstado);
   }, [isOpen]);
 
-  // Cargar datos en edición o resetear en nuevo
+  // Cargar datos en edición o resetear en nuevo (con guarda cancelled anti-stale)
   useEffect(() => {
     if (!isOpen) return;
+    let cancelled = false;
 
     if (actividadEditar) {
       setTitulo(nombreDisplay);
@@ -446,6 +482,7 @@ export function useActividadForm({
         .equals(actividadEditar.id)
         .first()
         .then((vinc) => {
+          if (cancelled) return;
           if (vinc) {
             setMetaSeleccionadaId(vinc.meta_id);
             setMetaIdInicial(vinc.meta_id);
@@ -474,6 +511,7 @@ export function useActividadForm({
         .anyOf(padreLlaves)
         .sortBy('numero_paso')
         .then((items) => {
+          if (cancelled) return;
           if (items && items.length > 0) {
             const mapped = items.map((it) => ({
               id: it.id,
@@ -542,6 +580,9 @@ export function useActividadForm({
     }
     setMostrarModalAlcance(false);
     setPayloadPendiente(null);
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, actividadEditar, categoriaInicial, nombreDisplay, initialSlot, fechaOcurrenciaEfectiva]);
 
   // Listener de Escape
@@ -549,7 +590,7 @@ export function useActividadForm({
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (mostrarModalAlcance) return;
+        if (e.defaultPrevented || mostrarModalAlcance) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -559,8 +600,7 @@ export function useActividadForm({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose, mostrarModalAlcance]);
 
-  // Consultas reactivas en Dexie para vinculaciones
-  const listaGastos = useLiveQuery(() => db.gastos.orderBy('fecha_gasto').reverse().limit(50).toArray()) || [];
+  // listaGastos proviene de catalogosFormLive (1 único useLiveQuery consolidado con bypass)
 
   const catClaveNormalizada = String(categoria || '').toUpperCase().trim();
 
@@ -582,7 +622,7 @@ export function useActividadForm({
     setPasosLocales([
       ...pasosLocales,
       {
-        id: crypto.randomUUID(),
+        id: generateSafeUUID(),
         numero: nuevoNumero,
         descripcion: nuevoPasoTexto.trim(),
         completado: false
@@ -845,7 +885,7 @@ export function useActividadForm({
             }
           }
         } catch (e) {
-          console.warn('[ModalActividadFlow] Error en edición con alcance:', e);
+          console.warn('[ModalActividadFlow] Error en edición con alcance:', import.meta.env.DEV ? e : (e instanceof Error ? e.message : 'Error interno'));
         }
       } else {
         await db.actividades_personales.put(payloadAguardar);
@@ -862,7 +902,7 @@ export function useActividadForm({
               mostrarToastCobalt('Actividad guardada · Conecta Google Calendar para sync automático', 'info', 3500);
             }
           } catch (e) {
-            console.warn('[ModalActividadFlow] Fallo en sincronización inicial Calendar:', e);
+            console.warn('[ModalActividadFlow] Fallo en sincronización inicial Calendar:', import.meta.env.DEV ? e : (e instanceof Error ? e.message : 'Error interno'));
             mostrarToastCobalt('Guardado local · Error inesperado al agendar en Calendar', 'warning', 4000);
           }
         }
@@ -870,43 +910,56 @@ export function useActividadForm({
 
       // Persistir subtareas asociadas en db.subtareas_pasos
       if (codigoLegado) {
+        // Limpiar subtareas previas por codigoLegado e id de actividad y preservar version++/created_at
+        const llavesPadreSub = Array.from(
+          new Set([codigoLegado, actividadEditar?.id].filter((v): v is string => Boolean(v)))
+        );
+        const mapaSubtareasPrevias = new Map<string, SubtareaPaso>();
         try {
           const subtareasPrevias = await db.subtareas_pasos
             .where('id_padre_vinculado')
-            .equals(codigoLegado)
+            .anyOf(llavesPadreSub)
             .toArray();
           const idsNuevos = new Set(pasosLocales.map((p) => p.id));
           for (const sub of subtareasPrevias) {
+            mapaSubtareasPrevias.set(sub.id, sub);
             if (!idsNuevos.has(sub.id)) {
               await registrarTombstone('subtareas_pasos', sub.id);
             }
           }
         } catch (errSub) {
-          console.warn('[ModalActividadFlow] Error al resolver lápidas de subtareas previas:', errSub);
+          console.warn('[ModalActividadFlow] Error al resolver lápidas de subtareas previas:', import.meta.env.DEV ? errSub : (errSub instanceof Error ? errSub.message : 'Error interno'));
         }
-        await db.subtareas_pasos.where('id_padre_vinculado').equals(codigoLegado).delete();
+        await db.subtareas_pasos.where('id_padre_vinculado').anyOf(llavesPadreSub).delete();
         if (pasosLocales.length > 0) {
-          const subtareasPayload: SubtareaPaso[] = pasosLocales.map((p, idx) => ({
-            id: p.id,
-            user_id: '00000000-0000-0000-0000-000000000001',
-            codigo_legado: `SUB-${String(idx + 1).padStart(3, '0')}`,
-            id_padre_vinculado: codigoLegado,
-            tipo_padre: 'ACTIVIDAD',
-            numero_paso: p.numero,
-            descripcion_paso: p.descripcion,
-            completado: p.completado,
-            fecha_completado: p.completado ? nowIso : undefined,
-            created_at: nowIso,
-            updated_at: nowIso,
-            version: 1,
-            sync_status: 'pending'
-          }));
+          const subtareasPayload: SubtareaPaso[] = pasosLocales.map((p, idx) => {
+            const prev = mapaSubtareasPrevias.get(p.id);
+            return {
+              id: p.id,
+              user_id: prev?.user_id || '00000000-0000-0000-0000-000000000001',
+              codigo_legado: prev?.codigo_legado || `SUB-${String(idx + 1).padStart(3, '0')}`,
+              id_padre_vinculado: codigoLegado,
+              tipo_padre: 'ACTIVIDAD',
+              numero_paso: p.numero,
+              descripcion_paso: p.descripcion,
+              completado: p.completado,
+              fecha_completado: p.completado ? (prev?.fecha_completado || nowIso) : undefined,
+              created_at: prev?.created_at || nowIso,
+              updated_at: nowIso,
+              version: prev ? (prev.version || 1) + 1 : 1,
+              sync_status: 'pending'
+            };
+          });
           await db.subtareas_pasos.bulkPut(subtareasPayload);
         }
       }
 
       // Si se registró nuevo gasto directo
-      const montoGastoFinal = parseFloat(gastoMonto) || undefined;
+      const montoGastoParsed = parseFloat(gastoMonto);
+      const montoGastoFinal =
+        Number.isFinite(montoGastoParsed) && montoGastoParsed > 0
+          ? Math.min(1_000_000_000, montoGastoParsed)
+          : undefined;
       if (mostrarGasto && tabGasto === 'NUEVO' && montoGastoFinal && montoGastoFinal > 0 && codigoLegado) {
         const tc = gastoMoneda === 'USD' ? 3.75 : gastoMoneda === 'EUR' ? 4.10 : 1.0;
         await crearGasto({
@@ -954,6 +1007,7 @@ export function useActividadForm({
             .and((v) => v.meta_id === metaIdInicial)
             .first();
           if (vinculoPrevio) {
+            await registrarTombstone('habitos_metas_vinculos', vinculoPrevio.id);
             await db.habitos_metas_vinculos.delete(vinculoPrevio.id);
             await recalcularProgresoMetaLocal(metaIdInicial);
           }
@@ -964,6 +1018,7 @@ export function useActividadForm({
           .equals(actividadEditar.id)
           .first();
         if (vinculoExistente) {
+          await registrarTombstone('habitos_metas_vinculos', vinculoExistente.id);
           await db.habitos_metas_vinculos.delete(vinculoExistente.id);
           await recalcularProgresoMetaLocal(vinculoExistente.meta_id);
         }
@@ -998,11 +1053,25 @@ export function useActividadForm({
     let idActividad = actividadEditar?.id;
 
     if (!actividadEditar) {
-      idActividad = crypto.randomUUID();
+      idActividad = generateSafeUUID();
       codigoLegado = await generarCodigoCorrelativoSeguro(db.actividades_personales, 'ACT', 3);
     }
 
-    const montoGastoFinal = parseFloat(gastoMonto) || undefined;
+    const parseNumPositivoOpcional = (rawVal: string, max = 1_000_000_000): number | undefined => {
+      const n = parseFloat(rawVal);
+      if (!Number.isFinite(n) || n <= 0) return undefined;
+      return Math.min(max, n);
+    };
+    const parseNumNoNegativo = (rawVal: string, max = 1_000_000_000): number => {
+      const n = parseFloat(rawVal);
+      if (!Number.isFinite(n) || n < 0) return 0;
+      return Math.min(max, n);
+    };
+    const montoGastoFinal = parseNumPositivoOpcional(gastoMonto);
+    const duracionRaw = duracionStr.trim() ? convertirStringToHorasDecimal(duracionStr) : duracionHoras;
+    const duracionFinalSegura = Number.isFinite(duracionRaw)
+      ? Math.min(99.99, Math.max(0, duracionRaw))
+      : 1;
 
     let metaMacroNombre = metaMacro.trim();
     if (metaSeleccionadaId === '__CREAR_NUEVA__') {
@@ -1029,16 +1098,16 @@ export function useActividadForm({
       categoria_vida: categoria,
       meta_macro_nombre: metaMacroNombre || undefined,
       unidad_medida: unidadMedida.trim() || undefined,
-      meta_objetivo_total: parseFloat(metaTotal) || undefined,
-      valor_acumulado_actual: parseFloat(valorAcumulado) || 0,
-      meta_diaria_estandar: parseFloat(metaDiaria) || undefined,
-      nivel_rescate_minimo: parseFloat(rescateMinimo) || undefined,
+      meta_objetivo_total: parseNumPositivoOpcional(metaTotal),
+      valor_acumulado_actual: parseNumNoNegativo(valorAcumulado),
+      meta_diaria_estandar: parseNumPositivoOpcional(metaDiaria),
+      nivel_rescate_minimo: parseNumPositivoOpcional(rescateMinimo),
       estado: actividadEditar?.estado || '01_Backlog',
       racha_actual: actividadEditar?.racha_actual || 0,
       fecha_programada: fecha || formatFechaIsoLocal(),
       fecha_fin: fechaFinFinal,
       hora_inicio: hora || '08:00',
-      duracion_horas: duracionStr.trim() ? convertirStringToHorasDecimal(duracionStr) : duracionHoras,
+      duracion_horas: duracionFinalSegura,
       agendado_calendar: calendarSync,
       id_evento_calendar: actividadEditar?.id_evento_calendar,
       monto_gasto_asociado: montoGastoFinal,
@@ -1091,29 +1160,35 @@ export function useActividadForm({
     await commitGuardado(payloadPendiente, alcance);
   };
 
-  // Eliminar actividad con borrado optimista en 0ms y cola de deshacer
+  // Eliminar actividad con lock síncrono, borrado optimista en 0ms y cola de deshacer
+  const eliminarLockRef = useRef(false);
   const handleEliminar = () => {
-    if (!actividadEditar) return;
-    const actId = actividadEditar.id;
-    const codLegado = actividadEditar.codigo_legado;
-    const alcance = alcanceEdicion || 'ALL';
-    const fechaProg = fechaOcurrenciaEfectiva || actividadEditar.fecha_programada;
-    const etiqueta = titulo.trim() || nombreDisplay.trim() || 'Actividad';
+    if (!actividadEditar || eliminarLockRef.current) return;
+    eliminarLockRef.current = true;
+    try {
+      const actId = actividadEditar.id;
+      const codLegado = actividadEditar.codigo_legado;
+      const alcance = alcanceEdicion || 'ALL';
+      const fechaProg = fechaOcurrenciaEfectiva || actividadEditar.fecha_programada;
+      const etiqueta = titulo.trim() || nombreDisplay.trim() || 'Actividad';
 
-    programarEliminacion({
-      tabla: 'actividades_personales',
-      id: actId,
-      idsSecundarios: codLegado ? [codLegado] : [],
-      etiqueta,
-      tipo: 'ACTIVIDAD',
-      commit: async () => {
-        await eliminarActividadConAlcance(actId, alcance, fechaProg);
-        void syncManager.sincronizarTodo().catch(() => {});
-        void syncManager.guardarSnapshotEnPuenteLocal().catch(() => {});
-      }
-    });
+      programarEliminacion({
+        tabla: 'actividades_personales',
+        id: actId,
+        idsSecundarios: codLegado ? [codLegado] : [],
+        etiqueta,
+        tipo: 'ACTIVIDAD',
+        commit: async () => {
+          await eliminarActividadConAlcance(actId, alcance, fechaProg);
+          void syncManager.sincronizarTodo().catch(() => {});
+          void syncManager.guardarSnapshotEnPuenteLocal().catch(() => {});
+        }
+      });
 
-    onClose();
+      onClose();
+    } finally {
+      eliminarLockRef.current = false;
+    }
   };
 
   const horaFinCalculada = useMemo(() => {

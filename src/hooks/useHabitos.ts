@@ -1,7 +1,12 @@
-import { useState, useEffect, useMemo, useDeferredValue } from 'react';
+import { useState, useEffect, useMemo, useCallback, useDeferredValue } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
-import type { ActividadPersonal, SubtareaPaso, CategoriaVida, MetaPlanRecord, TareaRecord } from '../types';
+import type { ActividadPersonal, SubtareaPaso, CategoriaVida, MetaPlanRecord, TareaRecord, HabitoMetaVinculo } from '../types';
+
+const EMPTY_ACTIVIDADES_HOOK: ActividadPersonal[] = [];
+const EMPTY_SUBTAREAS_HOOK: SubtareaPaso[] = [];
+const EMPTY_VINCULOS_HOOK: HabitoMetaVinculo[] = [];
+const EMPTY_METAS_HOOK: MetaPlanRecord[] = [];
 import {
   deduplicarPorCodigoCanonico,
   deduplicarMetasPlanes,
@@ -115,44 +120,41 @@ export function useHabitos() {
     return syncManager.subscribe((st) => setSyncState(st));
   }, []);
 
-  // Consultas reactivas en vivo a Dexie (IndexedDB) con latencia 0 ms
-  // Consultas reactivas en vivo a Dexie (IndexedDB)
-  const rawTodasLasActividades = useLiveQuery(
-    () => db.actividades_personales.toArray(),
-    []
-  );
-
-  const rawTodasLasSubtareas = useLiveQuery(
-    () => db.subtareas_pasos.toArray(),
-    []
-  );
-
-  const rawVinculos = useLiveQuery(
-    () => db.habitos_metas_vinculos.toArray(),
-    []
-  );
-
-  const rawMetasPlanes = useLiveQuery(
-    () => db.metas_planes.toArray(),
+  // Consulta reactiva consolidada Dexie (1 único useLiveQuery con Promise.all síncrono)
+  const habitosLive = useLiveQuery(
+    async () => {
+      const [actividadesArr, subtareasArr, vinculosArr, metasArr] = await Promise.all([
+        db.actividades_personales.toArray(),
+        db.subtareas_pasos.toArray(),
+        db.habitos_metas_vinculos.toArray(),
+        db.metas_planes.toArray()
+      ]);
+      return { actividadesArr, subtareasArr, vinculosArr, metasArr };
+    },
     []
   );
 
   // Bandera de carga precisa: true mientras Dexie no haya completado la hidratación inicial
-  const cargando = rawTodasLasActividades === undefined;
+  const cargando = habitosLive === undefined;
   const loading = cargando;
 
+  const rawTodasLasActividades = habitosLive?.actividadesArr ?? EMPTY_ACTIVIDADES_HOOK;
+  const rawTodasLasSubtareas = habitosLive?.subtareasArr ?? EMPTY_SUBTAREAS_HOOK;
+  const rawVinculos = habitosLive?.vinculosArr ?? EMPTY_VINCULOS_HOOK;
+  const rawMetasPlanes = habitosLive?.metasArr ?? EMPTY_METAS_HOOK;
+
   const todasLasActividades = useMemo(
-    () => deduplicarPorCodigoCanonico(rawTodasLasActividades || []),
+    () => deduplicarPorCodigoCanonico(rawTodasLasActividades),
     [rawTodasLasActividades]
   );
 
   const todasLasSubtareas = useMemo(
-    () => deduplicarPorCodigoCanonico(rawTodasLasSubtareas || []),
+    () => deduplicarPorCodigoCanonico(rawTodasLasSubtareas),
     [rawTodasLasSubtareas]
   );
 
   const metasPlanes = useMemo(
-    () => deduplicarMetasPlanes(rawMetasPlanes || []),
+    () => deduplicarMetasPlanes(rawMetasPlanes),
     [rawMetasPlanes]
   );
 
@@ -408,7 +410,7 @@ export function useHabitos() {
     syncManager.guardarSnapshotEnPuenteLocal().catch(() => {});
   };
 
-  const toggleCompletar = async (
+  const toggleCompletar = useCallback(async (
     actividad: ActividadPersonal,
     completadoDeseado: boolean,
     modoMora: ModoResolucionMora = 'AVANZAR_UN_PASO'
@@ -416,27 +418,27 @@ export function useHabitos() {
     const res = await completarActividadPersonalLocal(actividad, completadoDeseado, modoMora);
     notificarSyncYPuente();
     return res;
-  };
+  }, []);
 
-  const registrarAvance = async (actividad: ActividadPersonal, valor: number) => {
+  const registrarAvance = useCallback(async (actividad: ActividadPersonal, valor: number) => {
     const res = await registrarAvanceCuantitativoLocal(actividad, valor);
     notificarSyncYPuente();
     return res;
-  };
+  }, []);
 
-  const toggleSubtarea = async (idSubtarea: string, deseado?: boolean) => {
+  const toggleSubtarea = useCallback(async (idSubtarea: string, deseado?: boolean) => {
     const res = await toggleSubtareaSecuencialLocal(idSubtarea, deseado);
     notificarSyncYPuente();
     return res;
-  };
+  }, []);
 
-  const eliminarConAlcance = async (id: string, alcance: 'SINGLE' | 'FUTURE' | 'ALL', fechaReferencia: string) => {
+  const eliminarConAlcance = useCallback(async (id: string, alcance: 'SINGLE' | 'FUTURE' | 'ALL', fechaReferencia: string) => {
     const res = await eliminarActividadConAlcance(id, alcance, fechaReferencia);
     notificarSyncYPuente();
     return res;
-  };
+  }, []);
 
-  const editarConAlcance = async (
+  const editarConAlcance = useCallback(async (
     actividadOriginal: ActividadPersonal,
     cambios: Partial<ActividadPersonal>,
     alcance: 'SINGLE' | 'FUTURE' | 'ALL',
@@ -445,7 +447,7 @@ export function useHabitos() {
     const res = await editarActividadConAlcance(actividadOriginal, cambios, alcance, fechaReferencia);
     notificarSyncYPuente();
     return res;
-  };
+  }, []);
 
   // Enriquecer cada actividad con sus actividades vinculadas y su meta vinculada resuelta
   const actividadesEnriquecidas = useMemo(() => {
@@ -505,7 +507,7 @@ export function useHabitos() {
       try {
         await autoHidratarVinculosHabitosActividades();
       } catch (err) {
-        console.warn('[useHabitos] Error en auto-hidratación de vínculos:', err);
+        console.warn('[useHabitos] Error en auto-hidratación de vínculos:', import.meta.env.DEV ? err : (err instanceof Error ? err.message : 'Error interno'));
       }
     };
 

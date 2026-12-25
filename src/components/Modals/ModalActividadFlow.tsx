@@ -202,7 +202,7 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
       id="modal-actividad-flow"
       cardId="modal-actividad-flow-card"
       backdropClassName="fixed inset-0 z-[10000] bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-      cardClassName="portal-surface elevation-3 w-full max-w-5xl max-h-[95dvh] sm:max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border border-slate-800/80 bg-[#0D1526] shadow-2xl overflow-hidden relative"
+      cardClassName="portal-surface elevation-3 w-full max-w-5xl max-h-[95dvh] sm:max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border border-slate-800/80 bg-[#0D1526] shadow-cobalt-3 overflow-hidden relative"
       portalSiblings={
         mostrarModalAlcance && actividadEditar ? (
           <ModalAlcanceRecurrencia
@@ -233,7 +233,7 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                   type="button"
                   id="act-flow-badge-id"
                   onClick={handleCopiarCodigo}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-700/70 hover:border-sky-500/50 text-slate-200 text-[11px] font-mono tabular-nums font-bold tracking-wider transition-[transform,colors] duration-150 cursor-pointer active:scale-95 shrink-0 select-none shadow-2xs"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-700/70 hover:border-sky-500/50 text-slate-200 text-[11px] font-mono tabular-nums font-bold tracking-wider transition-[transform,color,background-color,border-color] duration-150 cursor-pointer active:scale-95 shrink-0 select-none shadow-2xs"
                   title="Clic para copiar código de actividad"
                 >
                   {copiado ? (
@@ -338,10 +338,11 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
             <button
               type="button"
               onClick={onClose}
+              aria-label="Cerrar ventana"
               className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer shrink-0 ml-auto"
               title="Cerrar ventana (Esc)"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
 
@@ -476,7 +477,8 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                         <button
                           type="button"
                           onClick={() => togglePasoCompletado(paso.id)}
-                          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-[transform,colors] duration-150 cursor-pointer active:scale-95 ${
+                          aria-label={paso.completado ? `Desmarcar paso ${paso.numero}` : `Completar paso ${paso.numero}`}
+                          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-[transform,color,background-color,border-color] duration-150 cursor-pointer active:scale-95 ${
                             paso.completado
                               ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.2)]'
                               : 'border-slate-600 bg-slate-900/80 hover:border-emerald-400 text-transparent'
@@ -497,6 +499,7 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                       <button
                         type="button"
                         onClick={() => eliminarPaso(paso.id)}
+                        aria-label={`Eliminar paso ${paso.numero}`}
                         className="opacity-90 sm:opacity-0 sm:group-hover:opacity-100 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1 text-slate-400 hover:text-rose-400 transition cursor-pointer flex items-center justify-center shrink-0"
                         title="Eliminar paso"
                       >
@@ -520,12 +523,12 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                     }
                   }}
                   placeholder="Escribe el siguiente paso procedural y pulsa Enter..."
-                  className="flex-1 border border-slate-800 rounded-lg px-3 py-1.5 text-xs bg-[#040711] text-slate-200 placeholder:text-slate-500 outline-none focus:border-sky-500/50"
+                  className="flex-1 border border-slate-800 rounded-lg px-3 py-1.5 text-base sm:text-xs bg-[#040711] text-slate-200 placeholder:text-slate-500 outline-none focus:border-sky-500/50"
                 />
                 <button
                   type="button"
                   onClick={agregarPaso}
-                  className="h-8 px-3 rounded-lg bg-gradient-to-r from-sky-600 to-cyan-500 hover:from-sky-500 hover:to-cyan-400 text-white font-bold text-xs shadow-md shadow-sky-950/50 active:scale-95 transition-[transform,colors] duration-150 flex items-center gap-1.5 cursor-pointer shrink-0"
+                  className="h-8 px-3 rounded-lg bg-gradient-to-r from-sky-600 to-cyan-500 hover:from-sky-500 hover:to-cyan-400 text-white font-bold text-xs shadow-md shadow-sky-950/50 active:scale-95 transition-[transform,color,background-color,border-color] duration-150 flex items-center gap-1.5 cursor-pointer shrink-0"
                   title="Agregar paso"
                 >
                   <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
@@ -602,7 +605,7 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                       onClick={() =>
                         setPrioridad(p.id as '01_P1_Alta' | '02_P2_Media' | '03_P3_Baja')
                       }
-                      className={`py-1.5 px-2 rounded-xl text-xs font-semibold transition-[transform,colors] duration-150 cursor-pointer flex flex-col items-center justify-center gap-0.5 border active:scale-95 ${
+                      className={`py-1.5 px-2 rounded-xl text-xs font-semibold transition-[transform,color,background-color,border-color] duration-150 cursor-pointer flex flex-col items-center justify-center gap-0.5 border active:scale-95 ${
                         isSelected
                           ? p.activeClass
                           : 'border-slate-800/80 bg-[#040711] text-slate-400 hover:text-slate-200 hover:border-slate-700'
@@ -699,7 +702,7 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                               setDiasSemana([...diasSemana, id]);
                             }
                           }}
-                          className={`w-8 h-8 rounded-full text-xs font-mono font-black transition-[transform,colors] duration-150 flex items-center justify-center cursor-pointer select-none active:scale-90 ${
+                          className={`w-8 h-8 rounded-full text-xs font-mono font-black transition-[transform,color,background-color,border-color] duration-150 flex items-center justify-center cursor-pointer select-none active:scale-90 ${
                             activo
                               ? 'bg-gradient-to-b from-sky-400 to-sky-600 text-slate-950 border border-sky-300 shadow-[0_0_12px_rgba(56,189,248,0.5),inset_0_1px_1px_rgba(255,255,255,0.4)]'
                               : esFinde
@@ -727,7 +730,10 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                         min="1"
                         max="99"
                         value={intervaloRepeticion}
-                        onChange={(e) => setIntervaloRepeticion(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                        onKeyDown={(e) => {
+                          if (['-', '+', 'e', 'E', '.', ','].includes(e.key)) e.preventDefault();
+                        }}
+                        onChange={(e) => setIntervaloRepeticion(Math.max(1, Math.min(99, parseInt(e.target.value, 10) || 1)))}
                         className="w-14 bg-[#040711] px-2 py-1.5 rounded-lg border border-slate-800 text-xs font-mono tabular-nums font-bold text-center text-slate-200 outline-none focus:border-sky-500/50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       />
                       <div className="inline-flex p-0.5 bg-[#040711] rounded-lg border border-slate-800 text-[11px]">
@@ -833,6 +839,9 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                         max={999}
                         step={1}
                         value={cantidadRepeticiones}
+                        onKeyDown={(e) => {
+                          if (['-', '+', 'e', 'E', '.', ','].includes(e.key)) e.preventDefault();
+                        }}
                         onChange={(e) => {
                           const parsed = parseInt(e.target.value, 10);
                           setCantidadRepeticiones(
@@ -1034,9 +1043,13 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                     <label className="text-[10px] text-slate-400 block mb-0.5">Objetivo</label>
                     <input
                       type="number"
+                      min="0"
                       step="any"
                       placeholder="100"
                       value={metaTotal}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
                       onChange={(e) => setMetaTotal(e.target.value)}
                       className="w-full bg-[#040711] px-2 py-1.5 rounded-lg border border-slate-800 text-xs font-mono tabular-nums font-bold text-slate-200 outline-none focus:border-sky-500/50 placeholder:text-slate-600 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
@@ -1048,9 +1061,13 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                     <label className="text-[10px] text-slate-400 block mb-0.5">Acumulado</label>
                     <input
                       type="number"
+                      min="0"
                       step="any"
                       placeholder="0"
                       value={valorAcumulado}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
                       onChange={(e) => setValorAcumulado(e.target.value)}
                       className="w-full bg-[#040711] px-2 py-1.5 rounded-lg border border-slate-800 text-xs font-mono tabular-nums font-bold text-slate-200 outline-none focus:border-sky-500/50 placeholder:text-slate-600 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
@@ -1059,9 +1076,13 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                     <label className="text-[10px] text-slate-400 block mb-0.5">Mínimo Racha</label>
                     <input
                       type="number"
+                      min="0"
                       step="any"
                       placeholder="1"
                       value={rescateMinimo}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
                       onChange={(e) => setRescateMinimo(e.target.value)}
                       className="w-full bg-[#040711] px-2 py-1.5 rounded-lg border border-slate-800 text-xs font-mono tabular-nums font-bold text-slate-200 outline-none focus:border-sky-500/50 placeholder:text-slate-600 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
@@ -1079,6 +1100,9 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                     min="0"
                     placeholder="Ej. 5"
                     value={metaDiaria}
+                    onKeyDown={(e) => {
+                      if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                    }}
                     onChange={(e) => setMetaDiaria(e.target.value)}
                     className="w-full bg-[#040711] px-2 py-1.5 rounded-lg border border-slate-800 text-xs font-mono tabular-nums font-bold text-slate-200 outline-none focus:border-sky-500/50 placeholder:text-slate-600 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
@@ -1184,6 +1208,9 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                               step="0.01"
                               min="0"
                               value={gastoMonto}
+                              onKeyDown={(e) => {
+                                if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                              }}
                               onChange={(e) => setGastoMonto(e.target.value)}
                               placeholder="0.00"
                               className="w-full pl-9 pr-3 py-1.5 border border-slate-800 rounded-lg bg-[#040711] font-mono font-bold text-lg text-emerald-300 outline-none focus:border-emerald-500/50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
@@ -1244,6 +1271,23 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                             return (
                               <div
                                 key={g.id}
+                                role="button"
+                                tabIndex={0}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    if (isSelected) {
+                                      setGastoVinculadoId(null);
+                                      setGastoMonto('');
+                                    } else {
+                                      setGastoVinculadoId(g.codigo_legado || null);
+                                      setGastoMonto(String(g.monto_original || g.monto_pen || ''));
+                                      setGastoMoneda((g.moneda_original as 'PEN' | 'USD' | 'EUR') || 'PEN');
+                                      setGastoCategoria(g.categoria_gasto || 'Personal_Salud');
+                                      setGastoConcepto(g.descripcion_gasto || '');
+                                    }
+                                  }
+                                }}
                                 onClick={() => {
                                   if (isSelected) {
                                     setGastoVinculadoId(null);
@@ -1302,6 +1346,7 @@ export const ModalActividadFlow: React.FC<ModalActividadFlowProps> = (props) => 
                 type="button"
                 id="act-flow-btn-eliminar"
                 onClick={handleEliminar}
+                aria-label="Eliminar esta actividad permanentemente"
                 className="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
                 title="Eliminar esta actividad permanentemente"
               >

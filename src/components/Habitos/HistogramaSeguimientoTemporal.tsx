@@ -172,9 +172,8 @@ export const HistogramaSeguimientoTemporal: React.FC<HistogramaSeguimientoTempor
     const mapa = new Map<string, number>();
     if (!metaActiva) return mapa;
 
-    const hoyStr = formatFechaIsoLocal(new Date());
-    const [yH, mH, dH] = hoyStr.split('-').map(Number);
-    const hoyUtc = Date.UTC(yH, mH - 1, dH);
+    const hoyLocal = new Date();
+    const hoyBaseLocal = new Date(hoyLocal.getFullYear(), hoyLocal.getMonth(), hoyLocal.getDate(), 12, 0, 0);
 
     const mapFactorPorHabito = new Map<string, { habito: ActividadPersonal; factor: number }>();
     for (const item of habitosVinculados) {
@@ -233,7 +232,9 @@ export const HistogramaSeguimientoTemporal: React.FC<HistogramaSeguimientoTempor
       const racha = Math.max(0, Number(habito.racha_actual || 0));
       if (racha > 0) {
         for (let i = 0; i < racha; i++) {
-          const fechaRacha = toIsoDate(new Date(hoyUtc - i * 86400000));
+          const dRacha = new Date(hoyBaseLocal);
+          dRacha.setDate(dRacha.getDate() - i);
+          const fechaRacha = toIsoDate(dRacha);
           const key = `${habito.id}::${fechaRacha}`;
           if (!fechasConLogRealPorHabito.has(key)) {
             fechasConLogRealPorHabito.add(key);
@@ -246,25 +247,26 @@ export const HistogramaSeguimientoTemporal: React.FC<HistogramaSeguimientoTempor
     return mapa;
   }, [metaActiva, habitosVinculados, logs]);
 
-  // Construcción de los Buckets del Histograma según grano ('SEMANA' | 'MES' | 'TRIMESTRE') y offsetPeriodo
+  // Construcción de los Buckets del Histograma en fecha LOCAL (sin deriva UTC-5)
   const { buckets, tituloPeriodo, unidadEjeX, etiquetaMetaReferencia } = useMemo(() => {
     const hoy = new Date();
-    const hoyUtc = Date.UTC(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
-    const hoyStr = toIsoDate(new Date(hoyUtc));
+    const hoyBase = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate(), 12, 0, 0);
+    const hoyStr = toIsoDate(hoyBase);
     const listaBuckets: BucketTemporal[] = [];
 
     if (grano === 'SEMANA') {
-      // Lunes de la semana actual + offsetPeriodo * 7 días
-      const diaSem = new Date(hoyUtc).getUTCDay(); // 0=Dom, 1=Lun..6=Sab
+      // Lunes de la semana actual + offsetPeriodo * 7 días (hora local 12:00)
+      const diaSem = hoyBase.getDay(); // 0=Dom, 1=Lun..6=Sab
       const offsetLunes = diaSem === 0 ? -6 : 1 - diaSem;
-      const lunesBaseUtc = hoyUtc + (offsetLunes + offsetPeriodo * 7) * 86400000;
+      const lunesBase = new Date(hoyBase);
+      lunesBase.setDate(lunesBase.getDate() + offsetLunes + offsetPeriodo * 7);
 
       for (let i = 0; i < 7; i++) {
-        const diaUtc = lunesBaseUtc + i * 86400000;
-        const dObj = new Date(diaUtc);
+        const dObj = new Date(lunesBase);
+        dObj.setDate(lunesBase.getDate() + i);
         const fIso = toIsoDate(dObj);
-        const dd = String(dObj.getUTCDate()).padStart(2, '0');
-        const mm = String(dObj.getUTCMonth() + 1).padStart(2, '0');
+        const dd = String(dObj.getDate()).padStart(2, '0');
+        const mm = String(dObj.getMonth() + 1).padStart(2, '0');
 
         const val = Number((mapaValoresPorFecha.get(fIso) || 0).toFixed(1));
         listaBuckets.push({
@@ -279,10 +281,11 @@ export const HistogramaSeguimientoTemporal: React.FC<HistogramaSeguimientoTempor
         });
       }
 
-      const dIni = new Date(lunesBaseUtc);
-      const dFin = new Date(lunesBaseUtc + 6 * 86400000);
-      const labelIni = `${String(dIni.getUTCDate()).padStart(2, '0')} ${NOMBRES_MESES_CORTOS[dIni.getUTCMonth()]}`;
-      const labelFin = `${String(dFin.getUTCDate()).padStart(2, '0')} ${NOMBRES_MESES_CORTOS[dFin.getUTCMonth()]} ${dFin.getUTCFullYear()}`;
+      const dIni = new Date(lunesBase);
+      const dFin = new Date(lunesBase);
+      dFin.setDate(lunesBase.getDate() + 6);
+      const labelIni = `${String(dIni.getDate()).padStart(2, '0')} ${NOMBRES_MESES_CORTOS[dIni.getMonth()]}`;
+      const labelFin = `${String(dFin.getDate()).padStart(2, '0')} ${NOMBRES_MESES_CORTOS[dFin.getMonth()]} ${dFin.getFullYear()}`;
 
       return {
         buckets: listaBuckets,
@@ -294,10 +297,10 @@ export const HistogramaSeguimientoTemporal: React.FC<HistogramaSeguimientoTempor
 
     if (grano === 'MES') {
       // Mes actual + offsetPeriodo meses -> dividido en Semanas del Mes (Sem 1..5)
-      const fechaMes = new Date(Date.UTC(hoy.getFullYear(), hoy.getMonth() + offsetPeriodo, 1));
-      const anio = fechaMes.getUTCFullYear();
-      const mes = fechaMes.getUTCMonth();
-      const ultimoDiaMes = new Date(Date.UTC(anio, mes + 1, 0)).getUTCDate();
+      const fechaMes = new Date(hoy.getFullYear(), hoy.getMonth() + offsetPeriodo, 1, 12, 0, 0);
+      const anio = fechaMes.getFullYear();
+      const mes = fechaMes.getMonth();
+      const ultimoDiaMes = new Date(anio, mes + 1, 0, 12, 0, 0).getDate();
 
       const cortesSemanas = [
         { num: 1, ini: 1, fin: Math.min(7, ultimoDiaMes) },
@@ -311,12 +314,12 @@ export const HistogramaSeguimientoTemporal: React.FC<HistogramaSeguimientoTempor
 
       for (const sem of cortesSemanas) {
         const diasEnBloque = sem.fin - sem.ini + 1;
-        const fIni = toIsoDate(new Date(Date.UTC(anio, mes, sem.ini)));
-        const fFin = toIsoDate(new Date(Date.UTC(anio, mes, sem.fin)));
+        const fIni = toIsoDate(new Date(anio, mes, sem.ini, 12, 0, 0));
+        const fFin = toIsoDate(new Date(anio, mes, sem.fin, 12, 0, 0));
 
         let sumaSemanal = 0;
         for (let d = sem.ini; d <= sem.fin; d++) {
-          const fDia = toIsoDate(new Date(Date.UTC(anio, mes, d)));
+          const fDia = toIsoDate(new Date(anio, mes, d, 12, 0, 0));
           sumaSemanal += mapaValoresPorFecha.get(fDia) || 0;
         }
 
@@ -344,22 +347,22 @@ export const HistogramaSeguimientoTemporal: React.FC<HistogramaSeguimientoTempor
     // GRANO === 'TRIMESTRE': 3 meses del trimestre seleccionado
     const trimestreActualIdx = Math.floor(hoy.getMonth() / 3);
     const primerMesTrimestre = trimestreActualIdx * 3 + offsetPeriodo * 3;
-    const fechaInicioTrim = new Date(Date.UTC(hoy.getFullYear(), primerMesTrimestre, 1));
-    const anioTrim = fechaInicioTrim.getUTCFullYear();
-    const numTrimestre = Math.floor(fechaInicioTrim.getUTCMonth() / 3) + 1;
+    const fechaInicioTrim = new Date(hoy.getFullYear(), primerMesTrimestre, 1, 12, 0, 0);
+    const anioTrim = fechaInicioTrim.getFullYear();
+    const numTrimestre = Math.floor(fechaInicioTrim.getMonth() / 3) + 1;
 
     for (let mOffset = 0; mOffset < 3; mOffset++) {
-      const fMes = new Date(Date.UTC(hoy.getFullYear(), primerMesTrimestre + mOffset, 1));
-      const yM = fMes.getUTCFullYear();
-      const mIdx = fMes.getUTCMonth();
-      const diasMes = new Date(Date.UTC(yM, mIdx + 1, 0)).getUTCDate();
+      const fMes = new Date(hoy.getFullYear(), primerMesTrimestre + mOffset, 1, 12, 0, 0);
+      const yM = fMes.getFullYear();
+      const mIdx = fMes.getMonth();
+      const diasMes = new Date(yM, mIdx + 1, 0, 12, 0, 0).getDate();
 
-      const fIni = toIsoDate(new Date(Date.UTC(yM, mIdx, 1)));
-      const fFin = toIsoDate(new Date(Date.UTC(yM, mIdx, diasMes)));
+      const fIni = toIsoDate(new Date(yM, mIdx, 1, 12, 0, 0));
+      const fFin = toIsoDate(new Date(yM, mIdx, diasMes, 12, 0, 0));
 
       let sumaMensual = 0;
       for (let d = 1; d <= diasMes; d++) {
-        const fDia = toIsoDate(new Date(Date.UTC(yM, mIdx, d)));
+        const fDia = toIsoDate(new Date(yM, mIdx, d, 12, 0, 0));
         sumaMensual += mapaValoresPorFecha.get(fDia) || 0;
       }
 
@@ -376,8 +379,10 @@ export const HistogramaSeguimientoTemporal: React.FC<HistogramaSeguimientoTempor
       });
     }
 
-    const mesIniNombre = NOMBRES_MESES_CORTOS[listaBuckets[0] ? new Date(listaBuckets[0].fechaInicio).getUTCMonth() : 0];
-    const mesFinNombre = NOMBRES_MESES_CORTOS[listaBuckets[2] ? new Date(listaBuckets[2].fechaInicio).getUTCMonth() : 2];
+    const mesIniIdx = listaBuckets[0] ? Number(listaBuckets[0].fechaInicio.split('-')[1]) - 1 : 0;
+    const mesFinIdx = listaBuckets[2] ? Number(listaBuckets[2].fechaInicio.split('-')[1]) - 1 : 2;
+    const mesIniNombre = NOMBRES_MESES_CORTOS[mesIniIdx] || NOMBRES_MESES_CORTOS[0];
+    const mesFinNombre = NOMBRES_MESES_CORTOS[mesFinIdx] || NOMBRES_MESES_CORTOS[2];
 
     return {
       buckets: listaBuckets,
@@ -520,7 +525,8 @@ export const HistogramaSeguimientoTemporal: React.FC<HistogramaSeguimientoTempor
             <button
               type="button"
               onClick={() => setOffsetPeriodo((p) => p - 1)}
-              className="px-2 py-1 rounded-lg text-xs text-slate-400 hover:text-sky-300 hover:bg-slate-800/50 flex items-center gap-1 transition cursor-pointer"
+              aria-label="Período anterior"
+              className="min-h-[36px] sm:min-h-0 px-2 py-1 rounded-lg text-xs text-slate-400 hover:text-sky-300 hover:bg-slate-800/50 flex items-center gap-1 transition cursor-pointer"
               title="Período Anterior"
             >
               <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -530,7 +536,7 @@ export const HistogramaSeguimientoTemporal: React.FC<HistogramaSeguimientoTempor
             <button
               type="button"
               onClick={() => setOffsetPeriodo(0)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-mono tabular-nums font-bold flex items-center gap-1 transition cursor-pointer ${
+              className={`min-h-[36px] sm:min-h-0 px-2.5 py-1 rounded-lg text-xs font-mono tabular-nums font-bold flex items-center gap-1 transition cursor-pointer ${
                 offsetPeriodo === 0
                   ? 'text-emerald-300 bg-emerald-950/30'
                   : 'text-slate-300 hover:text-sky-300'
@@ -545,7 +551,8 @@ export const HistogramaSeguimientoTemporal: React.FC<HistogramaSeguimientoTempor
             <button
               type="button"
               onClick={() => setOffsetPeriodo((p) => p + 1)}
-              className="px-2 py-1 rounded-lg text-xs text-slate-400 hover:text-sky-300 hover:bg-slate-800/50 flex items-center gap-1 transition cursor-pointer"
+              aria-label="Período siguiente"
+              className="min-h-[36px] sm:min-h-0 px-2 py-1 rounded-lg text-xs text-slate-400 hover:text-sky-300 hover:bg-slate-800/50 flex items-center gap-1 transition cursor-pointer"
               title="Período Siguiente"
             >
               <span className="hidden sm:inline">Siguiente</span>
@@ -581,10 +588,10 @@ export const HistogramaSeguimientoTemporal: React.FC<HistogramaSeguimientoTempor
       </div>
 
       {/* LIENZO DEL HISTOGRAMA (EJE Y + BARRAS PROPORCIONALES + LÍNEA DE META OBJETIVO) */}
-      <div className="relative pt-4 pb-2 px-2 bg-[#040711]/60 rounded-xl border border-slate-800/40">
+      <div className="relative pt-6 pb-2 px-2 bg-[#040711]/60 rounded-xl border border-slate-800/40">
         <div className="flex items-stretch h-52">
           {/* Eje Vertical (Y) en la unidad de medida */}
-          <div className="w-14 pr-2 flex flex-col justify-between text-right text-[10px] font-mono tabular-nums text-slate-500 select-none border-r border-slate-800/60 pb-6">
+          <div className="w-14 pr-2 flex flex-col justify-between text-right text-[10px] font-mono tabular-nums text-slate-400 select-none border-r border-slate-800/60 pb-6">
             <span>{maxEscalaY.toLocaleString('es-PE')}</span>
             <span>{Number((maxEscalaY * 0.75).toFixed(1)).toLocaleString('es-PE')}</span>
             <span>{Number((maxEscalaY * 0.5).toFixed(1)).toLocaleString('es-PE')}</span>

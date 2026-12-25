@@ -313,18 +313,30 @@ export const GraficoDesfaseEsfuerzo: React.FC<GraficoDesfaseEsfuerzoProps> = ({
 
       {/* 3. GRÁFICO DIVERGENTE SVG NATIVO O ESTADO VACÍO */}
       {itemsVisuales.length === 0 ? (
-        <div className="p-8 text-center rounded-xl bg-[#080D1A]/60 border border-slate-800/40 space-y-2">
-          <Clock className="w-8 h-8 text-slate-600 mx-auto" strokeWidth={1.5} />
+        <div className="p-8 text-center rounded-xl bg-[#080D1A]/60 border border-slate-800/40 space-y-2.5">
+          <Clock className="w-8 h-8 text-slate-500 mx-auto" strokeWidth={1.5} />
           <h4 className="text-xs font-bold text-slate-300">
             Sin registros de ejecución para el filtro seleccionado
           </h4>
-          <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
+          <p className="text-[11px] text-slate-400 max-w-sm mx-auto">
             Completa actividades o hábitos para comenzar a medir automáticamente tu desfase temporal y horas invertidas.
           </p>
+          {(filtroCategoria !== 'TODAS' || filtroMetaId !== 'TODAS') && (
+            <button
+              type="button"
+              onClick={() => {
+                setFiltroCategoria('TODAS');
+                setFiltroMetaId('TODAS');
+              }}
+              className="min-h-[40px] px-3.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              Limpiar filtros
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-2 pt-1">
-          <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-400 px-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono text-slate-400 px-1">
             <span className="flex items-center gap-1 text-emerald-400">
               <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
               ← Adelanto (-días)

@@ -131,33 +131,62 @@ export function calcularProximaFechaValida(
   return formatFechaIsoLocal(d);
 }
 
+function avanzarUnMesLocalAcotado(anio: number, mesIdx: number, diaOriginal: number): Date {
+  const mesDestino = mesIdx + 1;
+  const ultimoDiaMesDestino = new Date(anio, mesDestino + 1, 0, 12, 0, 0).getDate();
+  const diaFinal = Math.min(diaOriginal, ultimoDiaMesDestino);
+  return new Date(anio, mesDestino, diaFinal, 12, 0, 0);
+}
+
 /**
  * Calcula el siguiente ciclo sumando el intervalo o evaluando el día siguiente para hábitos completados.
+ * Acota el día al último día válido en MENSUAL (31 ene -> 28/29 feb) y salta `excepcionesFechas`.
  */
 export function calcularSiguienteFechaCiclo(
   fechaBaseStr: string,
   frecuenciaCiclo: FrecuenciaCiclo = 'DIARIA',
   reglaRepeticion: string = '',
-  diasSeleccionados?: number[]
+  diasSeleccionados?: number[],
+  excepcionesFechas?: string[]
 ): string {
-  const partes = String(fechaBaseStr).split(/[\sT]/)[0].split('-');
-  const d = new Date(parseInt(partes[0], 10), parseInt(partes[1], 10) - 1, parseInt(partes[2], 10), 12, 0, 0);
+  const excepcionesSet = new Set(
+    Array.isArray(excepcionesFechas)
+      ? excepcionesFechas.map((f) => normalizarFechaIso(f)).filter(Boolean)
+      : []
+  );
 
-  if (frecuenciaCiclo === 'SEMANAL') {
-    d.setDate(d.getDate() + 7);
-    return formatFechaIsoLocal(d);
-  } else if (frecuenciaCiclo === 'QUINCENAL') {
-    d.setDate(d.getDate() + 14);
-    return formatFechaIsoLocal(d);
-  } else if (frecuenciaCiclo === 'MENSUAL') {
-    d.setMonth(d.getMonth() + 1);
-    return formatFechaIsoLocal(d);
+  const avanzarUnPaso = (fechaActual: string): string => {
+    const partes = String(fechaActual).split(/[\sT]/)[0].split('-');
+    const anio = parseInt(partes[0], 10);
+    const mesIdx = parseInt(partes[1], 10) - 1;
+    const dia = parseInt(partes[2], 10);
+    const d = new Date(anio, mesIdx, dia, 12, 0, 0);
+
+    if (frecuenciaCiclo === 'SEMANAL') {
+      d.setDate(d.getDate() + 7);
+      return formatFechaIsoLocal(d);
+    }
+    if (frecuenciaCiclo === 'QUINCENAL') {
+      d.setDate(d.getDate() + 14);
+      return formatFechaIsoLocal(d);
+    }
+    if (frecuenciaCiclo === 'MENSUAL') {
+      return formatFechaIsoLocal(avanzarUnMesLocalAcotado(anio, mesIdx, dia));
+    }
+
+    // Por defecto DIARIA o basada en días de la semana: avanzar al día siguiente e iterar
+    d.setDate(d.getDate() + 1);
+    const mananaStr = formatFechaIsoLocal(d);
+    return calcularProximaFechaValida(mananaStr, frecuenciaCiclo, reglaRepeticion, diasSeleccionados);
+  };
+
+  let candidata = avanzarUnPaso(fechaBaseStr);
+  let intentos = 0;
+  while (excepcionesSet.has(candidata) && intentos < 365) {
+    candidata = avanzarUnPaso(candidata);
+    intentos += 1;
   }
-
-  // Por defecto DIARIA o basada en días de la semana: avanzar al día siguiente e iterar
-  d.setDate(d.getDate() + 1);
-  const mananaStr = formatFechaIsoLocal(d);
-  return calcularProximaFechaValida(mananaStr, frecuenciaCiclo, reglaRepeticion, diasSeleccionados);
+  return candidata;
 }
 
 export type ModoResolucionMora = 'AVANZAR_UN_PASO' | 'SALTO_A_HOY';
@@ -251,7 +280,9 @@ export async function completarActividadPersonalLocal(
       const prox = calcularSiguienteFechaCiclo(
         fechaBaseCalculo,
         actividadBase.frecuencia_ciclo,
-        actividadBase.regla_repeticion
+        actividadBase.regla_repeticion,
+        undefined,
+        actividadBase.excepciones_fechas
       );
       nuevaFecha = prox;
       proximaFecha = prox;
@@ -344,7 +375,7 @@ export async function completarActividadPersonalLocal(
       }
     }
   } catch (errLog) {
-    console.warn('[habitosService] Error gestionando habito_cumplimiento_logs:', errLog);
+    console.warn('[habitosService] Error gestionando habito_cumplimiento_logs:', formatearErrorHabitosLog(errLog));
   }
 
   // REQ-FIX-CALENDARIO-GCAL-02: Marcar como completado es una operación exclusiva de MiPortalWeb
@@ -364,6 +395,10 @@ export const alternarCompletadoActividad = completarActividadPersonalLocal;
  * Registra un avance cuantitativo en un hábito o meta (Fase 4.8).
  * Evalúa rescate de racha diaria si avance >= nivel_rescate_minimo.
  */
+function formatearErrorHabitosLog(err: unknown): unknown {
+  return import.meta.env.DEV ? err : (err instanceof Error ? err.message : 'Error interno');
+}
+
 export async function registrarAvanceCuantitativoLocal(
   actividad: ActividadPersonal,
   valorAvance: number
@@ -381,11 +416,14 @@ export async function registrarAvanceCuantitativoLocal(
   }
 
   const hoyStr = formatFechaIsoLocal();
-  const valorNum = Math.max(0, parseFloat(String(valorAvance)) || 0);
-  const acumActual = parseFloat(String(actividadBase.valor_acumulado_actual || 0)) || 0;
-  const nuevoAcumulado = acumActual + valorNum;
+  const valorParsed = parseFloat(String(valorAvance));
+  const valorNum = Number.isFinite(valorParsed) ? Math.min(1_000_000_000, Math.max(0, valorParsed)) : 0;
+  const acumParsed = parseFloat(String(actividadBase.valor_acumulado_actual || 0));
+  const acumActual = Number.isFinite(acumParsed) ? Math.max(0, acumParsed) : 0;
+  const nuevoAcumulado = Number((acumActual + valorNum).toFixed(4));
 
-  const nivelRescate = parseFloat(String(actividadBase.nivel_rescate_minimo || 0)) || 0;
+  const rescateParsed = parseFloat(String(actividadBase.nivel_rescate_minimo || 0));
+  const nivelRescate = Number.isFinite(rescateParsed) ? Math.max(0, rescateParsed) : 0;
   const rachaActual = actividadBase.racha_actual || 0;
   let nuevaRacha = rachaActual;
   let rachaRescatada = false;
@@ -483,7 +521,7 @@ export async function registrarAvanceCuantitativoLocal(
       }
     }
   } catch (errLog) {
-    console.warn('[habitosService] Error registrando avance cuantitativo en habito_cumplimiento_logs:', errLog);
+    console.warn('[habitosService] Error registrando avance cuantitativo en habito_cumplimiento_logs:', formatearErrorHabitosLog(errLog));
   }
 
   try {
@@ -682,7 +720,7 @@ export async function eliminarActividadConAlcance(
     act.tipo_compromiso === 'HABITUAL'
   );
 
-  // Si no es recurrente o el alcance es ALL: eliminar registro por completo
+  // Si no es recurrente o el alcance es ALL: eliminar registro por completo + huérfanos
   if (!tieneRecurrencia || alcance === 'ALL') {
     await registrarTombstone('actividades_personales', id);
     await db.actividades_personales.delete(id);
@@ -702,29 +740,58 @@ export async function eliminarActividadConAlcance(
       await db.subtareas_pasos.where('id_padre_vinculado').equals(padreRef).delete();
     }
 
+    // Limpiar vínculos hábito-meta huérfanos con tombstones
+    try {
+      if (db.habitos_metas_vinculos && typeof db.habitos_metas_vinculos.where === 'function') {
+        const vinculos = await db.habitos_metas_vinculos.where('habito_id').anyOf(padresAEliminar).toArray();
+        for (const v of vinculos) {
+          await registrarTombstone('habitos_metas_vinculos', v.id);
+          await db.habitos_metas_vinculos.delete(v.id);
+        }
+      }
+    } catch {
+      // Tolerancia en mocks parciales
+    }
+
+    // Limpiar logs de cumplimiento huérfanos con tombstones
+    try {
+      if (db.habito_cumplimiento_logs && typeof db.habito_cumplimiento_logs.where === 'function') {
+        const logs = await db.habito_cumplimiento_logs.where('habito_id').anyOf(padresAEliminar).toArray();
+        for (const l of logs) {
+          await registrarTombstone('habito_cumplimiento_logs', l.id);
+          await db.habito_cumplimiento_logs.delete(l.id);
+        }
+      }
+    } catch {
+      // Tolerancia en mocks parciales
+    }
+
     let calendarResult: ResultadoCalendarSync | undefined;
     if (act.agendado_calendar === 'Sí' || Boolean(act.id_evento_calendar)) {
       calendarResult = await sincronizarEliminacionCalendar(act, 'ALL', fechaReferencia).catch((e) => {
-        console.warn('[habitosService] Fallo en sincronización Calendar (DELETE ALL):', e);
+        console.warn('[habitosService] Fallo en sincronización Calendar (DELETE ALL):', formatearErrorHabitosLog(e));
         return undefined;
       });
     }
+
+    syncManager.syncPendingRecords().catch(() => {});
     return { success: true, alcanceAplicado: 'ALL', calendarResult };
   }
 
   const nowIso = new Date().toISOString();
   const hoyStr = formatFechaIsoLocal(new Date());
+  const fechaRefNorm = normalizarFechaIso(fechaReferencia) || hoyStr;
 
   if (alcance === 'SINGLE') {
-    // SINGLE: Registrar fechaReferencia en excepciones_fechas y avanzar fecha_programada
+    // SINGLE: Registrar fechaRefNorm en excepciones_fechas y avanzar fecha_programada
     const excepciones = Array.isArray(act.excepciones_fechas) ? [...act.excepciones_fechas] : [];
-    if (!excepciones.includes(fechaReferencia)) {
-      excepciones.push(fechaReferencia);
+    if (!excepciones.includes(fechaRefNorm)) {
+      excepciones.push(fechaRefNorm);
     }
 
     let proximaFecha = act.fecha_programada;
-    if (act.fecha_programada === fechaReferencia) {
-      const baseD = new Date(fechaReferencia + 'T12:00:00');
+    if (normalizarFechaIso(act.fecha_programada) === fechaRefNorm) {
+      const baseD = new Date(fechaRefNorm + 'T12:00:00');
       baseD.setDate(baseD.getDate() + 1);
       proximaFecha = calcularProximaFechaValida(
         formatFechaIsoLocal(baseD),
@@ -748,18 +815,19 @@ export async function eliminarActividadConAlcance(
         excepciones_fechas: excepciones,
         fecha_programada: proximaFecha
       };
-      calendarResult = await sincronizarEliminacionCalendar(actActualizada, 'SINGLE', fechaReferencia).catch((e) => {
-        console.warn('[habitosService] Fallo en sincronización Calendar (DELETE SINGLE):', e);
+      calendarResult = await sincronizarEliminacionCalendar(actActualizada, 'SINGLE', fechaRefNorm).catch((e) => {
+        console.warn('[habitosService] Fallo en sincronización Calendar (DELETE SINGLE):', formatearErrorHabitosLog(e));
         return undefined;
       });
     }
 
+    syncManager.syncPendingRecords().catch(() => {});
     return { success: true, alcanceAplicado: 'SINGLE', calendarResult };
   }
 
   if (alcance === 'FUTURE') {
-    // FUTURE: Actualizar la actividad fijando fecha_fin o archivando si fechaReferencia <= hoy
-    const dAnterior = new Date(fechaReferencia + 'T12:00:00');
+    // FUTURE: Actualizar la actividad fijando fecha_fin o archivando si fechaRefNorm <= hoy
+    const dAnterior = new Date(fechaRefNorm + 'T12:00:00');
     dAnterior.setDate(dAnterior.getDate() - 1);
     const fechaFin = formatFechaIsoLocal(dAnterior);
 
@@ -770,7 +838,7 @@ export async function eliminarActividadConAlcance(
       sync_status: 'pending'
     };
 
-    if (fechaReferencia <= hoyStr) {
+    if (fechaRefNorm <= hoyStr) {
       updates.estado = '05_Archivado';
     }
 
@@ -783,7 +851,7 @@ export async function eliminarActividadConAlcance(
         'FUTURE',
         fechaReferencia
       ).catch((e) => {
-        console.warn('[habitosService] Fallo en sincronización Calendar (DELETE FUTURE):', e);
+        console.warn('[habitosService] Fallo en sincronización Calendar (DELETE FUTURE):', formatearErrorHabitosLog(e));
         return undefined;
       });
     }
@@ -841,7 +909,7 @@ export async function editarActividadConAlcance(
     let calendarResult: ResultadoCalendarSync | undefined;
     if (actualizada.agendado_calendar === 'Sí' || Boolean(actualizada.id_evento_calendar)) {
       calendarResult = await sincronizarActualizacionCalendar(actualizada).catch((e) => {
-        console.warn('[habitosService] Fallo en sincronización Calendar (EDIT ALL):', e);
+        console.warn('[habitosService] Fallo en sincronización Calendar (EDIT ALL):', formatearErrorHabitosLog(e));
         return undefined;
       });
     }
@@ -882,7 +950,7 @@ export async function editarActividadConAlcance(
 
     if (actividadOriginal.agendado_calendar === 'Sí' || Boolean(actividadOriginal.id_evento_calendar)) {
       await sincronizarEliminacionCalendar(maestraActualizada, 'SINGLE', fRef)
-        .catch((e) => console.warn('[habitosService] Fallo excluyendo instancia previa en Calendar (EDIT SINGLE):', e));
+        .catch((e) => console.warn('[habitosService] Fallo excluyendo instancia previa en Calendar (EDIT SINGLE):', formatearErrorHabitosLog(e)));
     }
 
     // 2. Crear una instancia puntual desacoplada para la fecha referenciada (Anti-colisión)
@@ -913,7 +981,7 @@ export async function editarActividadConAlcance(
     let calendarResult: ResultadoCalendarSync | undefined;
     if (instanciaDesacoplada.agendado_calendar === 'Sí') {
       calendarResult = await sincronizarCreacionCalendar(instanciaDesacoplada).catch((e) => {
-        console.warn('[habitosService] Fallo en sincronización Calendar (EDIT SINGLE):', e);
+        console.warn('[habitosService] Fallo en sincronización Calendar (EDIT SINGLE):', formatearErrorHabitosLog(e));
         return undefined;
       });
     }
@@ -960,7 +1028,7 @@ export async function editarActividadConAlcance(
 
     if (actividadOriginal.agendado_calendar === 'Sí' || Boolean(actividadOriginal.id_evento_calendar)) {
       await sincronizarEliminacionCalendar(maestraAnterior, 'FUTURE', fRef)
-        .catch((e) => console.warn('[habitosService] Fallo recortando serie anterior en Calendar (EDIT FUTURE):', e));
+        .catch((e) => console.warn('[habitosService] Fallo recortando serie anterior en Calendar (EDIT FUTURE):', formatearErrorHabitosLog(e)));
     }
 
     // 2. Crear nueva serie recurrente desde fRef (#N en adelante) con cambios aplicados y COUNT restante
@@ -1021,7 +1089,7 @@ export async function editarActividadConAlcance(
     let calendarResult: ResultadoCalendarSync | undefined;
     if (nuevaSerieFutura.agendado_calendar === 'Sí') {
       calendarResult = await sincronizarCreacionCalendar(nuevaSerieFutura).catch((e) => {
-        console.warn('[habitosService] Fallo en sincronización Calendar (EDIT FUTURE):', e);
+        console.warn('[habitosService] Fallo en sincronización Calendar (EDIT FUTURE):', formatearErrorHabitosLog(e));
         return undefined;
       });
     }
@@ -1144,7 +1212,7 @@ export async function autoHidratarVinculosHabitosActividades(): Promise<{
       await db.tareas.bulkPut(tareasActualizadas);
     }
   } catch (err) {
-    console.warn('[habitosService] Error durante auto-hidratación de vínculos:', err);
+    console.warn('[habitosService] Error durante auto-hidratación de vínculos:', formatearErrorHabitosLog(err));
   }
 
   return { metasPromovidas, tareasVinculadas };

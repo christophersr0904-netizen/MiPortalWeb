@@ -58,6 +58,13 @@ interface ViewMetasPlanesProps {
   solicitudCrearMetaTick?: number;
 }
 
+const EMPTY_METAS_PLAN: MetaPlanRecord[] = [];
+const EMPTY_HITOS_PLAN: HitoPlanRecord[] = [];
+const EMPTY_VINCULOS_META: HabitoMetaVinculo[] = [];
+const EMPTY_ACTIVIDADES_METAS: ActividadPersonal[] = [];
+const EMPTY_PROYECTOS_METAS: ProyectoRecord[] = [];
+const EMPTY_LOGS_METAS: HabitoLogRecord[] = [];
+
 export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrearMetaTick = 0 }) => {
   const { programarEliminacion, estaOculto } = useUndoDelete();
   const [filtroCategoria, setFiltroCategoria] = useState<CategoriaVida | 'TODAS'>('TODAS');
@@ -73,13 +80,28 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
     }
   }, [solicitudCrearMetaTick]);
 
-  // Consultas reactivas en vivo a Dexie con latencia 0 ms y deduplicación canónica
-  const rawTodasLasMetas = useLiveQuery(() => db.metas_planes.toArray(), [], [] as MetaPlanRecord[]);
-  const rawTodosLosHitos = useLiveQuery(() => db.planes_accion_hitos.toArray(), [], [] as HitoPlanRecord[]);
-  const rawTodosLosVinculos = useLiveQuery(() => db.habitos_metas_vinculos.toArray(), [], [] as HabitoMetaVinculo[]);
-  const rawTodasLasActividades = useLiveQuery(() => db.actividades_personales.toArray(), [], [] as ActividadPersonal[]);
-  const rawTodosLosProyectos = useLiveQuery(() => db.proyectos.toArray(), [], [] as ProyectoRecord[]);
-  const logs = useLiveQuery(() => db.habito_cumplimiento_logs.toArray(), []) || [];
+  // Consulta reactiva consolidada Dexie (1 único useLiveQuery con Promise.all síncrono)
+  const metasLiveData = useLiveQuery(
+    async () => {
+      const [metasArr, hitosArr, vinculosArr, actividadesArr, proyectosArr, logsArr] = await Promise.all([
+        db.metas_planes.toArray(),
+        db.planes_accion_hitos.toArray(),
+        db.habitos_metas_vinculos.toArray(),
+        db.actividades_personales.toArray(),
+        db.proyectos.toArray(),
+        db.habito_cumplimiento_logs.toArray()
+      ]);
+      return { metasArr, hitosArr, vinculosArr, actividadesArr, proyectosArr, logsArr };
+    },
+    []
+  );
+
+  const rawTodasLasMetas = metasLiveData?.metasArr ?? EMPTY_METAS_PLAN;
+  const rawTodosLosHitos = metasLiveData?.hitosArr ?? EMPTY_HITOS_PLAN;
+  const rawTodosLosVinculos = metasLiveData?.vinculosArr ?? EMPTY_VINCULOS_META;
+  const rawTodasLasActividades = metasLiveData?.actividadesArr ?? EMPTY_ACTIVIDADES_METAS;
+  const rawTodosLosProyectos = metasLiveData?.proyectosArr ?? EMPTY_PROYECTOS_METAS;
+  const logs = metasLiveData?.logsArr ?? EMPTY_LOGS_METAS;
 
   const proyectosPorId = useMemo(
     () => new Map<string, ProyectoRecord>(rawTodosLosProyectos.map((p) => [p.id, p])),
@@ -137,7 +159,7 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
           ...calculo
         };
       });
-  }, [todasLasMetas, todosLosHitos, todosLosVinculos, todasLasActividades]);
+  }, [todasLasMetas, todosLosHitos, todosLosVinculos, todasLasActividades, estaOculto]);
 
   // Filtrado reactivo por categoría
   const metasFiltradas = useMemo(() => {
@@ -193,7 +215,7 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
     try {
       await conmutarHitoPlanLocal(hito.id, !hito.completado);
     } catch (e) {
-      console.error('Error al conmutar hito:', e);
+      console.error('Error al conmutar hito:', import.meta.env.DEV ? e : (e instanceof Error ? e.message : 'Error interno'));
     }
   };
 
@@ -217,7 +239,7 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
   return (
     <div
       id="view-metas-planes-container"
-      className="flex-1 flex flex-col min-h-0 overflow-y-auto overscroll-contain p-4 lg:p-6 pb-24 md:pb-8 bg-[#040711] transition-colors duration-200 space-y-4 lg:space-y-5 scrollbar-thin scrollbar-thumb-slate-800"
+      className="flex-1 flex flex-col min-h-0 overflow-y-auto overscroll-contain p-4 lg:p-6 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-8 bg-[#040711] transition-colors duration-200 space-y-4 lg:space-y-5 scrollbar-thin scrollbar-thumb-slate-800"
     >
       {/* 1. HERO BENTO CARDS DE MÉTRICAS GLOBALES */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-4">
@@ -426,7 +448,7 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
             return (
               <div
                 key={meta.id}
-                className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-4.5 relative group transition-colors duration-200 flex flex-col justify-between"
+                className="portal-surface bg-[#0D1526]/90 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-4 pl-4 relative group transition-colors duration-200 flex flex-col justify-between"
               >
                 {/* Barra lateral absoluta según estado/categoría (ADN TarjetaProyecto) */}
                 <div
@@ -499,7 +521,7 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
                         <button
                           type="button"
                           onClick={() => handleEditarMeta(meta)}
-                          className="text-slate-400 hover:text-sky-300 p-1.5 rounded-lg hover:bg-slate-800/70 transition cursor-pointer"
+                          className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-sky-300 p-1.5 rounded-lg hover:bg-slate-800/70 transition cursor-pointer"
                           title="Editar Meta & Plan"
                           aria-label="Editar Meta"
                         >
@@ -508,7 +530,7 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
                         <button
                           type="button"
                           onClick={() => handleEliminarMeta(meta)}
-                          className="text-slate-400 hover:text-rose-400 p-1.5 rounded-lg hover:bg-rose-500/10 transition cursor-pointer"
+                          className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-rose-400 p-1.5 rounded-lg hover:bg-rose-500/10 transition cursor-pointer"
                           title="Eliminar Meta"
                           aria-label="Eliminar Meta"
                         >
@@ -519,7 +541,7 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
                       <button
                         type="button"
                         onClick={() => setMetaSeleccionada360Id(meta.id)}
-                        className="h-7 px-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[10.5px] font-mono tabular-nums font-bold flex items-center gap-1 transition cursor-pointer"
+                        className="min-h-[36px] sm:min-h-0 sm:h-7 px-2.5 sm:px-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[10.5px] font-mono tabular-nums font-bold flex items-center gap-1 transition cursor-pointer"
                         title="Abrir Vista Detallada 360° de la Meta y Plan"
                       >
                         <Compass className="w-3 h-3" strokeWidth={1.75} />
@@ -530,7 +552,15 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
 
                   {/* Título y Descripción */}
                   <h4
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setMetaSeleccionada360Id(meta.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setMetaSeleccionada360Id(meta.id);
+                      }
+                    }}
                     className="text-sm font-bold text-slate-100 group-hover:text-sky-300 transition-colors mb-1 cursor-pointer break-words"
                     title="Clic para abrir la Vista Detallada 360°"
                   >
@@ -649,8 +679,17 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
                   {/* Desglose de Hitos del Plan (Acordeón interactivo) */}
                   <div className="border-t border-slate-800/80 pt-2.5">
                     <div
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={expandido}
                       onClick={() => toggleExpandirHitos(meta.id)}
-                      className="flex items-center justify-between py-1 cursor-pointer select-none text-xs text-slate-300 hover:text-white"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          toggleExpandirHitos(meta.id);
+                        }
+                      }}
+                      className="flex items-center justify-between py-1.5 min-h-[36px] sm:min-h-0 sm:py-1 cursor-pointer select-none text-xs text-slate-300 hover:text-white"
                     >
                       <span className="font-bold flex items-center gap-1.5">
                         <Layers className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
@@ -678,9 +717,10 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
                                 <button
                                   type="button"
                                   onClick={() => handleToggleHito(h)}
-                                  className={`w-4 h-4 rounded-sm flex items-center justify-center transition cursor-pointer shrink-0 ${h.completado
-                                      ? 'bg-emerald-500 text-white'
-                                      : 'border border-slate-600 text-slate-500 hover:border-sky-400'
+                                  aria-label={h.completado ? `Desmarcar hito ${h.titulo_hito}` : `Completar hito ${h.titulo_hito}`}
+                                  className={`min-w-[36px] min-h-[36px] -ml-1.5 sm:ml-0 sm:min-w-0 sm:min-h-0 sm:w-4 sm:h-4 rounded-md sm:rounded-sm flex items-center justify-center transition cursor-pointer shrink-0 ${h.completado
+                                      ? 'bg-emerald-500/20 sm:bg-emerald-500 text-emerald-300 sm:text-white'
+                                      : 'border border-slate-600 text-slate-400 hover:border-sky-400'
                                     }`}
                                 >
                                   {h.completado ? (
@@ -771,17 +811,15 @@ export const ViewMetasPlanes: React.FC<ViewMetasPlanesProps> = ({ solicitudCrear
         </div>
       )}
 
-      {/* Modal Meta & Plan Flow */}
-      {modalFlowAbierto && (
-        <ModalMetaPlanFlow
-          isOpen={modalFlowAbierto}
-          onClose={() => {
-            setModalFlowAbierto(false);
-            setMetaParaEditar(null);
-          }}
-          metaParaEditar={metaParaEditar}
-        />
-      )}
+      {/* Modal Meta & Plan Flow (siempre montado para animación exit) */}
+      <ModalMetaPlanFlow
+        isOpen={modalFlowAbierto}
+        onClose={() => {
+          setModalFlowAbierto(false);
+          setMetaParaEditar(null);
+        }}
+        metaParaEditar={metaParaEditar}
+      />
 
       {/* Vista Detallada 360° de Meta / Plan (Pantalla Completa) */}
       {metaSeleccionada360Id && (() => {

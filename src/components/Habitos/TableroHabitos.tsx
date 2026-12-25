@@ -227,6 +227,8 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
     if (!filtrosPopoverAbierto) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
         e.stopPropagation();
         setFiltrosPopoverAbierto(false);
       }
@@ -244,19 +246,27 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
     };
   }, [filtrosPopoverAbierto]);
 
-  const hitosRaw = useLiveQuery(() => db.planes_accion_hitos.toArray(), [], EMPTY_HITOS_PLAN);
-  const hitosPlan = useMemo(() => deduplicarHitosPlan(hitosRaw), [hitosRaw]);
-
   // Ventana móvil de los últimos 120 días indexada por fecha_registro (REQ-PERF-P2-01)
   const fechaCorteLogs = useMemo(
     () => formatFechaIsoLocal(new Date(Date.now() - 120 * 24 * 60 * 60 * 1000)),
     []
   );
-  const logsCumplimiento = useLiveQuery(
-    () => db.habito_cumplimiento_logs.where('fecha_registro').aboveOrEqual(fechaCorteLogs).toArray(),
-    [fechaCorteLogs],
-    EMPTY_LOGS_CUMPLIMIENTO
+
+  // Consulta consolidada Dexie (1 único useLiveQuery con Promise.all síncrono)
+  const tableroExtrasLive = useLiveQuery(
+    async () => {
+      const [hitosArr, logsArr] = await Promise.all([
+        db.planes_accion_hitos.toArray(),
+        db.habito_cumplimiento_logs.where('fecha_registro').aboveOrEqual(fechaCorteLogs).toArray()
+      ]);
+      return { hitosArr, logsArr };
+    },
+    [fechaCorteLogs]
   );
+
+  const hitosRaw = tableroExtrasLive?.hitosArr ?? EMPTY_HITOS_PLAN;
+  const hitosPlan = useMemo(() => deduplicarHitosPlan(hitosRaw), [hitosRaw]);
+  const logsCumplimiento = tableroExtrasLive?.logsArr ?? EMPTY_LOGS_CUMPLIMIENTO;
 
   const metaActiva360: MetaConDetalle | null = useMemo(() => {
     if (!meta360Id) return null;
@@ -639,10 +649,18 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
     });
   }, [actividades, hoyStr]);
 
-  // Toggle de completado con UI Optimista persistente hasta la emisión reactiva de useLiveQuery
+  // Toggle de completado con lock síncrono por ID + UI Optimista persistente
   const [actividadMoraModal, setActividadMoraModal] = useState<ActividadPersonal | null>(null);
+  const inFlightIdsRef = useRef<Set<string>>(new Set());
 
   const handleToggleCompletar = useCallback(async (act: ActividadPersonal, completadoDeseado: boolean) => {
+    if (inFlightIdsRef.current.has(act.id)) {
+      return {
+        actividadActualizada: act,
+        esRepetida: false,
+        nuevaRacha: act.racha_actual || 0
+      };
+    }
     const fProg = (act.fecha_programada || '').split(/[\sT]/)[0];
     const tieneRecurrencia = Boolean(
       (act.frecuencia_ciclo && act.frecuencia_ciclo !== 'NINGUNA') ||
@@ -660,6 +678,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
       };
     }
 
+    inFlightIdsRef.current.add(act.id);
     setOptimisticCompletados((prev) => ({ ...prev, [act.id]: completadoDeseado }));
     try {
       return await toggleCompletar(act, completadoDeseado);
@@ -671,12 +690,16 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
         return rollback;
       });
       throw err;
+    } finally {
+      inFlightIdsRef.current.delete(act.id);
     }
   }, [toggleCompletar, hoyStr]);
 
   const handleConfirmarModoMora = useCallback(async (modo: ModoResolucionMora) => {
     if (!actividadMoraModal) return;
     const act = actividadMoraModal;
+    if (inFlightIdsRef.current.has(act.id)) return;
+    inFlightIdsRef.current.add(act.id);
     setActividadMoraModal(null);
     setOptimisticCompletados((prev) => ({ ...prev, [act.id]: true }));
     try {
@@ -689,6 +712,8 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
         return rollback;
       });
       throw err;
+    } finally {
+      inFlightIdsRef.current.delete(act.id);
     }
   }, [actividadMoraModal, toggleCompletar]);
 
@@ -714,6 +739,8 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
   const handleAvanceRapidoInline = useCallback(
     async (act: ActividadPersonal, incremento: number, esRescate: boolean = false) => {
       if (!(incremento > 0)) return;
+      if (inFlightIdsRef.current.has(act.id)) return;
+      inFlightIdsRef.current.add(act.id);
       try {
         await registrarAvance(act, incremento);
         const metaAsociada =
@@ -730,8 +757,10 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
           'success'
         );
       } catch (err) {
-        console.error('[TableroHabitos] Error en avance rápido inline:', err);
+        console.error('[TableroHabitos] Error en avance rápido inline:', import.meta.env.DEV ? err : (err instanceof Error ? err.message : 'Error interno'));
         mostrarToastCobalt('No se pudo registrar el avance', 'error');
+      } finally {
+        inFlightIdsRef.current.delete(act.id);
       }
     },
     [registrarAvance, metasPorHabitoId]
@@ -1037,10 +1066,10 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
 
         {/* Derecha: Buscador Ghost | Separador | Popover Unificado de Filtros | Reset */}
         <div role="group" aria-label="Búsqueda y filtros avanzados" className="flex items-center gap-1.5 flex-1 lg:flex-initial justify-end min-w-0">
-          {/* Buscador Compacto Ghost (h-7) */}
-          <div className="relative flex-1 sm:flex-initial sm:w-44 lg:w-56 min-w-[120px] flex items-center bg-white/[0.03] border border-white/[0.07] focus-within:border-sky-500/40 rounded-lg h-7 transition-colors">
+          {/* Buscador Compacto Ghost (h-9 móvil / h-7 desktop) */}
+          <div className="relative flex-1 sm:flex-initial sm:w-44 lg:w-56 min-w-[120px] flex items-center bg-white/[0.03] border border-white/[0.07] focus-within:border-sky-500/40 rounded-lg min-h-[36px] sm:min-h-0 sm:h-7 transition-colors">
             <Search
-              className="w-3.5 h-3.5 text-slate-500 absolute left-2 pointer-events-none shrink-0"
+              className="w-3.5 h-3.5 text-slate-400 absolute left-2 pointer-events-none shrink-0"
               strokeWidth={1.75}
               aria-hidden="true"
             />
@@ -1049,7 +1078,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
               value={filtroTexto}
               onChange={(e) => setFiltroTexto(e.target.value)}
               placeholder="Buscar hábito..."
-              className="w-full h-full bg-transparent text-slate-200 placeholder-slate-500 text-xs pl-7 pr-6 outline-none"
+              className="w-full h-full bg-transparent text-slate-200 placeholder-slate-400 text-base sm:text-xs pl-7 pr-6 outline-none"
             />
             {filtroTexto && (
               <button
@@ -1079,8 +1108,8 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
               aria-expanded={filtrosPopoverAbierto}
               aria-label="Filtros y ordenamiento de hábitos"
               title="Filtros (Tipo, Meta Estratégica y Orden)"
-              className={`h-7 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
-                filtrosSecundariosActivosCount > 0 ? 'px-2' : 'w-7'
+              className={`min-h-[36px] sm:min-h-0 sm:h-7 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
+                filtrosSecundariosActivosCount > 0 ? 'px-2.5 sm:px-2' : 'w-9 sm:w-7'
               } ${
                 filtrosPopoverAbierto || filtrosSecundariosActivosCount > 0
                   ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
@@ -1103,7 +1132,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
                 id="popover-filtros-unificados-habitos"
                 role="dialog"
                 aria-label="Filtros y orden de hábitos"
-                className="absolute right-0 top-full mt-1.5 z-[9990] w-[356px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-md border border-white/[0.08] rounded-xl shadow-2xl shadow-black/50 p-3.5 text-slate-200 select-none motion-ios-popover"
+                className="absolute right-0 top-full mt-1.5 z-[9990] w-[356px] max-w-[calc(100vw-24px)] bg-[#0B1221]/95 backdrop-blur-md border border-white/[0.08] rounded-xl shadow-cobalt-3 p-3.5 text-slate-200 select-none motion-ios-popover"
               >
                 {/* Cabecera del Popover */}
                 <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-white/[0.06]">
@@ -1347,7 +1376,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
       {/* TABLERO KANBAN HORIZONTAL DE 6 COLUMNAS CANÓNICAS (HÁBITOS & VIDA) */}
       {/* ================================================================= */}
       {!cargando && totalVisiblesTablero === 0 ? (
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex items-center justify-center px-3 py-6 pb-24 md:pb-8">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex items-center justify-center px-3 py-6 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-8">
           <div className="portal-surface bg-[#0D1526]/70 border border-dashed border-slate-800/80 rounded-xl py-10 px-6 text-center max-w-md mx-auto w-full">
             {hayFiltrosActivos ? (
               <Search className="w-6 h-6 text-slate-500 mx-auto mb-2.5" strokeWidth={1.75} aria-hidden="true" />
@@ -1413,7 +1442,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
           )}
 
           <div
-            className={`w-full flex-1 overflow-x-hidden md:overflow-x-auto overscroll-contain pb-24 md:pb-8 ${
+            className={`w-full flex-1 overflow-x-hidden md:overflow-x-auto overscroll-contain pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-8 ${
               modoVistaMovil === 'MI_DIA' ? 'hidden md:flex' : 'flex'
             } flex-col md:flex-row md:gap-5 min-h-0 h-full custom-scrollbar items-stretch`}
           >
@@ -1440,7 +1469,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
                 data-categoria={catKey}
               >
                 {/* Encabezado Sticky de Categoría */}
-                <div className="p-2.5 md:p-3.5 pb-2 md:pb-2.5 border-b border-slate-800/40 shrink-0 sticky top-0 z-10 bg-[#0D1526]/95 backdrop-blur-md">
+                <div className="p-2.5 md:p-3.5 pb-2 md:pb-2.5 border-b border-slate-800/40 shrink-0 sticky top-0 z-10 bg-[#0D1526]">
                   <div className="flex items-center justify-between mb-1.5">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className={`w-6 h-6 rounded-lg border ${cfg.badgeClase} flex items-center justify-center text-xs shadow-2xs font-semibold shrink-0`}>
@@ -1484,7 +1513,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
                   <button
                     type="button"
                     onClick={() => handleCrearActividad(catKey)}
-                    className="mt-2 h-8 w-full px-2.5 border border-dashed border-slate-700/70 hover:border-sky-500/50 hover:bg-sky-950/20 text-slate-400 hover:text-sky-300 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 active:scale-95 transition-[transform,colors] duration-150 group cursor-pointer"
+                    className="mt-2 min-h-[36px] sm:min-h-0 sm:h-8 w-full px-2.5 border border-dashed border-slate-700/70 hover:border-sky-500/50 hover:bg-sky-950/20 text-slate-400 hover:text-sky-300 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 active:scale-95 transition-[transform,color,background-color,border-color] duration-150 group cursor-pointer"
                     title={`Añadir actividad en ${cfg.nombre}`}
                   >
                     <Plus className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.75} />
@@ -1493,7 +1522,7 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
                 </div>
 
                 {/* Cuerpo de Tarjetas con Scroll Vertical Fluido (Pendientes + Completadas Separadas) */}
-                <div className="kanban-col-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 md:p-3 pb-24 md:pb-8 space-y-2.5 md:space-y-3 custom-scrollbar [&::-webkit-scrollbar]:hidden">
+                <div className="kanban-col-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 md:p-3 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-8 space-y-2.5 md:space-y-3 custom-scrollbar [&::-webkit-scrollbar]:hidden">
                   {cargando ? (
                     /* Skeleton Loader limpio con dimensiones fijas para evitar FOUC y colapso flexbox */
                     <div className="space-y-2.5">
@@ -1656,32 +1685,28 @@ export const TableroHabitos: React.FC<TableroHabitosProps> = ({ ocultarHeader = 
       />
 
       {/* Modal Elevado de Alcance de Recurrencia (Single Instance Pattern) */}
-      {modalAlcance && (
-        <ModalAlcanceRecurrencia
-          isOpen={modalAlcance.isOpen}
-          accion={modalAlcance.accion}
-          tituloActividad={modalAlcance.actividad.nombre_actividad || 'Hábito'}
-          fechaActual={modalAlcance.actividad.fecha_programada}
-          onSeleccionarAlcance={handleConfirmarAlcance}
-          onClose={() => setModalAlcance(null)}
-        />
-      )}
+      <ModalAlcanceRecurrencia
+        isOpen={Boolean(modalAlcance?.isOpen)}
+        accion={modalAlcance?.accion || 'editar'}
+        tituloActividad={modalAlcance?.actividad.nombre_actividad || 'Hábito'}
+        fechaActual={modalAlcance?.actividad.fecha_programada || ''}
+        onSeleccionarAlcance={handleConfirmarAlcance}
+        onClose={() => setModalAlcance(null)}
+      />
 
       {/* Modal Elevado de Registro de Avance Cuantitativo Bento (Zero Swal) */}
-      {modalAvance && (
-        <ModalRegistroAvanceHabito
-          isOpen={modalAvance.isOpen}
-          titulo={modalAvance.actividad.nombre_actividad || 'Hábito'}
-          unidadMedida={modalAvance.actividad.unidad_medida || 'unidades'}
-          valorActual={modalAvance.actividad.valor_acumulado_actual || 0}
-          metaTotal={modalAvance.actividad.meta_objetivo_total || 0}
-          rescateMinimo={modalAvance.actividad.nivel_rescate_minimo || 0}
-          onRegistrar={async (val) => {
-            await handleConfirmarAvance(val);
-          }}
-          onClose={() => setModalAvance(null)}
-        />
-      )}
+      <ModalRegistroAvanceHabito
+        isOpen={Boolean(modalAvance?.isOpen)}
+        titulo={modalAvance?.actividad.nombre_actividad || 'Hábito'}
+        unidadMedida={modalAvance?.actividad.unidad_medida || 'unidades'}
+        valorActual={modalAvance?.actividad.valor_acumulado_actual || 0}
+        metaTotal={modalAvance?.actividad.meta_objetivo_total || 0}
+        rescateMinimo={modalAvance?.actividad.nivel_rescate_minimo || 0}
+        onRegistrar={async (val) => {
+          await handleConfirmarAvance(val);
+        }}
+        onClose={() => setModalAvance(null)}
+      />
 
       {/* Vista Detallada 360° de Meta / Plan (Pantalla Completa) */}
       {metaActiva360 && (

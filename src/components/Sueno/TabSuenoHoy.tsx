@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -90,6 +90,25 @@ export const TabSuenoHoy: React.FC<TabSuenoHoyProps> = ({
   const [nota, setNota] = useState<string>(registroActual?.nota || '');
   const [guardando, setGuardando] = useState(false);
   const [confirmandoEliminar, setConfirmandoEliminar] = useState(false);
+  const [confirmandoSiestaId, setConfirmandoSiestaId] = useState<string | null>(null);
+  const confirmSiestaTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (confirmSiestaTimerRef.current !== null) {
+        window.clearTimeout(confirmSiestaTimerRef.current);
+      }
+    };
+  }, []);
+
+  const solicitarConfirmacionSiesta = (siestaId: string) => {
+    if (confirmSiestaTimerRef.current !== null) window.clearTimeout(confirmSiestaTimerRef.current);
+    setConfirmandoSiestaId(siestaId);
+    confirmSiestaTimerRef.current = window.setTimeout(() => {
+      setConfirmandoSiestaId(null);
+      confirmSiestaTimerRef.current = null;
+    }, 4000);
+  };
 
   // Estado formulario manual de siesta
   const [mostrarSiestaManual, setMostrarSiestaManual] = useState(false);
@@ -163,8 +182,11 @@ export const TabSuenoHoy: React.FC<TabSuenoHoyProps> = ({
     setHoraDespertar(planDia.horaDespertar);
   };
 
+  const submitLockRef = useRef(false);
+
   const handleGuardarDescanso = async () => {
-    if (!horaDormir || !horaDespertar) return;
+    if (!horaDormir || !horaDespertar || submitLockRef.current) return;
+    submitLockRef.current = true;
     setGuardando(true);
     try {
       await guardarRegistroSuenoLocal({
@@ -182,12 +204,14 @@ export const TabSuenoHoy: React.FC<TabSuenoHoyProps> = ({
         'success'
       );
     } finally {
+      submitLockRef.current = false;
       setGuardando(false);
     }
   };
 
   const handleEliminarRegistro = async () => {
-    if (!registroActual) return;
+    if (!registroActual || submitLockRef.current) return;
+    submitLockRef.current = true;
     setGuardando(true);
     try {
       await eliminarRegistroSuenoLocal(registroActual.id);
@@ -195,21 +219,28 @@ export const TabSuenoHoy: React.FC<TabSuenoHoyProps> = ({
       setConfirmandoEliminar(false);
       mostrarToastCobalt('Registro de sueno eliminado', 'info');
     } finally {
+      submitLockRef.current = false;
       setGuardando(false);
     }
   };
 
   const handleAgregarSiestaRapida = async (duracionMin: number, tipo: 'POWER_NAP' | 'CICLO') => {
-    const inicio = obtenerHoraInicioSiestaRapida(fechaClave, hoyIso);
-    const fin = minutosAHora(horaAMinutos(inicio) + duracionMin);
-    await agregarSiestaLocal(fechaClave, {
-      hora_inicio: inicio,
-      hora_fin: fin,
-      duracion_min: duracionMin,
-      tipo
-    });
-    triggerHaptic('medium');
-    mostrarToastCobalt(`Siesta de ${duracionMin}m registrada`, 'success');
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
+    try {
+      const inicio = obtenerHoraInicioSiestaRapida(fechaClave, hoyIso);
+      const fin = minutosAHora(horaAMinutos(inicio) + duracionMin);
+      await agregarSiestaLocal(fechaClave, {
+        hora_inicio: inicio,
+        hora_fin: fin,
+        duracion_min: duracionMin,
+        tipo
+      });
+      triggerHaptic('medium');
+      mostrarToastCobalt(`Siesta de ${duracionMin}m registrada`, 'success');
+    } finally {
+      submitLockRef.current = false;
+    }
   };
 
   const handleAgregarSiestaManual = async () => {
@@ -218,22 +249,34 @@ export const TabSuenoHoy: React.FC<TabSuenoHoyProps> = ({
       mostrarToastCobalt('Ajusta el rango de la siesta (1 a 360 min)', 'warning');
       return;
     }
-    await agregarSiestaLocal(fechaClave, {
-      hora_inicio: siestaInicio,
-      hora_fin: siestaFin,
-      duracion_min: dur,
-      tipo: 'MANUAL',
-      nota: siestaNota.trim() || undefined
-    });
-    triggerHaptic('medium');
-    setSiestaNota('');
-    setMostrarSiestaManual(false);
-    mostrarToastCobalt(`Siesta manual (${dur}m) registrada`, 'success');
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
+    try {
+      await agregarSiestaLocal(fechaClave, {
+        hora_inicio: siestaInicio,
+        hora_fin: siestaFin,
+        duracion_min: dur,
+        tipo: 'MANUAL',
+        nota: siestaNota.trim() || undefined
+      });
+      triggerHaptic('medium');
+      setSiestaNota('');
+      setMostrarSiestaManual(false);
+      mostrarToastCobalt(`Siesta manual (${dur}m) registrada`, 'success');
+    } finally {
+      submitLockRef.current = false;
+    }
   };
 
   const handleEliminarSiesta = async (siestaId: string) => {
-    await eliminarSiestaLocal(fechaClave, siestaId);
-    triggerHaptic('light');
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
+    try {
+      await eliminarSiestaLocal(fechaClave, siestaId);
+      triggerHaptic('light');
+    } finally {
+      submitLockRef.current = false;
+    }
   };
 
   return (
@@ -269,7 +312,7 @@ export const TabSuenoHoy: React.FC<TabSuenoHoyProps> = ({
                 triggerHaptic('selection');
                 onCambiarFecha(hoyIso);
               }}
-              className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-sky-500/15 text-sky-300 border border-sky-500/30 hover:bg-sky-500/25 transition cursor-pointer"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-sky-500/15 text-sky-300 border border-sky-500/30 hover:bg-sky-500/25 transition cursor-pointer"
             >
               Hoy
             </button>
@@ -350,7 +393,7 @@ export const TabSuenoHoy: React.FC<TabSuenoHoyProps> = ({
             />
           </div>
 
-          <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400">
             <span>
               Dormir: {horaDormir} ({formatearDuracionHorasMin(desfaseDormir, true)})
             </span>
@@ -371,7 +414,7 @@ export const TabSuenoHoy: React.FC<TabSuenoHoyProps> = ({
           <button
             type="button"
             onClick={handleUsarPlan}
-            className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 transition cursor-pointer"
+            className="min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-medium text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 transition cursor-pointer"
           >
             Usar plan ({planDia.horaDormir} - {planDia.horaDespertar})
           </button>
@@ -465,7 +508,7 @@ export const TabSuenoHoy: React.FC<TabSuenoHoyProps> = ({
             onChange={(e) => setNota(e.target.value)}
             maxLength={240}
             placeholder="Ej. Desperte despejado, sin alarma..."
-            className="min-h-[44px] w-full rounded-lg bg-[#0D1526] border border-slate-800/60 px-3 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-sky-500/60"
+            className="min-h-[44px] w-full rounded-lg bg-[#0D1526] border border-slate-800/60 px-3 text-base sm:text-xs text-slate-200 placeholder:text-slate-400 focus:outline-none focus:border-sky-500/60"
           />
         </label>
 
@@ -524,21 +567,21 @@ export const TabSuenoHoy: React.FC<TabSuenoHoyProps> = ({
             <button
               type="button"
               onClick={() => handleAgregarSiestaRapida(20, 'POWER_NAP')}
-              className="px-2.5 py-1.5 rounded-lg text-[11px] font-mono tabular-nums font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/25 transition cursor-pointer"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-[11px] font-mono tabular-nums font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/25 transition cursor-pointer"
             >
               +20m Power Nap
             </button>
             <button
               type="button"
               onClick={() => handleAgregarSiestaRapida(90, 'CICLO')}
-              className="px-2.5 py-1.5 rounded-lg text-[11px] font-mono tabular-nums font-medium bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/25 transition cursor-pointer"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-[11px] font-mono tabular-nums font-medium bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/25 transition cursor-pointer"
             >
               +90m Ciclo
             </button>
             <button
               type="button"
               onClick={() => setMostrarSiestaManual((prev) => !prev)}
-              className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 border border-slate-700/60 inline-flex items-center gap-1 transition cursor-pointer"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 border border-slate-700/60 inline-flex items-center gap-1 transition cursor-pointer"
             >
               <Plus className="w-3 h-3" strokeWidth={1.75} />
               Manual
@@ -587,7 +630,7 @@ export const TabSuenoHoy: React.FC<TabSuenoHoyProps> = ({
                 value={siestaNota}
                 onChange={(e) => setSiestaNota(e.target.value)}
                 placeholder="Nota opcional..."
-                className="min-h-[38px] flex-1 rounded-lg bg-[#040711] border border-slate-800/60 px-2.5 text-xs text-slate-200 placeholder:text-slate-500"
+                className="min-h-[38px] flex-1 rounded-lg bg-[#040711] border border-slate-800/60 px-2.5 text-base sm:text-xs text-slate-200 placeholder:text-slate-400"
               />
               <button
                 type="button"
@@ -624,14 +667,37 @@ export const TabSuenoHoy: React.FC<TabSuenoHoyProps> = ({
                     <span className="text-[11px] text-slate-400 truncate">{s.nota}</span>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleEliminarSiesta(s.id)}
-                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 transition cursor-pointer shrink-0"
-                  aria-label="Eliminar siesta"
-                >
-                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </button>
+                {confirmandoSiestaId === s.id ? (
+                  <div className="inline-flex items-center gap-1 rounded-lg bg-rose-950/50 border border-rose-500/40 px-1.5 py-0.5 shrink-0">
+                    <span className="text-[10px] text-rose-200 font-medium">¿Eliminar?</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmandoSiestaId(null);
+                        void handleEliminarSiesta(s.id);
+                      }}
+                      className="min-h-[32px] px-2 rounded bg-rose-500/30 hover:bg-rose-500/50 text-rose-100 text-[10px] font-bold transition cursor-pointer"
+                    >
+                      Sí
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmandoSiestaId(null)}
+                      className="min-h-[32px] px-1.5 rounded text-slate-300 hover:text-white text-[10px] transition cursor-pointer"
+                    >
+                      No
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => solicitarConfirmacionSiesta(s.id)}
+                    className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 transition cursor-pointer shrink-0"
+                    aria-label="Eliminar siesta"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </button>
+                )}
               </li>
             ))}
           </ul>

@@ -896,6 +896,14 @@ class SyncManager {
             registroSanitizado = sanitizarIdeaInbound(rawNew);
           } else if (targetTable === 'registros_sueno') {
             registroSanitizado = sanitizarRegistroSuenoInbound(rawNew);
+          } else if (targetTable === 'habito_cumplimiento_logs') {
+            registroSanitizado = sanitizarHabitoLogInbound(rawNew);
+          } else if (targetTable === 'metas_planes') {
+            registroSanitizado = {
+              ...rawNew,
+              tipo_enfoque: rawNew.tipo_enfoque === 'PLAN_PROGRESIVO' ? 'PLAN_PROGRESIVO' : 'META_FINITA',
+              sync_status: 'synced' as const
+            };
           } else if (targetTable === 'configuracion_usuario') {
             registroSanitizado = {
               id: String(rawNew.id),
@@ -923,10 +931,41 @@ class SyncManager {
             return;
           }
 
-          // Ejecución inmediata en Dexie para despertar useLiveQuery sin latencia (0ms)
-          refDexie.put(registroSanitizado as Parameters<typeof refDexie.put>[0]).catch((putErr: unknown) => {
-            console.warn(`[SyncManager] Aviso al inyectar realtime ${targetTable}:`, putErr);
-          });
+          // Ejecución segura en Dexie: respetar tombstones locales y cambios offline 'pending'
+          // (en entorno sin IndexedDB como Node/tests unitarios, mantener inyección síncrona Zero-Delay)
+          const refConGet = refDexie as {
+            get?: (id: string) => Promise<Record<string, unknown> | undefined>;
+            put: (record: unknown) => Promise<unknown>;
+          };
+          const idEntrante = String(rawNew.id || '');
+          if (typeof indexedDB === 'undefined') {
+            refConGet.put(registroSanitizado as Parameters<typeof refDexie.put>[0]).catch((putErr: unknown) => {
+              console.warn(`[SyncManager] Aviso al inyectar realtime ${targetTable}:`, formatearErrorSync(putErr));
+            });
+          } else {
+            const inyectarSeguro = async () => {
+              if (idEntrante && db.tombstones && typeof db.tombstones.get === 'function') {
+                const lapida = await db.tombstones.get(idEntrante).catch(() => undefined);
+                if (lapida) return;
+              }
+              if (idEntrante && typeof refConGet.get === 'function') {
+                const localPrevio = await refConGet.get(idEntrante).catch(() => undefined);
+                if (localPrevio && localPrevio.sync_status === 'pending') {
+                  return;
+                }
+                if (targetTable === 'metas_planes' && localPrevio && !rawNew.tipo_enfoque && localPrevio.tipo_enfoque) {
+                  registroSanitizado = {
+                    ...(registroSanitizado as Record<string, unknown>),
+                    tipo_enfoque: localPrevio.tipo_enfoque
+                  };
+                }
+              }
+              await refConGet.put(registroSanitizado as Parameters<typeof refDexie.put>[0]);
+            };
+            inyectarSeguro().catch((putErr: unknown) => {
+              console.warn(`[SyncManager] Aviso al inyectar realtime ${targetTable}:`, formatearErrorSync(putErr));
+            });
+          }
         } catch (prepErr) {
           console.warn(`[SyncManager] Error preparando registro realtime ${targetTable}:`, prepErr);
         }
@@ -1681,7 +1720,7 @@ class SyncManager {
           if (this.esErrorFkNoRecuperable(error)) {
             await this.gestionarFkError('actividades_personales', act.id, act.codigo_legado, error);
           } else {
-            console.error('[SyncManager] Error al sincronizar actividad:', act.codigo_legado, error);
+            console.error('[SyncManager] Error al sincronizar actividad:', act.codigo_legado, formatearErrorSync(error));
             await db.actividades_personales.update(act.id, { sync_status: 'error' });
           }
           this.registrarFalloRegistro(act.id, 'actividades_personales', error);
@@ -1698,7 +1737,7 @@ class SyncManager {
         if (this.esErrorFkNoRecuperable(err)) {
           await this.gestionarFkError('actividades_personales', act.id, act.codigo_legado, err);
         } else {
-          console.error('[SyncManager] Excepción al sincronizar actividad:', act.codigo_legado, err);
+          console.error('[SyncManager] Excepción al sincronizar actividad:', act.codigo_legado, formatearErrorSync(err));
           await db.actividades_personales.update(act.id, { sync_status: 'error' });
         }
         this.registrarFalloRegistro(act.id, 'actividades_personales', err);
@@ -1754,7 +1793,7 @@ class SyncManager {
           if (this.esErrorFkNoRecuperable(error)) {
             await this.gestionarFkError('subtareas_pasos', sub.id, sub.codigo_legado, error);
           } else {
-            console.error('[SyncManager] Error al sincronizar subtarea:', sub.codigo_legado, error);
+            console.error('[SyncManager] Error al sincronizar subtarea:', sub.codigo_legado, formatearErrorSync(error));
             await db.subtareas_pasos.update(sub.id, { sync_status: 'error' });
           }
           this.registrarFalloRegistro(sub.id, 'subtareas_pasos', error);
@@ -1771,7 +1810,7 @@ class SyncManager {
         if (this.esErrorFkNoRecuperable(err)) {
           await this.gestionarFkError('subtareas_pasos', sub.id, sub.codigo_legado, err);
         } else {
-          console.error('[SyncManager] Excepción al sincronizar subtarea:', sub.codigo_legado, err);
+          console.error('[SyncManager] Excepción al sincronizar subtarea:', sub.codigo_legado, formatearErrorSync(err));
           await db.subtareas_pasos.update(sub.id, { sync_status: 'error' });
         }
         this.registrarFalloRegistro(sub.id, 'subtareas_pasos', err);
@@ -1813,7 +1852,7 @@ class SyncManager {
           if (this.esErrorFkNoRecuperable(error)) {
             await this.gestionarFkError('metas_planes', meta.id, meta.codigo_legado, error);
           } else {
-            console.error('[SyncManager] Error al sincronizar meta:', meta.codigo_legado, error);
+            console.error('[SyncManager] Error al sincronizar meta:', meta.codigo_legado, formatearErrorSync(error));
             await db.metas_planes.update(meta.id, { sync_status: 'error' });
           }
           this.registrarFalloRegistro(meta.id, 'metas_planes', error);
@@ -1830,7 +1869,7 @@ class SyncManager {
         if (this.esErrorFkNoRecuperable(err)) {
           await this.gestionarFkError('metas_planes', meta.id, meta.codigo_legado, err);
         } else {
-          console.error('[SyncManager] Excepción al sincronizar meta:', meta.codigo_legado, err);
+          console.error('[SyncManager] Excepción al sincronizar meta:', meta.codigo_legado, formatearErrorSync(err));
           await db.metas_planes.update(meta.id, { sync_status: 'error' });
         }
         this.registrarFalloRegistro(meta.id, 'metas_planes', err);
@@ -1882,7 +1921,7 @@ class SyncManager {
           if (this.esErrorFkNoRecuperable(error)) {
             await this.gestionarFkError('planes_accion_hitos', hito.id, hito.codigo_legado, error);
           } else {
-            console.error('[SyncManager] Error al sincronizar hito de plan:', hito.codigo_legado, error);
+            console.error('[SyncManager] Error al sincronizar hito de plan:', hito.codigo_legado, formatearErrorSync(error));
             await db.planes_accion_hitos.update(hito.id, { sync_status: 'error' });
           }
           this.registrarFalloRegistro(hito.id, 'planes_accion_hitos', error);
@@ -1899,7 +1938,7 @@ class SyncManager {
         if (this.esErrorFkNoRecuperable(err)) {
           await this.gestionarFkError('planes_accion_hitos', hito.id, hito.codigo_legado, err);
         } else {
-          console.error('[SyncManager] Excepción al sincronizar hito de plan:', hito.codigo_legado, err);
+          console.error('[SyncManager] Excepción al sincronizar hito de plan:', hito.codigo_legado, formatearErrorSync(err));
           await db.planes_accion_hitos.update(hito.id, { sync_status: 'error' });
         }
         this.registrarFalloRegistro(hito.id, 'planes_accion_hitos', err);
@@ -1953,7 +1992,7 @@ class SyncManager {
           if (this.esErrorFkNoRecuperable(error)) {
             await this.gestionarFkError('habitos_metas_vinculos', vinculo.id, vinculo.id, error);
           } else {
-            console.error('[SyncManager] Error al sincronizar vínculo hábito-meta:', vinculo.id, error);
+            console.error('[SyncManager] Error al sincronizar vínculo hábito-meta:', vinculo.id, formatearErrorSync(error));
             await db.habitos_metas_vinculos.update(vinculo.id, { sync_status: 'error' });
           }
           this.registrarFalloRegistro(vinculo.id, 'habitos_metas_vinculos', error);
@@ -1970,7 +2009,7 @@ class SyncManager {
         if (this.esErrorFkNoRecuperable(err)) {
           await this.gestionarFkError('habitos_metas_vinculos', vinculo.id, vinculo.id, err);
         } else {
-          console.error('[SyncManager] Excepción al sincronizar vínculo hábito-meta:', vinculo.id, err);
+          console.error('[SyncManager] Excepción al sincronizar vínculo hábito-meta:', vinculo.id, formatearErrorSync(err));
           await db.habitos_metas_vinculos.update(vinculo.id, { sync_status: 'error' });
         }
         this.registrarFalloRegistro(vinculo.id, 'habitos_metas_vinculos', err);
@@ -1999,12 +2038,9 @@ class SyncManager {
       return result;
     }
 
-    // REQ-FIX-SYNC-CONSOLE-3X-01: Validar sesión autenticada con UUID real antes de empujar
-    // (habito_cumplimiento_logs.user_id tiene FK hacia auth.users). Sin sesión real, omitir sin cuarentenar.
-    const activeUserId = await this.resolverUsuarioActivo();
-    if (!activeUserId || !isUuid(activeUserId) || activeUserId === DEFAULT_USER_ID) {
-      return result;
-    }
+    // REQ-HABITOS-11: Desbloqueo Local-First respaldado por migración RLS/FK
+    // (20261224000002_habitos_metas_logs_rls_local_first.sql) y debeOmitirTablaRemota.
+    const activeUserId = (await this.resolverUsuarioActivo()) || DEFAULT_USER_ID;
 
     // Rescatar logs que hubieran quedado en 'quarantined' por FK user_id en ciclos previos
     try {
@@ -2050,13 +2086,14 @@ class SyncManager {
           if (this.esErrorFkNoRecuperable(error)) {
             await this.gestionarFkError('habito_cumplimiento_logs', log.id, log.id, error);
           } else {
-            console.error('[SyncManager] Error al sincronizar log de hábito:', log.id, error);
+            console.error('[SyncManager] Error al sincronizar log de hábito:', log.id, formatearErrorSync(error));
             await db.habito_cumplimiento_logs.update(log.id, { sync_status: 'error' });
           }
           this.registrarFalloRegistro(log.id, 'habito_cumplimiento_logs', error);
           result.failed++;
         } else {
           this.registrarExitoRegistro(log.id);
+          this.registrarPushedId(log.id);
           await db.habito_cumplimiento_logs.update(log.id, {
             sync_status: 'synced',
             updated_at: new Date().toISOString()
@@ -2071,7 +2108,7 @@ class SyncManager {
         if (this.esErrorFkNoRecuperable(err)) {
           await this.gestionarFkError('habito_cumplimiento_logs', log.id, log.id, err);
         } else {
-          console.error('[SyncManager] Excepción al sincronizar log de hábito:', log.id, err);
+          console.error('[SyncManager] Excepción al sincronizar log de hábito:', log.id, formatearErrorSync(err));
           await db.habito_cumplimiento_logs.update(log.id, { sync_status: 'error' });
         }
         this.registrarFalloRegistro(log.id, 'habito_cumplimiento_logs', err);

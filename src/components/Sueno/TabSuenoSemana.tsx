@@ -177,19 +177,19 @@ export const TabSuenoSemana: React.FC<TabSuenoSemanaProps> = ({
       {/* Gráfico horizontal de bandas L-D */}
       <div className="rounded-xl bg-[#040711]/80 border border-slate-800/50 p-3 space-y-2">
         <div className="flex items-center gap-2">
-          <div className="w-14 shrink-0 text-[10px] font-medium text-slate-500">Dia</div>
-          <div className="relative flex-1 h-4 text-[10px] font-mono tabular-nums text-slate-500">
-            {MARCAS_EJE_SEMANA.map((m) => (
+          <div className="w-14 shrink-0 text-[10px] font-medium text-slate-400">Dia</div>
+          <div className="relative flex-1 h-4 text-[10px] font-mono tabular-nums text-slate-400">
+            {MARCAS_EJE_SEMANA.map((m, idx) => (
               <span
                 key={m.label}
                 style={{ left: `${m.pct}%`, transform: 'translateX(-50%)' }}
-                className="absolute top-0"
+                className={`absolute top-0 ${idx % 2 === 1 ? 'hidden sm:inline' : ''}`}
               >
                 {m.label}
               </span>
             ))}
           </div>
-          <div className="w-20 shrink-0 text-right text-[10px] font-medium text-slate-500">
+          <div className="w-20 shrink-0 text-right text-[10px] font-medium text-slate-400">
             Duracion
           </div>
         </div>
